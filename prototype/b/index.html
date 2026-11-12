@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>拍板 · 形态 B</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <section class="chat" aria-label="对话">
+    <header class="top">
+      <span class="ava" aria-hidden="true">拍</span>
+      <div class="who">
+        <p class="name">拍板</p>
+        <p class="st" id="status"></p>
+      </div>
+      <button type="button" class="pill-btn" id="panel-btn" data-action="panel" aria-expanded="false" aria-controls="panel">总览</button>
+    </header>
+
+    <div class="scroll" id="scroll">
+      <div class="thread" id="thread" role="log" aria-live="polite" aria-label="和拍板的对话"></div>
+    </div>
+
+    <footer class="dock">
+      <div class="dock-inner">
+        <div class="quick" id="quick"></div>
+        <form class="say" id="say">
+          <label class="sr" for="say-in">跟它说点什么</label>
+          <input id="say-in" autocomplete="off" placeholder="说句理由，或者丢个链接给它">
+          <button type="submit" class="send" aria-label="发送">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+          </button>
+        </form>
+      </div>
+    </footer>
+  </section>
+
+  <button type="button" class="scrim" id="scrim" data-action="panel" aria-label="关闭总览" tabindex="-1"></button>
+  <aside class="panel" id="panel" aria-label="总览"></aside>
+</div>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

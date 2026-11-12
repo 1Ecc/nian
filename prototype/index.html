@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>拍板 · 晨间推送</title>
+<style>
+  :root {
+    --bg: #F4F5F6; --card: #FFFFFF; --ink: #16181C; --muted: #5A616C; --line: #D9DDE3; --accent: #C2321E;
+    --serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #101214; --card: #191C20; --ink: #ECEEF1; --muted: #A0A7B2; --line: #2B3037; --accent: #F26B55; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+  p { margin: 0; }
+  main { min-height: 100vh; min-height: 100dvh; max-width: 440px; margin: 0 auto; padding: 72px 20px 40px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .date { color: var(--muted); letter-spacing: .04em; }
+  .clock { font: 900 88px/1.1 var(--serif); font-variant-numeric: tabular-nums; margin-bottom: 40px; }
+  .push {
+    width: 100%; display: flex; gap: 14px; align-items: flex-start; padding: 16px 18px;
+    border: 1px solid var(--line); border-radius: 20px; background: var(--card);
+    color: inherit; text-decoration: none;
+  }
+  .push:hover { border-color: var(--ink); }
+  .push:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .seal {
+    flex: none; display: grid; place-items: center; width: 40px; height: 40px; margin-top: 2px;
+    border: 2px solid var(--accent); border-radius: 10px; color: var(--accent);
+    font: 900 20px/1 var(--serif); transform: rotate(-6deg);
+  }
+  .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .line b { font: 900 17px/1.4 var(--serif); letter-spacing: .06em; }
+  .now { font-size: 13px; color: var(--muted); }
+  .hint { margin-top: 20px; max-width: 30em; text-align: center; color: var(--muted); font-size: 14px; }
+  .hint + .hint { margin-top: auto; padding-top: 32px; font-size: 13px; }
+  .hint a { color: inherit; text-underline-offset: 3px; }
+  @media (max-width: 420px) { .clock { font-size: 72px; } main { padding-top: 48px; } }
+</style>
+</head>
+<body>
+<main>
+  <p class="date" id="date"></p>
+  <p class="clock">8:00</p>
+  <a class="push" href="a/">
+    <span class="seal" aria-hidden="true">拍</span>
+    <span class="body">
+      <span class="line"><b>拍板</b><span class="now">现在</span></span>
+      <span id="msg">早。今天有几件事等你拍板。</span>
+    </span>
+  </a>
+  <p class="hint">产品的入口是这条推送：它每天早上先开口，点开就是今天的卡。</p>
+  <p class="hint">原型演示，全部为示例数据。<a href="b/">对照：没有选中的形态 B（对话简报）</a></p>
+</main>
+<script src="data.js"></script>
+<script>
+  (() => {
+    const S = window.SEED;
+    document.getElementById('date').textContent = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
+    document.getElementById('msg').textContent = `早。从昨晚到现在替你看了 ${S.today.scanned.toLocaleString('en-US')} 条，值得你拍板的有 ${S.cards.length} 件。`;
+  })();
+</script>
+</body>
+</html>
