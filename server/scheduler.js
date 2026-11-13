@@ -32,7 +32,9 @@ export function startScheduler({ db, config, llm, log = () => {}, now = () => ne
 
       let run = getRun(db, day);
       const a = attempts.get(day) || { n: 0, at: 0 };
-      const needsRun = !run || run.stage === 'failed' || run.stage === 'fetching' || run.stage === 'sifting' || run.stage === 'translating';
+      // 停在“等模型”的，接上模型之后也要接着跑；手动模式除外，它等的是人。
+      const waitingOver = run?.stage === 'awaiting-llm' && llm.live && llm.name !== 'manual';
+      const needsRun = !run || waitingOver || run.stage === 'failed' || run.stage === 'fetching' || run.stage === 'sifting' || run.stage === 'translating';
       if (hhmm >= minusMinutes(profile.pushTime, LEAD_MIN) && needsRun && a.n < MAX_ATTEMPTS && Date.now() - a.at > RETRY_GAP_MS) {
         attempts.set(day, { n: a.n + 1, at: Date.now() });
         log(`开始刷 ${day}（第 ${a.n + 1} 次）`);

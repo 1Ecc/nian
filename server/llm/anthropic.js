@@ -1,4 +1,4 @@
-// Claude API 接入。用官方 SDK，凭据由 SDK 从环境里取（ANTHROPIC_API_KEY 等），这里不经手密钥。
+// Claude API 接入，用官方 SDK。
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { LlmError, validate } from './index.js';
@@ -19,7 +19,8 @@ function describe(err) {
 
 export function createAnthropicLlm(config, { anthropicClient } = {}) {
   // SDK 自带重试：限流、5xx 和连接错误默认重试 2 次。
-  const client = anthropicClient || new Anthropic();
+  // 在“我”页填过密钥就用它；没填就让 SDK 从环境里取（ANTHROPIC_API_KEY 等）。
+  const client = anthropicClient || new Anthropic(config.llm.apiKey ? { apiKey: config.llm.apiKey, ...(config.llm.baseUrl ? { baseURL: config.llm.baseUrl } : {}) } : {});
   return {
     name: 'anthropic',
     live: true,

@@ -387,3 +387,14 @@ dialog textarea { width: 100%; padding: 12px 14px; line-height: 1.6; resize: ver
 .cta p { font-size: 13px; color: var(--muted); }
 .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; font-size: 14px; }
 .kv dt { color: var(--muted); }
+
+/* 模型配置 */
+.ways { display: grid; gap: 8px; }
+.way { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
+.way.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.way input { margin: 4px 0 0; accent-color: var(--accent); }
+.way b { display: block; }
+.way .d { display: block; font-size: 13px; color: var(--muted); }
+.fields.one { grid-template-columns: 1fr; }
+.field.wide input { width: 100%; font: 400 15px/1.4 var(--sans); }
+.field.wide .in { display: block; }

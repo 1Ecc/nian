@@ -3,7 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as follow from './follow.js';
 import { UserError } from './follow.js';
-import { LlmPending } from './llm/index.js';
+import { LlmError, LlmPending } from './llm/index.js';
+import { publicSettings, saveSettings } from './llm/settings.js';
+import { z } from 'zod';
 import { getProfile, saveProfile, cleanProfile } from './profile.js';
 import { runDaily } from './pipeline/run.js';
 import { ProfileDraft } from './pipeline/schemas.js';
@@ -98,6 +100,32 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
         return { draft: cleanProfile(out.data, getProfile(db, config)), questions: out.data.questions.slice(0, 3) };
       } catch (err) {
         if (err instanceof LlmPending) throw new UserError('还没接模型，这一步先手动填', 503);
+        throw err;
+      }
+    }],
+
+    // 模型配置：看当前用的是什么、改、试一下通不通。密钥只写不读。
+    ['GET', /^\/api\/llm$/, () => publicSettings(config)],
+    ['PUT', /^\/api\/llm$/, (_m, body) => {
+      try {
+        saveSettings(config, body);
+      } catch (err) {
+        throw new UserError(err.message);
+      }
+      llm.reload?.();
+      return { ...publicSettings(config), state: state() };
+    }],
+    ['POST', /^\/api\/llm\/test$/, async () => {
+      const started = Date.now();
+      try {
+        const out = await llm.json({
+          day: today(), step: 'test', model: config.llm.translateModel, effort: 'low', maxTokens: 2000,
+          system: '这是一次连通性测试。按要求的结构回答。', user: '把 ok 设为 true，在 say 里用中文说一句不超过 12 个字的问候。',
+          schema: z.object({ ok: z.boolean(), say: z.string() }),
+        });
+        return { ok: true, say: out.data.say, model: out.model, ms: Date.now() - started };
+      } catch (err) {
+        if (err instanceof LlmPending || err instanceof LlmError) return { ok: false, error: err.message };
         throw err;
       }
     }],

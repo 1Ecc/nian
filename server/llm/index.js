@@ -6,6 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { createAnthropicLlm } from './anthropic.js';
+import { createCliLlm } from './cli.js';
+import { createOpenAiLlm } from './openai.js';
+import { applySettings } from './settings.js';
 
 /** 这一步现在做不了，要等模型：没接模型，或手动模式下结果还没放回来。不算失败。 */
 export class LlmPending extends Error {
@@ -98,8 +101,24 @@ export function createFixtureLlm(handlers) {
 export function createLlm(config, deps = {}) {
   switch (config.llm.provider) {
     case 'anthropic': return createAnthropicLlm(config, deps);
+    case 'openai': return createOpenAiLlm(config, deps);
+    case 'cli': return createCliLlm(config, deps);
     case 'manual': return createManualLlm(config);
     case 'none': return createNoLlm();
     default: throw new Error(`不认识的模型接入方式：${config.llm.provider}`);
   }
+}
+
+/**
+ * 可以在运行中换掉的模型接入。在“我”页改了配置后调用 reload()，不用重启服务。
+ * 对外仍是同一个对象，流水线和接口不用关心它换没换。
+ */
+export function createSwitchableLlm(config, deps = {}) {
+  let current = createLlm(applySettings(config), deps);
+  return {
+    get name() { return current.name; },
+    get live() { return current.live; },
+    json: (req) => current.json(req),
+    reload() { current = createLlm(applySettings(config), deps); },
+  };
 }

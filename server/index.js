@@ -7,7 +7,7 @@ import { createApi } from './api.js';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { UserError } from './follow.js';
-import { createLlm } from './llm/index.js';
+import { createSwitchableLlm } from './llm/index.js';
 import { seedSources } from './pipeline/run.js';
 import { startScheduler } from './scheduler.js';
 
@@ -85,7 +85,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const config = loadConfig();
   const db = openDb(path.join(config.dataDir, 'paiban.db'));
   seedSources(db);
-  const llm = createLlm(config);
+  const llm = createSwitchableLlm(config);
   const log = (msg) => console.log(`[${new Date().toISOString()}] ${msg}`);
   const server = createServer({ config, db, llm, log });
   server.listen(config.port, config.host, () => {

@@ -47,6 +47,9 @@
     asking: {},                       // 在试的事 id → 是否在问结果
     busy: '',                         // 正在进行的耗时操作
     sig: { range: 1, tab: 'shifts', fate: '', source: '', q: '', items: null, total: 0, shifts: null, openShift: {}, shiftItems: {} },
+    llm: null,                        // 模型配置（服务端给的，不含密钥）
+    llmForm: null,                    // 模型配置的草稿
+    llmTest: '',                      // 最近一次连通性测试的结果
     start: null,                      // 建档页的草稿
     draftText: '',
     questions: [],
@@ -465,12 +468,76 @@
       </div>
       <p class="note">${p.channels.length ? '' : '现在走微信：把 Server酱的 SendKey 或企业微信群机器人地址放进项目的 .secrets/push.env，重启后生效，步骤见 README。'}最近一次：${lastPush}</p>
       ${p.channels.length ? '<div class="row"><button type="button" class="btn ghost" data-action="push-test">发一条测试消息</button></div>' : ''}
-      <h2 class="section-h">运行状态</h2>
-      <dl class="kv">
-        <dt>写卡的模型</dt><dd>${S.llm.live ? '已接上' : S.llm.provider === 'manual' ? '手动模式（验证用）' : '还没接上。接上之前它只能刷和去重，写不了卡'}</dd>
-        <dt>每天的卡</dt><dd>最多 ${S.maxCards} 张</dd>
-      </dl>
+      <h2 class="section-h">写卡的模型</h2>
+      <p class="section-sub">${S.llm.live ? '已经接上。' : '还没接上。接上之前它只能刷和去重，写不了卡。'}每天用两次：一次把刷到的归并成变化，一次对照你的档案写卡。</p>
+      ${llmFormHTML()}
       <div class="row"><a class="btn ghost" href="#/start" style="display:inline-flex;align-items:center;text-decoration:none">重新走一遍建档</a></div>`;
+  }
+
+  const LLM_WAYS = [
+    ['anthropic', 'Claude（API 密钥）', '写卡质量最好。按用量付费，一个人一个月约 15 美元。'],
+    ['openai', '其他模型（OpenAI 兼容接口）', 'DeepSeek、通义千问、智谱、Kimi、OpenRouter、本机的 Ollama 都走这一种。'],
+    ['cli', '我的订阅（本机命令行）', '用这台机器上已经登录的 Claude Code，走订阅额度，不用密钥。'],
+    ['none', '先不接', '只刷和去重，不写卡。'],
+  ];
+
+  function llmDraft() {
+    if (!ui.llmForm && ui.llm) {
+      const l = ui.llm;
+      ui.llmForm = { provider: ['manual'].includes(l.provider) ? 'none' : l.provider, baseUrl: l.baseUrl, cliCommand: l.cliCommand, siftModel: l.siftModel, translateModel: l.translateModel, apiKey: '' };
+    }
+    return ui.llmForm;
+  }
+
+  function llmFormHTML() {
+    const d = llmDraft();
+    if (!d) return '<p class="empty">正在取…</p>';
+    const text = (key, label, ph, type = 'text') => `<label class="field wide">${label}<span class="in"><input type="${type}" value="${esc(d[key])}" placeholder="${esc(ph)}" data-input="llm" data-key="${key}" autocomplete="off" spellcheck="false"></span></label>`;
+    const sameWay = ui.llm.provider === d.provider;
+    const keyPh = sameWay && ui.llm.hasKey ? '已填。留空表示不改' : '粘贴你的密钥';
+    let fields = '';
+    if (d.provider === 'anthropic') {
+      fields = text('apiKey', 'API 密钥', keyPh, 'password') + text('translateModel', '写卡用的模型', 'claude-opus-5-5') + text('siftModel', '归并用的模型（量大，可以换便宜的）', 'claude-opus-5-5');
+    } else if (d.provider === 'openai') {
+      fields = `<div class="hints"><span>常见的：</span>${ui.llm.presets.map((p) => `<button type="button" class="chip" data-action="llm-preset" data-url="${esc(p.baseUrl)}">${esc(p.name)}</button>`).join('')}</div>`
+        + text('baseUrl', '接口地址', 'https://…/v1') + text('apiKey', 'API 密钥', keyPh, 'password')
+        + text('translateModel', '写卡用的模型', '照服务商控制台里的模型名填') + text('siftModel', '归并用的模型（留空则和写卡相同）', '');
+    } else if (d.provider === 'cli') {
+      fields = text('cliCommand', '命令', 'claude（或它的完整路径）') + text('translateModel', '模型（留空用订阅的默认模型）', '') + '<p class="note">前提：这台机器上装了 Claude Code 的命令行版，并且在终端里登录过。它用的是你的订阅额度，额度用完当天就写不了卡。</p>';
+    }
+    return `<div class="ways">${LLM_WAYS.map(([id, name, desc]) => `<label class="way ${d.provider === id ? 'on' : ''}"><input type="radio" name="llm-way" value="${id}" data-change="llm-way" ${d.provider === id ? 'checked' : ''}><span><b>${name}</b><span class="d">${desc}</span></span></label>`).join('')}</div>
+      <div class="fields one">${fields}</div>
+      <div class="row"><button type="button" class="btn" data-action="llm-save" ${ui.busy === 'llm' ? 'disabled' : ''}>保存</button>
+        <button type="button" class="btn ghost" data-action="llm-test" ${ui.busy === 'llm' ? 'disabled' : ''}>${ui.busy === 'llm' ? '<span class="spin"></span>正在试' : '保存并试一下'}</button></div>
+      ${ui.llmTest ? `<p class="note">${esc(ui.llmTest)}</p>` : ''}
+      <p class="section-sub" style="margin-top:0">密钥只存在这台机器的 .secrets/llm.json 里，保存后页面上不会再显示。</p>`;
+  }
+
+  async function loadLlm() {
+    try { ui.llm = await api('GET', '/api/llm'); } catch (err) { toast(err.message); }
+    if (route() === 'me') render();
+  }
+
+  async function saveLlm(thenTest) {
+    ui.busy = 'llm';
+    ui.llmTest = '';
+    render();
+    try {
+      const out = await api('PUT', '/api/llm', llmDraft());
+      S = out.state;
+      ui.llm = out;
+      ui.llmForm = null;
+      if (thenTest) {
+        const t = await api('POST', '/api/llm/test');
+        ui.llmTest = t.ok ? `通了。它说：“${t.say}”（${t.model}，${(t.ms / 1000).toFixed(1)} 秒）` : `没通：${t.error}`;
+      } else {
+        toast('已保存');
+      }
+    } catch (err) {
+      ui.llmTest = `没存上：${err.message}`;
+    }
+    ui.busy = '';
+    render();
   }
 
   // ---------- 建档 ----------
@@ -673,6 +740,9 @@
     'push-test'() {
       api('POST', '/api/push/test').then((out) => toast(out.results.map((r) => `${r.name}：${r.ok ? '已发，去微信看看' : `没发成（${r.error}）`}`).join('；'))).catch((err) => toast(err.message));
     },
+    'llm-save'() { saveLlm(false); },
+    'llm-test'() { saveLlm(true); },
+    'llm-preset'(d) { llmDraft().baseUrl = d.url; render(); },
     'open-drop'() { $('#drop').showModal(); $('#drop-text').focus(); },
     'close-drop'() { $('#drop').close(); },
   };
@@ -697,6 +767,10 @@
       } else {
         saveProfile({ [d.key]: value }, '已更新，下一次的卡会按新的来');
       }
+    } else if (d.change === 'llm-way') {
+      llmDraft().provider = e.target.value;
+      ui.llmTest = '';
+      render();
     } else if (d.change === 'sig-source') {
       ui.sig.source = e.target.value;
       ui.sig.items = null;
@@ -707,6 +781,7 @@
 
   document.addEventListener('input', (e) => {
     if (e.target.id === 'draft-text') ui.draftText = e.target.value;
+    if (e.target.dataset.input === 'llm') llmDraft()[e.target.dataset.key] = e.target.value;
   });
 
   document.addEventListener('submit', async (e) => {
@@ -759,6 +834,7 @@
     window.scrollTo(0, 0);
     $('#view').focus({ preventScroll: true });
     if (route() === 'signals') loadSignals();
+    if (route() === 'me') { ui.llmForm = null; loadLlm(); }
   }
   window.addEventListener('hashchange', onRoute);
 

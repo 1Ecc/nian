@@ -5,7 +5,7 @@
 import path from 'node:path';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
-import { createLlm } from './llm/index.js';
+import { createSwitchableLlm } from './llm/index.js';
 import { getRun, runDaily } from './pipeline/run.js';
 import { morningPush } from './push.js';
 import { funnel } from './state.js';
@@ -18,7 +18,7 @@ const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? arg
 
 const config = loadConfig();
 const db = openDb(path.join(config.dataDir, 'paiban.db'));
-const llm = createLlm(config);
+const llm = createSwitchableLlm(config);
 const day = opt('day') || dayOf(new Date(), config.tz);
 
 function report(run) {

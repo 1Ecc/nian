@@ -179,3 +179,49 @@ test('接口：读状态、拍板、挡跨站请求、不许读 web 目录之外
   assert.equal(drop.drops.length, 1);
   await new Promise((r) => server.close(r));
 });
+
+test('模型配置：密钥只写不读；OpenAI 兼容接口能解析并在不合结构时重试；订阅命令行的错误说得清', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { applySettings, publicSettings, saveSettings } = await import('../server/llm/settings.js');
+  const { createOpenAiLlm } = await import('../server/llm/openai.js');
+  const { createCliLlm } = await import('../server/llm/cli.js');
+  const { config } = setup();
+  const cfg = { ...config, root: fs.mkdtempSync(path.join(os.tmpdir(), 'paiban-llm-')), llm: { ...config.llm } };
+
+  saveSettings(cfg, { provider: 'openai', baseUrl: 'https://api.example.com/v1/', apiKey: 'sk-secret-123', translateModel: 'some-model' });
+  applySettings(cfg);
+  assert.equal(cfg.llm.siftModel, 'some-model', '归并模型留空时和写卡相同');
+  const pub = publicSettings(cfg);
+  assert.equal(pub.hasKey, true);
+  assert.ok(!JSON.stringify(pub).includes('sk-secret-123'), '密钥不能回到页面');
+  assert.equal(fs.statSync(path.join(cfg.root, '.secrets', 'llm.json')).mode & 0o777, 0o600);
+  saveSettings(cfg, { provider: 'openai', baseUrl: 'https://api.example.com/v1/', translateModel: 'm2' });
+  assert.equal(applySettings(cfg).llm.apiKey, 'sk-secret-123', '密钥留空表示不改');
+  saveSettings(cfg, { provider: 'openai', baseUrl: 'https://other.example.com/v1', translateModel: 'm2' });
+  assert.equal(applySettings(cfg).llm.apiKey, '', '换了接口地址就不沿用旧密钥');
+  assert.throws(() => saveSettings(cfg, { provider: 'openai', baseUrl: 'ftp://x' }), /http/);
+
+  const good = { shifts: [], ignored: [] };
+  const replies = ['好的，这是结果：{"shifts": 1}', '```json\n' + JSON.stringify(good) + '\n```'];
+  const sent = [];
+  const fetchImpl = async (url, init) => {
+    sent.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ model: 'm2', choices: [{ message: { content: replies[sent.length - 1] }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 5 } }));
+  };
+  const llm = createOpenAiLlm({ ...cfg, llm: { ...cfg.llm, baseUrl: 'https://api.example.com/v1/', apiKey: 'k' } }, { fetchImpl });
+  const out = await llm.json({ step: 'sift', model: 'm2', system: 's', user: 'u', schema: SiftOutput });
+  assert.deepEqual(out.data, good);
+  assert.equal(sent.length, 2, '第一次不合结构，重试了一次');
+  assert.equal(sent[0].url, 'https://api.example.com/v1/chat/completions');
+  assert.equal(sent[0].headers.Authorization, 'Bearer k');
+  assert.match(sent[0].body.messages[0].content, /JSON Schema/);
+
+  const cli = (reply) => createCliLlm(cfg, { runImpl: async (cmd, args, input) => { assert.ok(args.includes('--json-schema')); assert.equal(input, 'u'); return reply; } });
+  const req = { step: 'sift', model: '', system: 's', user: 'u', schema: SiftOutput };
+  assert.deepEqual((await cli({ code: 0, out: JSON.stringify({ is_error: false, structured_output: good }), err: '' }).json(req)).data, good);
+  assert.deepEqual((await cli({ code: 0, out: JSON.stringify({ is_error: false, result: JSON.stringify(good) }), err: '' }).json(req)).data, good);
+  await assert.rejects(cli({ code: 1, out: JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }), err: '' }).json(req), /还没登录/);
+  await assert.rejects(createCliLlm({ ...cfg, llm: { ...cfg.llm, cliCommand: 'paiban-no-such-command' } }).json(req), /找不到命令/);
+});

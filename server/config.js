@@ -45,6 +45,9 @@ export function loadConfig(overrides = {}) {
     llm: {
       // anthropic：调 Claude API；manual：把请求写到文件，等人放回结果（验证用）；none：只刷不写卡。
       provider: env.PAIBAN_LLM || (hasAnthropic ? 'anthropic' : 'none'),
+      apiKey: '',
+      baseUrl: '',
+      cliCommand: '',
       siftModel: env.PAIBAN_MODEL_SIFT || 'claude-opus-5-5',
       translateModel: env.PAIBAN_MODEL_TRANSLATE || 'claude-opus-5-5',
       // 模型因安全策略拒答时，由服务端换模型重跑。设为 off 关闭。
