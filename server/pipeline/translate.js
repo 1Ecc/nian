@@ -1,0 +1,155 @@
+// 译：对照用户档案，把当天的变化写成最多 3 张决策卡。
+// 卡上的依据（来源、链接、时间）由代码从库里取，不让模型自己写，保证“依据可查”。
+import fs from 'node:fs';
+import { clip, daysBetween, nowIso, shiftDay } from '../util.js';
+import { getProfile } from '../profile.js';
+import { TranslateOutput } from './schemas.js';
+
+const PROMPT = fs.readFileSync(new URL('./prompts/translate.md', import.meta.url), 'utf8');
+const VERDICT = { try: '试一下', wait: '再等等', pass: '不做' };
+
+/** 来源的短标签，显示在卡片的依据里。 */
+export function shortSrc(author) {
+  const a = String(author || '');
+  if (a.startsWith('X：')) return 'X';
+  if (a.startsWith('公众号：')) return '公众号';
+  if (a === '你丢的') return '你丢的';
+  return clip(a.split(/[：:（(]/)[0], 14) || '来源';
+}
+
+function sharedBlock(day, shifts, numbered) {
+  const lines = [`今天是 ${day}。今天归并出 ${shifts.length} 个变化，依据条目统一编号。`];
+  for (const s of shifts) {
+    lines.push('', `${s.key} 〔${s.kind}〕${s.title}`, `  变化：${s.shift}`, `  对谁有用：${s.who}`, '  依据：');
+    for (const it of s.items) {
+      const when = (it.published_at || it.fetched_at || '').slice(0, 10);
+      lines.push(`  [${numbered.get(it.id)}] ${it.author} · ${when} | ${clip(it.title, 90)} | ${clip(it.summary, 260)}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function userBlock(db, day, profile) {
+  const out = ['## 用户档案'];
+  out.push(`目标（按优先级）：${profile.goals.map((g, i) => `${i + 1}. ${g}`).join('；') || '（还没填）'}`);
+  out.push(`每周能投入 ${profile.hours} 小时；每月愿意花 ¥${profile.budget}`);
+  out.push(`已有的：${profile.have.join('、') || '（还没填）'}`);
+  out.push(`不做的：${profile.wont.join('、') || '（没有写）'}`);
+  const learned = (profile.learned || []).filter((l) => !l.off);
+  if (learned.length) out.push(`之前的推断（用户没有否认）：${learned.map((l) => l.t).join('；')}`);
+
+  const trying = db.all('SELECT title, total_days, start_day FROM trials WHERE result IS NULL');
+  out.push('', '## 正在试', ...(trying.length ? trying.map((t) => `- 《${t.title}》第 ${Math.min(t.total_days, daysBetween(t.start_day, day) + 1)} 天，共 ${t.total_days} 天`) : ['（没有）']));
+
+  const waiting = db.all('SELECT id, title, wait_for FROM waits WHERE closed_at IS NULL');
+  out.push('', '## 正在等', ...(waiting.length ? waiting.map((w) => `- waitId=${w.id}：《${w.title}》，等的是：${w.wait_for}`) : ['（没有）']));
+
+  const recent = db.all(
+    `SELECT c.day, c.body, d.verdict, d.reason FROM cards c LEFT JOIN decisions d ON d.card_id = c.id
+     WHERE c.day >= ? AND c.day < ? ORDER BY c.day DESC, c.rank`,
+    shiftDay(day, -14), day,
+  );
+  out.push('', '## 最近 14 天出过的卡和拍板', ...(recent.length
+    ? recent.map((r) => `- ${r.day.slice(5)} 《${JSON.parse(r.body).title}》${r.verdict ? `拍板：${VERDICT[r.verdict]}${r.reason ? `，理由：${r.reason}` : ''}` : '还没拍板'}`)
+    : ['（没有）']));
+
+  const reopen = db.all(`SELECT title FROM ledger WHERE reopened_at IS NOT NULL AND reopened_at >= ?`, shiftDay(day, -3));
+  if (reopen.length) out.push('', '## 用户想重新考虑的', ...reopen.map((r) => `- 《${r.title}》`));
+  return out.join('\n');
+}
+
+const strs = (arr, max, len) => arr.map((s) => clip(s, len)).filter(Boolean).slice(0, max);
+
+export async function translateDay({ db, llm, config, day }) {
+  const stats = { cards: 0, skipped: 0, invalid: 0, waitHits: 0, usage: null };
+  const shifts = db.all(`SELECT * FROM shifts WHERE day = ? AND fate = 'pool' ORDER BY id`, day).map((s, i) => ({
+    ...s,
+    key: `S${i + 1}`,
+    items: db.all('SELECT * FROM items WHERE shift_id = ? ORDER BY rescued DESC, COALESCE(score, 50) DESC LIMIT 6', s.id),
+  }));
+  if (!shifts.length) {
+    db.kvSet(`empty:${day}`, '今天刷到的内容里，没有归并出和“你能做什么”有关的变化。');
+    return stats;
+  }
+
+  const numbered = new Map();
+  for (const s of shifts) for (const it of s.items) numbered.set(it.id, numbered.size + 1);
+  const byNumber = new Map([...numbered].map(([id, n]) => [n, id]));
+  const profile = getProfile(db, config);
+
+  const result = await llm.json({
+    day,
+    step: 'translate',
+    model: config.llm.translateModel,
+    effort: 'high',
+    system: PROMPT,
+    shared: sharedBlock(day, shifts, numbered),
+    user: userBlock(db, day, profile),
+    schema: TranslateOutput,
+  });
+  const out = result.data;
+  const byKey = new Map(shifts.map((s) => [s.key, s]));
+  const carded = new Set();
+
+  db.tx(() => {
+    let rank = 0;
+    for (const c of out.cards) {
+      const s = byKey.get(c.shiftKey);
+      // 找不到出处的卡不要：没有依据的建议不该交给用户。超过 3 张的也截掉。
+      if (!s || carded.has(s.id) || rank >= config.maxCards) {
+        stats.invalid += 1;
+        continue;
+      }
+      rank += 1;
+      const own = new Map(s.items.map((it) => [it.id, it]));
+      let evidence = [...new Set(c.signals)].map((n) => own.get(byNumber.get(n))).filter(Boolean).slice(0, 4);
+      if (!evidence.length) evidence = s.items.slice(0, 3);
+      const cardId = `${day}-c${rank}`;
+      const body = {
+        goal: clip(c.goal, 30),
+        flag: clip(c.flag, 16),
+        title: clip(c.title, 60),
+        hook: clip(c.hook, 240),
+        cost: clip(c.cost, 60),
+        suggest: c.suggest,
+        suggestWhy: clip(c.suggestWhy, 100),
+        signals: evidence.map((it) => ({ src: shortSrc(it.author), from: it.author, text: clip(it.title, 120), url: it.url, at: it.published_at || it.fetched_at })),
+        shift: clip(c.shift, 400),
+        yoursTitle: clip(c.yoursTitle, 20) || '你的版本',
+        yours: clip(c.yours, 500),
+        fitTitle: clip(c.fitTitle, 24) || '为什么是你',
+        fit: strs(c.fit, 4, 120),
+        test: {
+          title: clip(c.test.title, 24) || '最便宜的验证',
+          days: Math.min(60, Math.max(1, c.test.days || 7)),
+          steps: strs(c.test.steps, 5, 120),
+          pass: clip(c.test.pass, 160),
+          stop: clip(c.test.stop, 160),
+        },
+        against: strs(c.against, 3, 200),
+        waitFor: clip(c.waitFor, 160),
+      };
+      db.run('INSERT OR REPLACE INTO cards (id, day, rank, shift_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)', cardId, day, rank, s.id, JSON.stringify(body), nowIso());
+      db.run(`UPDATE shifts SET fate = 'card', fate_reason = '', card_id = ? WHERE id = ?`, cardId, s.id);
+      carded.add(s.id);
+      stats.cards += 1;
+    }
+
+    const reasons = new Map(out.skipped.map((k) => [k.shiftKey, clip(k.reason, 160)]));
+    for (const s of shifts) {
+      if (carded.has(s.id)) continue;
+      db.run(`UPDATE shifts SET fate = 'skipped', fate_reason = ? WHERE id = ?`, reasons.get(s.key) || '今天没有排进前 3', s.id);
+      stats.skipped += 1;
+    }
+
+    for (const w of out.waitChecks) {
+      const changed = db.run('UPDATE waits SET status = ?, status_day = ?, hit = ? WHERE id = ? AND closed_at IS NULL', clip(w.note, 160), day, w.hit ? 1 : 0, w.waitId);
+      if (changed.changes && w.hit) stats.waitHits += 1;
+    }
+  });
+
+  if (!stats.cards) db.kvSet(`empty:${day}`, clip(out.emptyNote, 200) || '今天没有够格的事。');
+  stats.usage = result.usage;
+  stats.model = result.model;
+  return stats;
+}

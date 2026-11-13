@@ -1,0 +1,20 @@
+{
+  "name": "paiban",
+  "version": "0.1.0",
+  "private": true,
+  "description": "拍板：它替你刷，你只管拍板。",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "daily": "node server/cli.js daily",
+    "status": "node server/cli.js status",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.8.0",
+    "zod": "^4.6.7"
+  }
+}

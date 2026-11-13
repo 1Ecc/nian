@@ -1,0 +1,105 @@
+// 模型接入。流水线只认一个接口：
+//   llm.json({ day, step, model, effort, system, shared, user, schema }) → { data, usage, model }
+// shared 是所有用户共用的前缀（当天的变化池），user 是这个用户独有的部分。
+// 多用户时把缓存断点打在 shared 之后，同一天后面的用户只付缓存读取的钱。
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { createAnthropicLlm } from './anthropic.js';
+
+/** 这一步现在做不了，要等模型：没接模型，或手动模式下结果还没放回来。不算失败。 */
+export class LlmPending extends Error {
+  constructor(message, detail = {}) {
+    super(message);
+    this.name = 'LlmPending';
+    this.detail = detail;
+  }
+}
+
+/** 模型调用失败：鉴权、限流、拒答、输出不合结构等。 */
+export class LlmError extends Error {
+  constructor(message, { cause, retryable = false } = {}) {
+    super(message, { cause });
+    this.name = 'LlmError';
+    this.retryable = retryable;
+  }
+}
+
+/** 按结构校验模型输出，不合格抛 LlmError。 */
+export function validate(schema, raw, step) {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    throw new LlmError(`模型输出不合结构（${step}）：${first?.path?.join('.') || '根'} ${first?.message || ''}`.trim());
+  }
+  return parsed.data;
+}
+
+// 手动模式：把完整请求写成文件，等人（或另一个会话里的模型）把结果放回来。
+// 用于在没有 API 密钥时验证流水线，也方便逐字检查送给模型的内容。
+function createManualLlm(config) {
+  return {
+    name: 'manual',
+    live: false,
+    async json({ day, step, system, shared = '', user, schema }) {
+      const dir = path.join(config.dataDir, 'llm', day);
+      const reqFile = path.join(dir, `${step}.request.md`);
+      const resFile = path.join(dir, `${step}.response.json`);
+      if (fs.existsSync(resFile)) {
+        let raw;
+        try {
+          raw = JSON.parse(fs.readFileSync(resFile, 'utf8'));
+        } catch (err) {
+          throw new LlmError(`${resFile} 不是合法的 JSON`, { cause: err });
+        }
+        return { data: validate(schema, raw, step), usage: null, model: 'manual' };
+      }
+      fs.mkdirSync(dir, { recursive: true });
+      const doc = [
+        `# ${step} · ${day}`,
+        '## system', system,
+        '## user', [shared, user].filter(Boolean).join('\n\n'),
+        '## 输出结构（JSON Schema）', '```json', JSON.stringify(z.toJSONSchema(schema), null, 2), '```',
+        `把结果写到同目录的 ${step}.response.json，然后重新运行。`,
+      ].join('\n\n');
+      fs.writeFileSync(reqFile, doc);
+      throw new LlmPending(`手动模式：等 ${step} 的结果`, { request: reqFile, response: resFile });
+    },
+  };
+}
+
+function createNoLlm() {
+  return {
+    name: 'none',
+    live: false,
+    async json({ step }) {
+      throw new LlmPending(`还没接模型，${step} 这一步做不了`, { missing: 'provider' });
+    },
+  };
+}
+
+/** 测试用：按步骤名返回预先写好的结果，或调用给定的函数。 */
+export function createFixtureLlm(handlers) {
+  const calls = [];
+  return {
+    name: 'fixture',
+    live: true,
+    calls,
+    async json(req) {
+      calls.push(req);
+      const h = handlers[req.step];
+      if (!h) throw new LlmError(`fixture 里没有 ${req.step}`);
+      const raw = typeof h === 'function' ? await h(req) : h;
+      return { data: validate(req.schema, raw, req.step), usage: null, model: 'fixture' };
+    },
+  };
+}
+
+export function createLlm(config, deps = {}) {
+  switch (config.llm.provider) {
+    case 'anthropic': return createAnthropicLlm(config, deps);
+    case 'manual': return createManualLlm(config);
+    case 'none': return createNoLlm();
+    default: throw new Error(`不认识的模型接入方式：${config.llm.provider}`);
+  }
+}

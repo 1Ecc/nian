@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F4F5F6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101214" media="(prefers-color-scheme: dark)">
+<title>拍板</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <a class="brand" href="#/today" aria-label="拍板，回到今日">
+      <span class="seal" aria-hidden="true">拍</span>
+      <span class="brand-name">拍板</span>
+    </a>
+    <nav class="nav" id="nav" aria-label="主导航"></nav>
+    <button class="drop-open" type="button" data-action="open-drop">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+      <span>丢给它</span>
+    </button>
+  </aside>
+  <main class="main">
+    <div class="col" id="view" tabindex="-1"><p class="sub">正在打开…</p></div>
+  </main>
+</div>
+
+<dialog id="drop" aria-labelledby="drop-h">
+  <form id="drop-form">
+    <h2 id="drop-h">丢给它</h2>
+    <p>刷到什么觉得有意思，贴链接或文字。它读完会告诉你：这对你意味着什么，值不值得拍板。</p>
+    <label class="sr" for="drop-text">链接或文字</label>
+    <textarea id="drop-text" rows="4" placeholder="例如：一条帖子的链接，或者一段你看到的话" required></textarea>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-action="close-drop">取消</button>
+      <button type="submit" class="btn">丢给它</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
