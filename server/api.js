@@ -3,8 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as follow from './follow.js';
 import { UserError } from './follow.js';
-import { LlmError, LlmPending } from './llm/index.js';
+import { createLlm, LlmError, LlmPending } from './llm/index.js';
 import { publicSettings, saveSettings } from './llm/settings.js';
+import { activateConnection, prepareConnection, publicConnections, removeConnection, saveConnection } from './llm/connections.js';
 import { z } from 'zod';
 import { getProfile, saveProfile, cleanProfile } from './profile.js';
 import { runDaily } from './pipeline/run.js';
@@ -24,6 +25,10 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
   const range = (q) => {
     const to = /^\d{4}-\d{2}-\d{2}$/.test(q.day || '') ? q.day : today();
     return { from: shiftDay(to, -(Math.min(30, Math.max(1, Number(q.range) || 1)) - 1)), to };
+  };
+
+  const modelAction = (fn) => {
+    try { return fn(); } catch (err) { throw new UserError(err.message); }
   };
 
   /** 路由表：[方法, 路径正则, 处理函数]。处理函数返回要序列化的对象。 */
@@ -104,9 +109,46 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
       }
     }],
 
-    // 模型配置：看当前用的是什么、改、试一下通不通。密钥只写不读。
+    // 连接的保存、测试和启用分开：测试草稿绝不切换正在运行的连接。
+    ['GET', /^\/api\/model-config$/, () => publicConnections(config)],
+    ['PUT', /^\/api\/model-config\/connections$/, (_m, body) => modelAction(() => {
+      const id = saveConnection(config, body);
+      llm.reload?.();
+      return { ...publicConnections(config), savedId: id, state: state() };
+    })],
+    ['PUT', /^\/api\/model-config\/active$/, (_m, body) => modelAction(() => {
+      if (body.id !== null && typeof body.id !== 'string') throw new Error('请选择连接，或传入 null 暂停');
+      activateConnection(config, body.id);
+      llm.reload?.();
+      return { ...publicConnections(config), state: state() };
+    })],
+    ['DELETE', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id]) => modelAction(() => {
+      removeConnection(config, id);
+      return publicConnections(config);
+    })],
+    ['POST', /^\/api\/model-config\/test$/, async (_m, body) => {
+      const runtime = modelAction(() => prepareConnection(config, body));
+      const candidate = createLlm({ ...config, llm: runtime }, ctx.llmDeps || {});
+      const started = Date.now();
+      const checks = [];
+      const models = runtime.siftModel === runtime.translateModel ? [['写卡与归并', runtime.translateModel]] : [['写卡', runtime.translateModel], ['归并', runtime.siftModel]];
+      for (const [purpose, model] of models) {
+        try {
+          const out = await candidate.json({ day: today(), step: 'test', model, effort: 'low', maxTokens: 2000,
+            system: '这是一次连通性测试。只按给定结构返回 JSON。', user: '把 ok 设为 true。', schema: z.object({ ok: z.literal(true) }) });
+          checks.push({ purpose, model: out.model, ok: out.data.ok === true });
+        } catch (err) {
+          // 不把服务商返回的原文、CLI 日志或凭据带回页面。
+          checks.push({ purpose, model, ok: false, error: err instanceof LlmError ? err.message.replaceAll(runtime.apiKey || '\0', '***') : '连接测试失败，请检查接口地址、密钥或订阅登录状态' });
+        }
+      }
+      return { ok: checks.every((c) => c.ok), checks, ms: Date.now() - started };
+    }],
+
+    // 兼容旧客户端；新连接落盘后拒绝旧写入，避免产生两套配置。
     ['GET', /^\/api\/llm$/, () => publicSettings(config)],
     ['PUT', /^\/api\/llm$/, (_m, body) => {
+      if (fs.existsSync(`${config.root}/.secrets/llm-connections.json`)) throw new UserError('请使用新版模型连接配置', 409);
       try {
         saveSettings(config, body);
       } catch (err) {

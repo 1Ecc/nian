@@ -11,7 +11,7 @@ function describe(err) {
   if (err instanceof Anthropic.AuthenticationError) return new LlmError('模型密钥无效或没有配置', { cause: err });
   if (err instanceof Anthropic.PermissionDeniedError) return new LlmError('当前密钥没有权限调用这个模型', { cause: err });
   if (err instanceof Anthropic.RateLimitError) return new LlmError('模型接口限流，稍后重试', { cause: err, retryable: true });
-  if (err instanceof Anthropic.BadRequestError) return new LlmError(`模型接口拒绝了请求：${err.message}`, { cause: err });
+  if (err instanceof Anthropic.BadRequestError) return new LlmError('模型接口拒绝了请求，请检查模型名称、权限及支持的参数', { cause: err });
   if (err instanceof Anthropic.APIConnectionError) return new LlmError('连不上模型接口', { cause: err, retryable: true });
   if (err instanceof Anthropic.APIError) return new LlmError(`模型接口出错（${err.status ?? '未知状态'}）`, { cause: err, retryable: (err.status ?? 0) >= 500 });
   return err;
@@ -20,11 +20,13 @@ function describe(err) {
 export function createAnthropicLlm(config, { anthropicClient } = {}) {
   // SDK 自带重试：限流、5xx 和连接错误默认重试 2 次。
   // 在“我”页填过密钥就用它；没填就让 SDK 从环境里取（ANTHROPIC_API_KEY 等）。
-  const client = anthropicClient || new Anthropic(config.llm.apiKey ? { apiKey: config.llm.apiKey, ...(config.llm.baseUrl ? { baseURL: config.llm.baseUrl } : {}) } : {});
+  const explicit = config.llm.credentialSource === 'connection';
+  const client = anthropicClient || new Anthropic(explicit || config.llm.apiKey ? { apiKey: config.llm.apiKey || '', authToken: null, baseURL: config.llm.baseUrl || 'https://api.anthropic.com' } : {});
   return {
     name: 'anthropic',
     live: true,
     async json({ step, model, effort = 'high', system, shared = '', user, schema, maxTokens = 16000, cacheShared = false }) {
+      if (explicit && !config.llm.apiKey) throw new LlmError('请填写你自己的 API 密钥');
       const content = [];
       if (shared) content.push({ type: 'text', text: shared, ...(cacheShared ? { cache_control: { type: 'ephemeral' } } : {}) });
       content.push({ type: 'text', text: user });

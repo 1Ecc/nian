@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { createAnthropicLlm } from './anthropic.js';
 import { createCliLlm } from './cli.js';
 import { createOpenAiLlm } from './openai.js';
-import { applySettings } from './settings.js';
+import { activeRuntime } from './connections.js';
+import { createSubscriptionLlm } from './subscription-cli.js';
 
 /** 这一步现在做不了，要等模型：没接模型，或手动模式下结果还没放回来。不算失败。 */
 export class LlmPending extends Error {
@@ -102,7 +103,8 @@ export function createLlm(config, deps = {}) {
   switch (config.llm.provider) {
     case 'anthropic': return createAnthropicLlm(config, deps);
     case 'openai': return createOpenAiLlm(config, deps);
-    case 'cli': return createCliLlm(config, deps);
+    case 'codex': return createSubscriptionLlm(config, deps);
+    case 'cli': return config.llm.credentialSource === 'subscription' ? createSubscriptionLlm(config, deps) : createCliLlm(config, deps);
     case 'manual': return createManualLlm(config);
     case 'none': return createNoLlm();
     default: throw new Error(`不认识的模型接入方式：${config.llm.provider}`);
@@ -114,11 +116,19 @@ export function createLlm(config, deps = {}) {
  * 对外仍是同一个对象，流水线和接口不用关心它换没换。
  */
 export function createSwitchableLlm(config, deps = {}) {
-  let current = createLlm(applySettings(config), deps);
+  let current;
+  const reload = () => {
+    const runtime = activeRuntime(config);
+    const next = createLlm({ ...config, llm: { ...runtime } }, deps);
+    // 每次调用捕获这套配置，进行中的请求不会读到后来切换的密钥。
+    current = { ...next, json: (req) => next.json({ ...req, model: req.step === 'sift' ? runtime.siftModel : runtime.translateModel }) };
+    Object.assign(config.llm, runtime);
+  };
+  reload();
   return {
     get name() { return current.name; },
     get live() { return current.live; },
     json: (req) => current.json(req),
-    reload() { current = createLlm(applySettings(config), deps); },
+    reload,
   };
 }

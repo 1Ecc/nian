@@ -398,3 +398,95 @@ dialog textarea { width: 100%; padding: 12px 14px; line-height: 1.6; resize: ver
 .fields.one { grid-template-columns: 1fr; }
 .field.wide input { width: 100%; font: 400 15px/1.4 var(--sans); }
 .field.wide .in { display: block; }
+
+/* 我：档案与配置共享同一套纸墨、宋体和印章红。 */
+.me-tabs { display: flex; gap: 28px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.me-tabs a { position: relative; padding: 10px 4px 14px; color: var(--muted); text-decoration: none; }
+.me-tabs a[aria-current] { color: var(--ink); font-weight: 600; }
+.me-tabs a[aria-current]::after { content: ''; position: absolute; bottom: -1px; left: 0; right: 0; height: 2px; background: var(--accent); }
+.config-col { max-width: 760px; gap: 22px; }
+.config-col .lead { font-size: 28px; }
+.model-current { padding: 26px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); }
+.model-current-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.model-current h2 { font: 900 23px/1.5 var(--serif); margin-bottom: 8px; overflow-wrap: anywhere; }
+.model-current > p { max-width: 520px; color: var(--muted); font-size: 14px; }
+.connection-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.connection-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--off); }
+.connection-status.selected { color: var(--accent); }
+.connection-status.selected i { background: var(--accent); }
+.model-jobs { display: grid; grid-template-columns: 1fr 1fr; margin: 22px 0 18px; padding-top: 18px; border-top: 1px dashed var(--line); gap: 20px; }
+.model-jobs > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.model-jobs span { font-size: 12px; color: var(--muted); }
+.model-jobs strong { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.section-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; margin-top: 8px; }
+.section-heading .section-h { margin: 0; font-size: 19px; }
+.small-note { color: var(--muted); font-size: 12px; line-height: 1.75; }
+.access-ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.access-way { display: flex; flex-direction: column; align-items: stretch; gap: 12px; text-align: left; padding: 22px; border: 1px solid var(--line); border-radius: var(--r); background: var(--card); transition: border-color .15s; }
+.access-way:hover { border-color: var(--off); }
+.access-way.on { border-color: var(--accent); }
+.way-number { color: var(--muted); font-size: 11px; letter-spacing: .06em; }
+.access-way b { display: flex; justify-content: space-between; gap: 8px; font: 900 20px/1.5 var(--serif); }
+.access-way b > span { color: var(--accent); font: 400 20px var(--sans); }
+.access-way > span:not(.way-number) { color: var(--muted); font-size: 13px; line-height: 1.8; }
+.access-way em { align-self: flex-start; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; font-style: normal; color: var(--muted); }
+.connection-list { list-style: none; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); }
+.connection-list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 20px; border-top: 1px solid var(--line); }
+.connection-list > li:first-child { border-top: 0; }
+.connection-row { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1 1 260px; }
+.provider-mark { display: grid; place-items: center; flex-shrink: 0; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font: 900 20px var(--serif); }
+.connection-title { font-weight: 600; overflow-wrap: anywhere; }
+.connection-detail { margin-top: 3px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.current-tag { margin-left: 4px; font-size: 10px; color: var(--accent); border-color: var(--accent-soft); background: var(--accent-soft); font-weight: 500; }
+.connection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.text-action { display: inline-flex; align-items: center; min-height: 32px; padding: 0; background: none; border: 0; color: var(--accent); font-size: 13px; }
+.text-action:hover { text-decoration: underline; text-underline-offset: 3px; }
+.text-action.muted { color: var(--muted); }
+.text-action:disabled { opacity: .45; cursor: default; }
+.connections-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 30px 20px; border: 1px dashed var(--line); border-radius: var(--r); }
+.empty-seal { margin-bottom: 8px; display: grid; place-items: center; width: 34px; height: 34px; color: var(--off); border: 1px solid currentColor; border-radius: 5px; font: 900 23px var(--serif); transform: rotate(-5deg); }
+.connections-empty p { font-size: 14px; }
+.connections-empty > span:last-child { color: var(--muted); font-size: 12px; text-align: center; }
+.model-footnote { color: var(--muted); font-size: 12px; line-height: 1.8; padding: 2px 0 20px; }
+.model-footnote p + p { margin-top: 6px; }
+.connection-editor { scroll-margin-top: 24px; padding: 26px; border: 1px solid var(--line); border-top: 2px solid var(--accent); border-radius: var(--r); background: var(--card); }
+.connection-editor form { display: flex; flex-direction: column; gap: 20px; }
+.editor-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.editor-heading h2 { margin-top: 4px; font: 900 22px/1.5 var(--serif); }
+.icon-button { display: grid; place-items: center; background: transparent; border: 1px solid var(--line); border-radius: 50%; width: 34px; height: 34px; flex-shrink: 0; color: var(--muted); }
+.icon-button svg { width: 16px; height: 16px; }
+.connection-editor fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.model-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 13px; }
+.model-field input { width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; border: 1px solid var(--off); border-radius: 8px; background: var(--card); color: var(--ink); font: 400 14px/1.6 var(--sans); }
+.model-field input::placeholder { color: var(--muted); opacity: .8; }
+.model-field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.provider-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.provider-options button { min-height: 36px; padding: 6px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 7px; font-size: 13px; }
+.provider-options button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.key-field { position: relative; }
+.key-field input { padding-right: 90px; }
+.key-field > button { position: absolute; right: 12px; bottom: 6px; }
+.subscription-note { padding: 18px; border-radius: 9px; background: var(--bg); font-size: 13px; color: var(--muted); }
+.subscription-note strong { color: var(--ink); font-weight: 600; }
+.subscription-note p { margin-top: 6px; }
+.subscription-note ol { padding-left: 20px; margin: 12px 0; list-style: decimal; }
+.subscription-note li + li { margin-top: 5px; }
+.subscription-note code { font-size: 12px; color: var(--ink); }
+.model-advanced { font-size: 13px; }
+.model-advanced summary { cursor: pointer; color: var(--muted); }
+.model-advanced .model-field { margin-top: 14px; }
+.editor-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
+.connection-result { padding: 12px 14px; border-left: 2px solid var(--accent); background: var(--accent-soft); font-size: 13px; overflow-wrap: anywhere; }
+.connection-result.ok { background: var(--bg); border-color: var(--ink); }
+@media (max-width: 520px) {
+  .config-col .lead { font-size: 24px; }
+  .model-current, .connection-editor { padding: 20px; }
+  .access-ways, .model-field-pair { grid-template-columns: 1fr; }
+  .access-way { padding: 20px; gap: 8px; }
+  .access-way br { display: none; }
+  .model-jobs { gap: 14px; }
+  .editor-actions { align-items: stretch; }
+  .editor-actions > .row { flex: 1; justify-content: flex-end; gap: 8px; }
+  .editor-actions .btn { padding: 0 12px; font-size: 13px; }
+  .connection-actions { margin-left: 54px; }
+}

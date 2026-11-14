@@ -49,7 +49,10 @@
     sig: { range: 1, tab: 'shifts', fate: '', source: '', q: '', items: null, total: 0, shifts: null, openShift: {}, shiftItems: {} },
     llm: null,                        // 模型配置（服务端给的，不含密钥）
     llmForm: null,                    // 模型配置的草稿
-    llmTest: '',                      // 最近一次连通性测试的结果
+    llmTest: '',
+    llmTestOk: false,
+    deletingConnection: null,
+    showKey: false,                      // 最近一次连通性测试的结果
     start: null,                      // 建档页的草稿
     draftText: '',
     questions: [],
@@ -434,13 +437,17 @@
       <form class="add" data-form="tag" data-scope="${scope}" data-key="${key}"><input name="t" aria-label="${placeholder}" placeholder="${placeholder}" autocomplete="off" required maxlength="60"><button class="btn ghost" type="submit">添加</button></form>`;
   }
 
+  function meTabs(active) {
+    return `<nav class="me-tabs" aria-label="我的模块"><a href="#/me" ${active === 'profile' ? 'aria-current="page"' : ''}>档案</a><a href="#/me/config" ${active === 'config' ? 'aria-current="page"' : ''}>配置</a></nav>`;
+  }
+
   function meView() {
     const me = S.profile;
     const p = S.push;
     const lastPush = p.last
       ? `${esc(p.last.day.slice(5))}：${p.last.channel === 'skip' ? `没有推送。${esc(p.last.body)}` : p.last.channel === 'none' ? `该推的内容是“${esc(p.last.body)}”，但还没配置通道，所以没发出去` : `${p.last.ok ? '已发' : `没发成（${esc(p.last.error || '')}）`}：“${esc(p.last.body)}”`}`
       : '还没有推送记录。';
-    return `<header class="head"><h1 class="lead">我</h1><p class="sub">它靠这份档案，把“别人做了什么”变成“你可以做什么”。你改一处，下一次的卡就会变。</p></header>
+    return `<header class="head"><p class="eyebrow">我</p><h1 class="lead">让它更懂你。</h1><p class="sub">你改一处，下一次的卡就会变。</p></header>${meTabs('profile')}
       <h2 class="section-h">目标</h2>
       <p class="section-sub">排在前面的优先。每张卡都会标明它对应哪个目标。</p>
       ${me.goals.length ? `<ul class="list">${me.goals.map((g, i) => `<li><span class="idx">${i + 1}</span><div class="grow"><p class="t">${esc(g)}</p></div>
@@ -468,76 +475,128 @@
       </div>
       <p class="note">${p.channels.length ? '' : '现在走微信：把 Server酱的 SendKey 或企业微信群机器人地址放进项目的 .secrets/push.env，重启后生效，步骤见 README。'}最近一次：${lastPush}</p>
       ${p.channels.length ? '<div class="row"><button type="button" class="btn ghost" data-action="push-test">发一条测试消息</button></div>' : ''}
-      <h2 class="section-h">写卡的模型</h2>
-      <p class="section-sub">${S.llm.live ? '已经接上。' : '还没接上。接上之前它只能刷和去重，写不了卡。'}每天用两次：一次把刷到的归并成变化，一次对照你的档案写卡。</p>
-      ${llmFormHTML()}
       <div class="row"><a class="btn ghost" href="#/start" style="display:inline-flex;align-items:center;text-decoration:none">重新走一遍建档</a></div>`;
   }
 
-  const LLM_WAYS = [
-    ['anthropic', 'Claude（API 密钥）', '写卡质量最好。按用量付费，一个人一个月约 15 美元。'],
-    ['openai', '其他模型（OpenAI 兼容接口）', 'DeepSeek、通义千问、智谱、Kimi、OpenRouter、本机的 Ollama 都走这一种。'],
-    ['cli', '我的订阅（本机命令行）', '用这台机器上已经登录的 Claude Code，走订阅额度，不用密钥。'],
-    ['none', '先不接', '只刷和去重，不写卡。'],
-  ];
+  const providerOf = (id) => ui.llm?.providers.find((p) => p.id === id);
+  const connectionOf = (id) => ui.llm?.connections.find((c) => c.id === id);
 
-  function llmDraft() {
-    if (!ui.llmForm && ui.llm) {
-      const l = ui.llm;
-      ui.llmForm = { provider: ['manual'].includes(l.provider) ? 'none' : l.provider, baseUrl: l.baseUrl, cliCommand: l.cliCommand, siftModel: l.siftModel, translateModel: l.translateModel, apiKey: '' };
-    }
-    return ui.llmForm;
+  function newConnection(mode, providerId) {
+    const provider = providerOf(providerId || (mode === 'subscription' ? 'openai' : 'deepseek'));
+    ui.llmForm = { name: '', mode, providerId: provider.id, baseUrl: provider.baseUrl, cliCommand: '', apiKey: '', translateModel: '', siftModel: '' };
+    ui.llmTest = '';
+    ui.showKey = false;
+    render();
+    $('#connection-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function configView() {
+    if (!ui.llm) return `<header class="head"><p class="eyebrow">我</p><h1 class="lead">配置</h1></header>${meTabs('config')}<p class="empty">正在读取模型连接…</p><button class="btn ghost" data-action="llm-reload">重新读取</button>`;
+    const l = ui.llm;
+    const active = connectionOf(l.activeConnectionId);
+    return `<header class="head"><p class="eyebrow">我 / 配置</p><h1 class="lead">模型你来选，卡交给它写。</h1><p class="sub">连接你已有的订阅，或带上自己的密钥。</p></header>
+      ${meTabs('config')}
+      <section class="model-current" aria-label="当前使用的模型">
+        <div class="model-current-top"><span class="eyebrow">写卡的模型</span><span class="connection-status ${active ? 'selected' : ''}"><i></i>${active ? '已启用' : '待连接'}</span></div>
+        <h2>${active ? esc(active.name) : '接上模型，它才开始写卡。'}</h2>
+        <p>${active ? `${esc(providerOf(active.providerId)?.name)} · ${active.mode === 'subscription' ? '你的订阅' : '你的 API 密钥'}${active.mode === 'subscription' ? ' · 本机连接' : ''}` : '它会先把刷到的信息归并成变化，再对照你的档案，写成每天最多三张卡。'}</p>
+        ${active ? `<div class="model-jobs"><div><span>01 / 归并信息</span><strong>${esc(active.siftModel || '订阅默认模型')}</strong></div><div><span>02 / 写决策卡</span><strong>${esc(active.translateModel || '订阅默认模型')}</strong></div></div><div class="row"><button class="text-action" data-action="llm-edit" data-id="${esc(active.id)}">修改连接</button><button class="text-action muted" data-action="llm-pause" ${ui.busy ? 'disabled' : ''}>暂停使用</button></div>` : ''}
+      </section>
+      <div class="section-heading"><h2 class="section-h">两种接入，选你方便的</h2><span class="small-note">额度与费用都在你的账户</span></div>
+      <div class="access-ways">
+        <button class="access-way ${ui.llmForm?.mode === 'subscription' ? 'on' : ''}" data-action="llm-new" data-mode="subscription" ${ui.busy ? 'disabled' : ''}><span class="way-number">01 / 订阅连接</span><b>用我已有的订阅 <span aria-hidden="true">↗</span></b><span>ChatGPT / Codex、Claude。<br>通过本机已登录的工具连接。</span><em>使用你的订阅额度</em></button>
+        <button class="access-way ${ui.llmForm?.mode === 'byok' ? 'on' : ''}" data-action="llm-new" data-mode="byok" ${ui.busy ? 'disabled' : ''}><span class="way-number">02 / 自带密钥 · BYOK</span><b>用我自己的 API Key <span aria-hidden="true">↗</span></b><span>选择服务商，填写密钥和模型。<br>也支持自定义兼容接口。</span><em>由服务商按用量计费</em></button>
+      </div>
+      ${ui.llmForm ? llmFormHTML() : ''}
+      <div class="section-heading"><h2 class="section-h">我的连接 <span class="count">${l.connections.length}</span></h2><span class="small-note">保存多条，随时切换</span></div>
+      ${l.connections.length ? `<ul class="connection-list">${l.connections.map((c) => {
+        const p = providerOf(c.providerId);
+        const using = c.id === l.activeConnectionId;
+        return `<li><div class="connection-row"><span class="provider-mark" aria-hidden="true">${esc(p?.mark)}</span><div class="grow"><p class="connection-title">${esc(c.name)} ${using ? '<span class="kind current-tag">使用中</span>' : ''}</p><p class="connection-detail">${esc(p?.name)} · ${c.mode === 'subscription' ? '订阅 / 本机' : 'BYOK'} · ${esc(c.translateModel || '订阅默认模型')}</p></div></div><div class="connection-actions"><button class="text-action" data-action="llm-edit" data-id="${esc(c.id)}" ${ui.busy ? 'disabled' : ''}>编辑</button>${using ? '' : `<button class="text-action" data-action="llm-use" data-id="${esc(c.id)}" ${ui.busy ? 'disabled' : ''}>使用这条</button><button class="text-action muted" data-action="llm-delete" data-id="${esc(c.id)}" ${ui.busy ? 'disabled' : ''}>${ui.deletingConnection === c.id ? '确认删除' : '删除'}</button>`}</div></li>`;
+      }).join('')}</ul>` : '<div class="connections-empty"><span class="empty-seal" aria-hidden="true">连</span><p>还没有连接</p><span>从上面选一种方式，把你常用的模型接过来。</span></div>'}
+      <footer class="model-footnote"><p>拍板负责筛信息、写决策卡，不提供模型或售卖额度。</p><p>订阅额度由服务商管理；密钥保存在运行拍板的机器上，保存后不再回显。暂停或额度用完时，不会自动切换到付费连接。</p></footer>`;
   }
 
   function llmFormHTML() {
-    const d = llmDraft();
-    if (!d) return '<p class="empty">正在取…</p>';
-    const text = (key, label, ph, type = 'text') => `<label class="field wide">${label}<span class="in"><input type="${type}" value="${esc(d[key])}" placeholder="${esc(ph)}" data-input="llm" data-key="${key}" autocomplete="off" spellcheck="false"></span></label>`;
-    const sameWay = ui.llm.provider === d.provider;
-    const keyPh = sameWay && ui.llm.hasKey ? '已填。留空表示不改' : '粘贴你的密钥';
-    let fields = '';
-    if (d.provider === 'anthropic') {
-      fields = text('apiKey', 'API 密钥', keyPh, 'password') + text('translateModel', '写卡用的模型', 'claude-opus-5-5') + text('siftModel', '归并用的模型（量大，可以换便宜的）', 'claude-opus-5-5');
-    } else if (d.provider === 'openai') {
-      fields = `<div class="hints"><span>常见的：</span>${ui.llm.presets.map((p) => `<button type="button" class="chip" data-action="llm-preset" data-url="${esc(p.baseUrl)}">${esc(p.name)}</button>`).join('')}</div>`
-        + text('baseUrl', '接口地址', 'https://…/v1') + text('apiKey', 'API 密钥', keyPh, 'password')
-        + text('translateModel', '写卡用的模型', '照服务商控制台里的模型名填') + text('siftModel', '归并用的模型（留空则和写卡相同）', '');
-    } else if (d.provider === 'cli') {
-      fields = text('cliCommand', '命令', 'claude（或它的完整路径）') + text('translateModel', '模型（留空用订阅的默认模型）', '') + '<p class="note">前提：这台机器上装了 Claude Code 的命令行版，并且在终端里登录过。它用的是你的订阅额度，额度用完当天就写不了卡。</p>';
-    }
-    return `<div class="ways">${LLM_WAYS.map(([id, name, desc]) => `<label class="way ${d.provider === id ? 'on' : ''}"><input type="radio" name="llm-way" value="${id}" data-change="llm-way" ${d.provider === id ? 'checked' : ''}><span><b>${name}</b><span class="d">${desc}</span></span></label>`).join('')}</div>
-      <div class="fields one">${fields}</div>
-      <div class="row"><button type="button" class="btn" data-action="llm-save" ${ui.busy === 'llm' ? 'disabled' : ''}>保存</button>
-        <button type="button" class="btn ghost" data-action="llm-test" ${ui.busy === 'llm' ? 'disabled' : ''}>${ui.busy === 'llm' ? '<span class="spin"></span>正在试' : '保存并试一下'}</button></div>
-      ${ui.llmTest ? `<p class="note">${esc(ui.llmTest)}</p>` : ''}
-      <p class="section-sub" style="margin-top:0">密钥只存在这台机器的 .secrets/llm.json 里，保存后页面上不会再显示。</p>`;
+    const d = ui.llmForm;
+    const subscription = d.mode === 'subscription';
+    const provider = providerOf(d.providerId);
+    const adapter = ui.llm.subscriptionAdapters.find((a) => a.providerId === d.providerId);
+    const saved = connectionOf(d.id);
+    const hasKey = saved?.hasKey && saved.providerId === d.providerId && saved.baseUrl === d.baseUrl;
+    const field = (key, label, placeholder, required = false, type = 'text') => `<label class="model-field" for="model-${key}"><span>${label}${required ? ' <span class="accent">*</span>' : ''}</span><input id="model-${key}" name="${key}" type="${type}" value="${esc(d[key])}" placeholder="${esc(placeholder)}" data-input="llm" data-key="${key}" autocomplete="off" spellcheck="false" ${required ? 'required' : ''} maxlength="${key === 'apiKey' ? '4000' : key === 'name' ? '60' : '1000'}"></label>`;
+    const providers = ui.llm.providers.filter((p) => !subscription || ui.llm.subscriptionAdapters.some((a) => a.providerId === p.id));
+    return `<section class="connection-editor" id="connection-editor"><form data-form="model" id="model-form">
+      <div class="editor-heading"><div><p class="eyebrow">${d.id ? '编辑连接' : '添加连接'}</p><h2>${subscription ? '连接你的订阅' : '带上自己的密钥'}</h2></div><button class="icon-button" type="button" data-action="llm-cancel" aria-label="关闭连接编辑器" ${ui.busy ? 'disabled' : ''}>${icon('close')}</button></div>
+      <fieldset ${ui.busy ? 'disabled' : ''}><legend class="sr">连接信息</legend>
+      <div class="model-field"><span>服务商</span><div class="provider-options">${providers.map((p) => `<button type="button" data-action="llm-provider" data-id="${p.id}" aria-pressed="${d.providerId === p.id}">${esc(subscription ? ui.llm.subscriptionAdapters.find((a) => a.providerId === p.id).name : p.name)}</button>`).join('')}</div></div>
+      ${subscription ? `<div class="subscription-note"><strong>在运行拍板的这台机器上登录</strong><p>${esc(adapter.description)}</p><ol><li>安装 ${d.providerId === 'openai' ? 'Codex CLI' : 'Claude Code'}，<a href="${esc(adapter.docsUrl)}" target="_blank" rel="noopener noreferrer">查看官方说明 ↗</a></li><li>在终端运行 <code>${esc(adapter.login)}</code>，用你的订阅账户登录。</li><li>回到这里测试连接，再保存使用。</li></ol><p class="small-note">本机连接适合当前个人部署。网页登录授权尚未接入；订阅剩余额度请在服务商处查看。</p></div>` : ''}
+      ${field('name', '连接名称', `例如：我的 ${subscription ? adapter.name + ' 订阅' : provider.name + ' 密钥'}`)}
+      ${subscription ? '' : field('baseUrl', '接口地址 · Base URL', 'https://…/v1', true, 'url') + `<div class="key-field">${field('apiKey', 'API 密钥', hasKey ? '已保存，留空保留原密钥' : '粘贴你自己的 API Key', !hasKey, ui.showKey ? 'text' : 'password')}<button type="button" class="text-action" data-action="llm-key">${ui.showKey ? '隐藏密钥' : '显示密钥'}</button></div>`}
+      <div class="model-field-pair">${field('translateModel', '写卡用的模型', subscription ? '留空使用订阅默认模型' : '填写服务商控制台中的模型名', !subscription)}${field('siftModel', '归并用的模型', '留空则与写卡相同')}</div>
+      <p class="small-note">归并处理的信息较多，可以选成本更低的模型。测试与重试也会消耗你的额度。</p>
+      ${subscription ? `<details class="model-advanced"><summary>高级设置</summary>${field('cliCommand', '本机工具路径', adapter.command + '（或可执行文件的完整路径）')}</details>` : ''}
+      </fieldset>
+      ${ui.llmTest ? `<div class="connection-result ${ui.llmTestOk ? 'ok' : ''}" role="status">${esc(ui.llmTest)}</div>` : ''}
+      <div class="editor-actions"><button type="button" class="btn ghost" data-action="llm-test" ${ui.busy ? 'disabled' : ''}>${ui.busy === 'llm-test' ? '<span class="spin"></span>正在测试' : '测试连接'}</button><div class="row"><button type="submit" class="btn ghost" value="save" ${ui.busy ? 'disabled' : ''}>仅保存</button><button type="submit" class="btn" value="use" ${ui.busy ? 'disabled' : ''}>${ui.busy === 'llm-save' ? '正在保存…' : '保存并使用'}</button></div></div>
+      <p class="small-note">${subscription ? '拍板不读取或保存你的订阅登录凭据。只接受订阅账户登录，不回退到 API 计费。' : '密钥只用于你指定的服务商与地址；切换服务商或地址后需重新填写。'}</p>
+      </form></section>`;
   }
 
   async function loadLlm() {
-    try { ui.llm = await api('GET', '/api/llm'); } catch (err) { toast(err.message); }
-    if (route() === 'me') render();
+    try { ui.llm = await api('GET', '/api/model-config'); } catch (err) { toast(err.message); }
+    if (route() === 'me/config') render();
   }
 
-  async function saveLlm(thenTest) {
-    ui.busy = 'llm';
+  async function saveLlm(use) {
+    if (ui.busy || !ui.llmForm || !$('#model-form')?.reportValidity()) return;
+    const draft = { ...ui.llmForm };
+    ui.busy = 'llm-save';
+    render();
+    try {
+      let out = await api('PUT', '/api/model-config/connections', draft);
+      ui.llm = out;
+      S = out.state;
+      ui.llmForm = null;
+      ui.llmTest = '';
+      if (use) {
+        out = await api('PUT', '/api/model-config/active', { id: out.savedId });
+        ui.llm = out;
+        S = out.state;
+      }
+      toast(use ? '已保存，下一次写卡使用这条连接' : '连接已保存');
+    } catch (err) {
+      ui.llmTest = err.message;
+      ui.llmTestOk = false;
+      toast(err.message);
+    } finally { ui.busy = ''; render(); }
+  }
+
+  async function testLlm() {
+    if (ui.busy || !ui.llmForm || !$('#model-form')?.reportValidity()) return;
+    const draft = { ...ui.llmForm };
+    ui.busy = 'llm-test';
     ui.llmTest = '';
     render();
     try {
-      const out = await api('PUT', '/api/llm', llmDraft());
-      S = out.state;
-      ui.llm = out;
-      ui.llmForm = null;
-      if (thenTest) {
-        const t = await api('POST', '/api/llm/test');
-        ui.llmTest = t.ok ? `通了。它说：“${t.say}”（${t.model}，${(t.ms / 1000).toFixed(1)} 秒）` : `没通：${t.error}`;
-      } else {
-        toast('已保存');
-      }
-    } catch (err) {
-      ui.llmTest = `没存上：${err.message}`;
-    }
-    ui.busy = '';
+      const out = await api('POST', '/api/model-config/test', draft);
+      ui.llmTestOk = out.ok;
+      ui.llmTest = out.ok ? `连接测试通过（${(out.ms / 1000).toFixed(1)} 秒）。${draft.id ? '修改后请保存生效。' : '保存后就能使用。'}` : out.checks.filter((c) => !c.ok).map((c) => `${c.purpose}：${c.error}`).join('；');
+    } catch (err) { ui.llmTestOk = false; ui.llmTest = err.message; }
+    finally { ui.busy = ''; render(); }
+  }
+
+  async function useConnection(id) {
+    if (ui.busy) return;
+    ui.busy = 'llm-use';
     render();
+    try {
+      const out = await api('PUT', '/api/model-config/active', { id });
+      ui.llm = out;
+      S = out.state;
+      toast(id ? '已切换，下一次写卡使用这条连接' : '已暂停写卡，连接仍然保留');
+    } catch (err) { toast(err.message); }
+    finally { ui.busy = ''; render(); }
   }
 
   // ---------- 建档 ----------
@@ -602,7 +661,7 @@
 
   // ---------- 渲染与路由 ----------
 
-  const VIEWS = { today: todayView, follow: followView, signals: signalsView, me: meView, start: startView };
+  const VIEWS = { today: todayView, follow: followView, signals: signalsView, me: meView, 'me/config': configView, start: startView };
   const route = () => {
     const r = location.hash.replace(/^#\/?/, '');
     if (S && !S.profile.confirmed && r !== 'start') return 'start';
@@ -613,9 +672,10 @@
     if (!S) return;
     const r = route();
     const left = leftCount() + S.trying.filter((t) => t.due).length;
-    $('#nav').innerHTML = NAV.map(([k, label]) => `<a href="#/${k}" ${k === r ? 'aria-current="page"' : ''}>${icon(k)}<span>${label}</span>${k === 'today' && left ? `<span class="badge" aria-label="${left} 件等你">${left}</span>` : ''}</a>`).join('');
+    $('#nav').innerHTML = NAV.map(([k, label]) => `<a href="#/${k}" ${(k === r || k === 'me' && r.startsWith('me/')) ? 'aria-current="page"' : ''}>${icon(k)}<span>${label}</span>${k === 'today' && left ? `<span class="badge" aria-label="${left} 件等你">${left}</span>` : ''}</a>`).join('');
+    $('#view').classList.toggle('config-col', r === 'me/config');
     $('#view').innerHTML = VIEWS[r]();
-    document.title = r === 'start' ? '建档 · 拍板' : `${NAV.find(([k]) => k === r)[1]} · 拍板`;
+    document.title = r === 'start' ? '建档 · 拍板' : `${NAV.find(([k]) => k === r.split('/')[0])[1]} · 拍板`;
     ui.fresh = null;
   }
 
@@ -740,9 +800,37 @@
     'push-test'() {
       api('POST', '/api/push/test').then((out) => toast(out.results.map((r) => `${r.name}：${r.ok ? '已发，去微信看看' : `没发成（${r.error}）`}`).join('；'))).catch((err) => toast(err.message));
     },
-    'llm-save'() { saveLlm(false); },
-    'llm-test'() { saveLlm(true); },
-    'llm-preset'(d) { llmDraft().baseUrl = d.url; render(); },
+    'llm-reload'() { loadLlm(); },
+    'llm-new'(d) { if (!ui.busy) newConnection(d.mode); },
+    'llm-cancel'() { ui.llmForm = null; ui.llmTest = ''; ui.showKey = false; render(); },
+    'llm-edit'(d) {
+      const c = connectionOf(d.id);
+      ui.llmForm = { ...c, apiKey: '' };
+      ui.llmTest = ''; ui.showKey = false;
+      render(); $('#connection-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    'llm-provider'(d) {
+      const draft = ui.llmForm;
+      if (draft.providerId === d.id) return;
+      Object.assign(draft, { providerId: d.id, baseUrl: providerOf(d.id).baseUrl, apiKey: '', translateModel: '', siftModel: '', cliCommand: '' });
+      ui.llmTest = ''; ui.showKey = false; render();
+    },
+    'llm-key'() {
+      ui.showKey = !ui.showKey;
+      const input = $('#model-apiKey');
+      input.type = ui.showKey ? 'text' : 'password';
+      $('[data-action="llm-key"]').textContent = ui.showKey ? '隐藏密钥' : '显示密钥';
+    },
+    'llm-test'() { testLlm(); },
+    'llm-use'(d) { useConnection(d.id); },
+    'llm-pause'() { useConnection(null); },
+    async 'llm-delete'(d) {
+      if (ui.deletingConnection !== d.id) { ui.deletingConnection = d.id; render(); return; }
+      ui.busy = 'llm-delete'; render();
+      try { ui.llm = await api('DELETE', `/api/model-config/connections/${d.id}`); ui.deletingConnection = null; toast('连接已删除'); }
+      catch (err) { toast(err.message); }
+      finally { ui.busy = ''; render(); }
+    },
     'open-drop'() { $('#drop').showModal(); $('#drop-text').focus(); },
     'close-drop'() { $('#drop').close(); },
   };
@@ -767,10 +855,7 @@
       } else {
         saveProfile({ [d.key]: value }, '已更新，下一次的卡会按新的来');
       }
-    } else if (d.change === 'llm-way') {
-      llmDraft().provider = e.target.value;
-      ui.llmTest = '';
-      render();
+
     } else if (d.change === 'sig-source') {
       ui.sig.source = e.target.value;
       ui.sig.items = null;
@@ -781,7 +866,16 @@
 
   document.addEventListener('input', (e) => {
     if (e.target.id === 'draft-text') ui.draftText = e.target.value;
-    if (e.target.dataset.input === 'llm') llmDraft()[e.target.dataset.key] = e.target.value;
+    if (e.target.dataset.input === 'llm' && ui.llmForm) {
+      ui.llmForm[e.target.dataset.key] = e.target.value;
+      ui.llmTest = '';
+      $('.connection-result')?.remove();
+      if (e.target.dataset.key === 'baseUrl') {
+        const saved = connectionOf(ui.llmForm.id);
+        $('#model-apiKey').required = !saved?.hasKey || saved.providerId !== ui.llmForm.providerId || saved.baseUrl !== e.target.value;
+        if ($('#model-apiKey').required) $('#model-apiKey').placeholder = '地址已变化，请填写该地址的密钥';
+      }
+    }
   });
 
   document.addEventListener('submit', async (e) => {
@@ -796,6 +890,7 @@
       return;
     }
     const kind = form.dataset.form;
+    if (kind === 'model') { saveLlm(e.submitter?.value === 'use'); return; }
     if (kind === 'draft') {
       ui.busy = 'draft';
       render();
@@ -834,7 +929,8 @@
     window.scrollTo(0, 0);
     $('#view').focus({ preventScroll: true });
     if (route() === 'signals') loadSignals();
-    if (route() === 'me') { ui.llmForm = null; loadLlm(); }
+    ui.llmForm = null; ui.llmTest = ''; ui.showKey = false;
+    if (route() === 'me/config') loadLlm();
   }
   window.addEventListener('hashchange', onRoute);
 

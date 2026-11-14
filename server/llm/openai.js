@@ -45,7 +45,7 @@ export function createOpenAiLlm(config, { fetchImpl = fetch } = {}) {
         const data = await res.json().catch(() => ({}));
         if (res.status === 401 || res.status === 403) throw new LlmError('模型密钥无效，或没有权限调用这个模型');
         if (res.status === 429) throw new LlmError('模型接口限流，稍后重试', { retryable: true });
-        if (!res.ok) throw new LlmError(`模型接口返回 ${res.status}${data.error?.message ? `：${String(data.error.message).slice(0, 160)}` : ''}`, { retryable: res.status >= 500 });
+        if (!res.ok) throw new LlmError(`模型接口返回 ${res.status}，请检查接口地址、模型名称与服务商状态`, { retryable: res.status >= 500 });
         const choice = data.choices?.[0];
         if (choice?.finish_reason === 'length') throw new LlmError(`模型输出被截断（${step}）`);
         try {

@@ -26,7 +26,6 @@ export function loadConfig(overrides = {}) {
     path.join(ROOT, '.env'),
   ]);
   const env = process.env;
-  const hasAnthropic = Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN);
   return {
     root: ROOT,
     host: env.PAIBAN_HOST || '127.0.0.1',
@@ -44,7 +43,8 @@ export function loadConfig(overrides = {}) {
     weakScore: Number(env.PAIBAN_WEAK_SCORE || 45),
     llm: {
       // anthropic：调 Claude API；manual：把请求写到文件，等人放回结果（验证用）；none：只刷不写卡。
-      provider: env.PAIBAN_LLM || (hasAnthropic ? 'anthropic' : 'none'),
+      // 只有用户显式配置才启用，不能因宿主机有开发密钥就自动承担写卡成本。
+      provider: env.PAIBAN_LLM || 'none',
       apiKey: '',
       baseUrl: '',
       cliCommand: '',
