@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-accent="amber">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>小念 Nian · 决策驱动的个人智能体（v2.0 高保真交互原型）</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell" id="shell">
+  <aside class="rail" aria-label="主工作区导航">
+    <div class="rail-top">
+      <a class="brand" href="#/today" aria-label="小念 Nian，回到今日">
+        <span class="brand-mark" aria-hidden="true">
+          <span class="brand-dot"></span>
+          <span class="brand-char">念</span>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">小念</span>
+          <span class="brand-sub">Nian · v2.0</span>
+        </span>
+      </a>
+      <span class="proto-tag" title="纯前端可交互验收原型">原型预览</span>
+    </div>
+
+    <nav class="nav" id="nav" aria-label="主导航"></nav>
+
+    <div class="rail-foot">
+      <button class="rail-btn primary-soft" type="button" data-action="open-drop">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
+        <span>丢给小念</span>
+      </button>
+
+      <button class="rail-btn" type="button" data-action="open-settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        <span>设置</span>
+      </button>
+
+      <div class="proto-controls" aria-label="原型辅助控制">
+        <button class="mini-link" type="button" data-action="open-morning">预览晨间推送</button>
+        <button class="mini-link" type="button" data-action="reset-demo">重置演示</button>
+      </div>
+    </div>
+  </aside>
+
+  <header class="mobile-top">
+    <a class="brand compact" href="#/today">
+      <span class="brand-mark" aria-hidden="true"><span class="brand-dot"></span><span class="brand-char">念</span></span>
+      <span class="brand-name">小念</span>
+    </a>
+    <div class="mobile-top-actions">
+      <button class="icon-pill" type="button" data-action="open-morning" title="晨间推送预览">08:00</button>
+      <button class="icon-pill accent" type="button" data-action="open-drop">+ 丢给小念</button>
+      <button class="icon-pill" type="button" data-action="open-settings" aria-label="设置">设置</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <div class="stage" id="view" tabindex="-1">
+      <p class="muted">正在打开小念…</p>
+    </div>
+  </main>
+
+  <nav class="mobile-nav" id="mobile-nav" aria-label="移动端主导航"></nav>
+</div>
+
+<div id="modal-root"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
