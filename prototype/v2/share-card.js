@@ -1,73 +1,49 @@
-// 纯前端开工规格生成、本地文件下载与 Canvas 2x 分享长图绘制
+// 纯前端统一开工指令（xxx.md）生成、本地下载与 4 类 Canvas 2x 分享长图绘制
 
-export function buildLaunchArtifacts(card, target) {
-  const bp = card.blueprint || {
-    serial: card.serial || '#NIAN-DRAFT',
-    coreBet: card.yours,
-    mvpScope: card.test?.steps?.slice(0, 2) || ['完成最小验证切片'],
-    nonGoals: ['不引入多余平台依赖', '超出止损线立即停手'],
-    recipe: card.recipe?.tools || [],
-    steps: card.test?.steps || [],
-    passLine: card.test?.pass || '',
-    stopLine: card.test?.stop || '',
-  };
+export function slugifyFilename(title, serial) {
+  const cleanTitle = String(title || '')
+    .trim()
+    .replace(/[\\/:*?"<>|\s]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 28);
+  if (cleanTitle) return `${cleanTitle}.md`;
+  const cleanSerial = String(serial || '').replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
+  return `${cleanSerial || 'nian-plan'}.md`;
+}
 
-  const recipeMd = (bp.recipe || []).map((t) => `- **${t.name}**：${t.role}`).join('\n');
-  const stepsMd = (bp.steps || []).map((s, i) => `${i + 1}. ${s}`).join('\n');
+export function buildPromptMarkdown(card) {
+  const bp = card.blueprint || {};
+  const coreBet = bp.coreBet || card.yours || card.title;
+  const tools = bp.recipe || card.recipe?.tools || [];
+  const steps = bp.steps || card.test?.steps || [];
+  const passLine = bp.passLine || card.test?.pass || '';
+  const stopLine = bp.stopLine || card.test?.stop || '';
+  const nonGoals = bp.nonGoals || ['不超出预设验证工时与止损线', '不做未写进步骤的额外后台功能'];
 
-  const promptMd = `# ${bp.serial} · ${card.title}\n\n` +
-    `## 核心赌注\n${bp.coreBet}\n\n` +
-    `## 严格 MVP 边界\n${(bp.mvpScope || []).map((s) => `- ${s}`).join('\n')}\n\n` +
-    `## 明确不做\n${(bp.nonGoals || []).map((s) => `- ${s}`).join('\n')}\n\n` +
-    `## 用到的东西与分工\n${recipeMd}\n\n` +
-    `## 分步执行清单\n${stepsMd}\n\n` +
-    `## 赢与停标准\n- **成立标准**：${bp.passLine}\n- **止损线**：${bp.stopLine}\n`;
+  const stepsMd = steps.length ? steps.map((s, i) => `${i + 1}. ${s}`).join('\n') : '1. 跑通最小可验证样本';
+  const toolsMd = tools.length ? tools.map((t) => `- **${t.name}**：${t.role}`).join('\n') : '- 按实际顺手工具推进';
+  const nonGoalsMd = nonGoals.map((s) => `- ${s}`).join('\n');
 
-  const claudeMd = `# CLAUDE.md · 任务约束（由小念 Nian ${bp.serial} 生成）\n` +
-    `- 目标：只实现「${card.title}」最小可演示验证。\n` +
-    `- 禁止越界：${(bp.nonGoals || []).join('；')}\n` +
-    `- 验收硬指标：${bp.passLine}\n` +
-    `- 止损红线：${bp.stopLine}\n`;
+  return `# ${card.title}\n\n`
+    + `## 目标与你的版本\n`
+    + (card.goal ? `- 所属方向：${card.goal}\n` : '')
+    + `- 核心做法：${coreBet}\n\n`
+    + `## 分步动作\n${stepsMd}\n\n`
+    + `## 用到的东西\n${toolsMd}\n\n`
+    + `## 成立标准与止损线\n`
+    + `- **成立标准**：${passLine || '取得可观察的真实反馈'}\n`
+    + `- **止损线**：${stopLine || '超过预计投入仍卡死即停手'}\n\n`
+    + `## 明确不做\n${nonGoalsMd}\n`;
+}
 
-  const blueprintJson = JSON.stringify({ serial: bp.serial, title: card.title, goal: card.goal, ambitionType: card.ambitionType, ...bp }, null, 2);
-
-  if (target === 'claude-code') {
-    return {
-      filename: `${bp.serial.replace('#', '').toLowerCase()}-claude-spec.md`,
-      previewLabel: 'Claude Code 启动指令 + prompt.md / CLAUDE.md 规格',
-      command: `cat <<'EOF' > prompt.md\n${promptMd}EOF\nclaude "请先阅读当前目录 CLAUDE.md 与 prompt.md，按分步执行清单完成第 1 步最小验证并汇报结果。"`,
-      files: { 'prompt.md': promptMd, 'CLAUDE.md': claudeMd, 'blueprint.json': blueprintJson },
-    };
-  }
-  if (target === 'codex') {
-    return {
-      filename: `${bp.serial.replace('#', '').toLowerCase()}-codex-task.md`,
-      previewLabel: 'Codex CLI 任务指令 + AGENTS.md 片段',
-      command: `codex exec "阅读 prompt.md 中的 ${bp.serial} 蓝图规格，严格守住 MVP 边界，仅完成第 1~2 步最小闭环并运行验证。"\n\n---\n${promptMd}`,
-      files: { 'prompt.md': promptMd, 'AGENTS.md': claudeMd, 'blueprint.json': blueprintJson },
-    };
-  }
-  if (target === 'cursor') {
-    return {
-      filename: `${bp.serial.replace('#', '').toLowerCase()}-cursor-rules.md`,
-      previewLabel: 'Cursor Rules + 分步任务提示词',
-      command: `【粘贴到 Cursor Composer】\n请严格依据以下小念蓝图 ${bp.serial} 开工，每完成一步先自检再继续：\n\n${promptMd}`,
-      files: { 'prompt.md': promptMd, '.cursorrules': claudeMd, 'blueprint.json': blueprintJson },
-    };
-  }
-  if (target === 'muse') {
-    return {
-      filename: `${bp.serial.replace('#', '').toLowerCase()}-brief.txt`,
-      previewLabel: '高密度单段开工简报（适配对话型 Agent）',
-      command: `请作为我的执行搭档，严格按这份【小念方案 ${bp.serial}】帮我完成「${card.title}」：\n1) 核心目标：${bp.coreBet}\n2) 用到的东西：${(bp.recipe || []).map((t) => `${t.name}(${t.role})`).join(' + ')}\n3) 前两步立刻要做的事：${(bp.steps || []).slice(0, 2).join(' → ')}\n4) 成立标准：${bp.passLine}；超过止损线（${bp.stopLine}）立即提醒我收手。先给我第 1 步的可执行产出。`,
-      files: { 'brief.txt': promptMd, 'blueprint.json': blueprintJson },
-    };
-  }
+// 保留兼容导出，统一指向通用模板
+export function buildLaunchArtifacts(card) {
+  const markdown = buildPromptMarkdown(card);
   return {
-    filename: `${bp.serial.replace('#', '').toLowerCase()}-blueprint.json`,
-    previewLabel: '蓝图分享长图（前端 Canvas 2x 高清渲染）',
-    command: blueprintJson,
-    files: { 'prompt.md': promptMd, 'CLAUDE.md': claudeMd, 'blueprint.json': blueprintJson },
+    filename: slugifyFilename(card.title, card.serial),
+    previewLabel: '通用开工指令（适配任意 AI 工具）',
+    command: markdown,
+    files: { 'prompt.md': markdown },
   };
 }
 
@@ -100,30 +76,21 @@ function wrapText(ctx, text, maxWidth) {
   return lines;
 }
 
-export function renderBlueprintShareDataUrl(card, ambitionText, isDark = false) {
-  const bp = card.blueprint || {
-    serial: card.serial || '#NIAN-DRAFT',
-    coreBet: card.yours,
-    recipe: card.recipe?.tools || [],
-    steps: card.test?.steps || [],
-    passLine: card.test?.pass || '',
-    stopLine: card.test?.stop || '',
+function createCanvasPalette(isDark) {
+  return {
+    bgTop: isDark ? '#1A1916' : '#FDFCF9',
+    bgBot: isDark ? '#12110F' : '#F4EFE4',
+    accent: isDark ? '#E0B45A' : '#9A6B16',
+    ink: isDark ? '#F3F2EE' : '#161618',
+    ink2: isDark ? '#A8ABB3' : '#52545A',
+    ink3: isDark ? '#70747D' : '#868991',
+    box: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.82)',
+    line: isDark ? 'rgba(255,255,255,0.10)' : 'rgba(22,22,24,0.10)',
+    border: isDark ? 'rgba(224,180,90,0.38)' : 'rgba(184,134,45,0.36)',
   };
+}
 
-  const w = 720;
-  const pad = 44;
-  const innerW = w - pad * 2;
-  const probe = document.createElement('canvas').getContext('2d');
-  probe.font = '600 28px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  const titleLines = wrapText(probe, card.title, innerW);
-  probe.font = '400 18px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  const betLines = wrapText(probe, bp.coreBet, innerW - 28);
-  const stepLinesCount = (bp.steps || []).slice(0, 4).reduce((acc, s) => acc + wrapText(probe, `• ${s}`, innerW - 28).length, 0);
-  const passLines = wrapText(probe, `成立标准：${bp.passLine}`, innerW - 28);
-  const stopLines = wrapText(probe, `止损红线：${bp.stopLine}`, innerW - 28);
-
-  const h = 300 + titleLines.length * 38 + betLines.length * 26 + (bp.recipe?.length || 1) * 32 + stepLinesCount * 26 + (passLines.length + stopLines.length) * 26;
-
+function initPosterCanvas(w, h, pal) {
   const canvas = document.createElement('canvas');
   const scale = 2;
   canvas.width = w * scale;
@@ -132,50 +99,233 @@ export function renderBlueprintShareDataUrl(card, ambitionText, isDark = false) 
   ctx.scale(scale, scale);
 
   const bg = ctx.createLinearGradient(0, 0, w, h);
-  if (isDark) {
-    bg.addColorStop(0, '#1E1A12');
-    bg.addColorStop(1, '#14130F');
-  } else {
-    bg.addColorStop(0, '#FFFDF7');
-    bg.addColorStop(1, '#FAF2DC');
-  }
+  bg.addColorStop(0, pal.bgTop);
+  bg.addColorStop(1, pal.bgBot);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  const gold = isDark ? '#E0B45A' : '#9A6B16';
-  const ink = isDark ? '#F3F2EE' : '#161618';
-  const ink2 = isDark ? '#B1B3BA' : '#52545A';
-  const boxBg = isDark ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.78)';
-
-  ctx.strokeStyle = isDark ? 'rgba(224,180,90,0.48)' : 'rgba(184,134,45,0.52)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = pal.border;
+  ctx.lineWidth = 1.5;
   ctx.strokeRect(18, 18, w - 36, h - 36);
+  return { canvas, ctx };
+}
+
+function drawPosterFooter(ctx, w, h, pad, pal) {
+  ctx.strokeStyle = pal.line;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad, h - 62);
+  ctx.lineTo(w - pad, h - 62);
+  ctx.stroke();
+
+  ctx.fillStyle = pal.ink3;
+  ctx.font = '400 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+  ctx.fillText('小念 Nian · 接住你心里一闪而过的念头，平时替你养着，时机到了叫醒你', pad, h - 35);
+}
+
+export function renderShareCardDataUrl({ kind = 'plan', data, isDark = false }) {
+  const pal = createCanvasPalette(isDark);
+  const w = 720;
+  const pad = 44;
+  const innerW = w - pad * 2;
+  const probe = document.createElement('canvas').getContext('2d');
+
+  if (kind === 'work') {
+    const work = data || {};
+    probe.font = '700 28px "Songti SC", "Noto Serif SC", serif';
+    const titleLines = wrapText(probe, work.title || '个人作品', innerW);
+    probe.font = '400 18px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    const impactLines = wrapText(probe, work.impact || '完成最小验证并收口成真实作品', innerW - 28);
+    const h = 360 + titleLines.length * 40 + impactLines.length * 28;
+    const { canvas, ctx } = initPosterCanvas(w, h, pal);
+
+    let y = 60;
+    ctx.fillStyle = pal.accent;
+    ctx.font = '600 14px "SF Mono", ui-monospace, monospace';
+    ctx.fillText(`NIAN WORK  ${work.serial || '#01'}`, pad, y);
+    ctx.textAlign = 'right';
+    ctx.fillText(work.date || '近期做成', w - pad, y);
+    ctx.textAlign = 'left';
+
+    y += 46;
+    ctx.fillStyle = pal.ink;
+    ctx.font = '700 28px "Songti SC", "Noto Serif SC", serif';
+    for (const line of titleLines) {
+      ctx.fillText(line, pad, y);
+      y += 40;
+    }
+
+    y += 16;
+    const boxH = 54 + impactLines.length * 28;
+    ctx.fillStyle = pal.box;
+    ctx.fillRect(pad, y, innerW, boxH);
+    ctx.fillStyle = pal.accent;
+    ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText('真实产出', pad + 16, y + 26);
+    ctx.fillStyle = pal.ink;
+    ctx.font = '400 18px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    let iy = y + 54;
+    for (const line of impactLines) {
+      ctx.fillText(line, pad + 16, iy);
+      iy += 28;
+    }
+    y += boxH + 26;
+
+    if (work.badge) {
+      ctx.fillStyle = pal.ink2;
+      ctx.font = '500 15px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.fillText(`标签：${work.badge}`, pad, y);
+    }
+
+    drawPosterFooter(ctx, w, h, pad, pal);
+    return canvas.toDataURL('image/png');
+  }
+
+  if (kind === 'badge') {
+    const b = data || {};
+    probe.font = '400 17px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    const descLines = wrapText(probe, b.desc || '', innerW - 32);
+    const srcLines = b.sourceTitle ? wrapText(probe, `点亮项目：${b.sourceTitle}`, innerW - 32) : [];
+    const h = 380 + descLines.length * 26 + srcLines.length * 26;
+    const { canvas, ctx } = initPosterCanvas(w, h, pal);
+
+    let y = 60;
+    ctx.fillStyle = pal.accent;
+    ctx.font = '600 14px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText(`小念成就勋章 · ${b.family || '出手'}线`, pad, y);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${b.rarity || '常规'} · ${b.unlockedAt || '已点亮'}`, w - pad, y);
+    ctx.textAlign = 'left';
+
+    y += 56;
+    ctx.fillStyle = pal.ink;
+    ctx.font = '700 34px "Songti SC", "Noto Serif SC", serif';
+    ctx.fillText(b.name || '勋章', pad, y);
+
+    y += 38;
+    const boxH = 44 + (descLines.length + srcLines.length) * 26 + (srcLines.length ? 10 : 0);
+    ctx.fillStyle = pal.box;
+    ctx.fillRect(pad, y, innerW, boxH);
+    ctx.fillStyle = pal.ink;
+    ctx.font = '400 17px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    let by = y + 34;
+    for (const line of descLines) {
+      ctx.fillText(line, pad + 16, by);
+      by += 26;
+    }
+    if (srcLines.length) {
+      by += 8;
+      ctx.fillStyle = pal.accent;
+      for (const line of srcLines) {
+        ctx.fillText(line, pad + 16, by);
+        by += 26;
+      }
+    }
+
+    drawPosterFooter(ctx, w, h, pad, pal);
+    return canvas.toDataURL('image/png');
+  }
+
+  if (kind === 'summary') {
+    const { stats = {}, works = [], badges = [] } = data || {};
+    const unlockedCount = badges.filter((b) => b.unlocked).length;
+    const showWorks = works.slice(0, 3);
+    const h = 440 + showWorks.length * 36;
+    const { canvas, ctx } = initPosterCanvas(w, h, pal);
+
+    let y = 60;
+    ctx.fillStyle = pal.accent;
+    ctx.font = '600 14px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText('小念 Nian · 个人创造战绩', pad, y);
+    ctx.textAlign = 'right';
+    ctx.fillText(`勋章 ${unlockedCount} / ${badges.length || 14}`, w - pad, y);
+    ctx.textAlign = 'left';
+
+    y += 58;
+    ctx.fillStyle = pal.ink;
+    ctx.font = '700 38px "Songti SC", "Noto Serif SC", serif';
+    ctx.fillText(`做成作品 ${works.length} 件`, pad, y);
+
+    y += 34;
+    const tileW = (innerW - 24) / 3;
+    const metrics = [
+      ['认真拍板', `${stats.decidedCount || 0} 次`],
+      ['过滤噪音', `${stats.filteredNoise || 0} 条`],
+      ['避坑省时', `约 ${stats.savedHours || 0}h`],
+    ];
+    metrics.forEach(([label, val], idx) => {
+      const x = pad + idx * (tileW + 12);
+      ctx.fillStyle = pal.box;
+      ctx.fillRect(x, y, tileW, 82);
+      ctx.fillStyle = pal.ink3;
+      ctx.font = '500 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.fillText(label, x + 14, y + 28);
+      ctx.fillStyle = pal.ink;
+      ctx.font = '700 22px "SF Mono", ui-monospace, monospace';
+      ctx.fillText(val, x + 14, y + 60);
+    });
+
+    y += 116;
+    ctx.fillStyle = pal.accent;
+    ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText('代表作品收藏', pad, y);
+    y += 28;
+    ctx.font = '500 16px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    for (const wk of showWorks) {
+      ctx.fillStyle = pal.ink;
+      ctx.fillText(`${wk.serial || ''}  ${wk.title}`, pad, y);
+      y += 34;
+    }
+
+    drawPosterFooter(ctx, w, h, pad, pal);
+    return canvas.toDataURL('image/png');
+  }
+
+  // kind === 'plan'
+  const card = data || {};
+  const bp = card.blueprint || {
+    coreBet: card.yours || card.title,
+    recipe: card.recipe?.tools || [],
+    steps: card.test?.steps || [],
+    passLine: card.test?.pass || '',
+    stopLine: card.test?.stop || '',
+  };
+  probe.font = '700 27px "Songti SC", "Noto Serif SC", serif';
+  const titleLines = wrapText(probe, card.title || '行动方案', innerW);
+  probe.font = '400 17px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+  const betLines = wrapText(probe, bp.coreBet, innerW - 28);
+  const stepLinesCount = (bp.steps || []).slice(0, 4).reduce((acc, s) => acc + wrapText(probe, `• ${s}`, innerW - 24).length, 0);
+  const passLines = wrapText(probe, `成立标准：${bp.passLine}`, innerW - 28);
+  const stopLines = wrapText(probe, `止损红线：${bp.stopLine}`, innerW - 28);
+
+  const h = 320 + titleLines.length * 38 + betLines.length * 26 + Math.max(1, bp.recipe?.length || 0) * 28 + stepLinesCount * 25 + (passLines.length + stopLines.length) * 25;
+  const { canvas, ctx } = initPosterCanvas(w, h, pal);
 
   let y = 58;
-  ctx.fillStyle = gold;
-  ctx.font = '600 15px "SF Mono", ui-monospace, monospace';
-  ctx.fillText(`NIAN BLUEPRINT  ${bp.serial}`, pad, y);
+  ctx.fillStyle = pal.accent;
+  ctx.font = '600 14px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+  ctx.fillText('小念 Nian · 行动卡片', pad, y);
   ctx.textAlign = 'right';
-  ctx.fillText(ambitionText || '已定稿方案', w - pad, y);
+  ctx.fillText(card.goal || '个人创造', w - pad, y);
   ctx.textAlign = 'left';
 
   y += 42;
-  ctx.fillStyle = ink;
-  ctx.font = '600 28px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+  ctx.fillStyle = pal.ink;
+  ctx.font = '700 27px "Songti SC", "Noto Serif SC", serif';
   for (const line of titleLines) {
     ctx.fillText(line, pad, y);
     y += 38;
   }
 
   y += 10;
-  ctx.fillStyle = boxBg;
   const betBoxH = 38 + betLines.length * 26;
+  ctx.fillStyle = pal.box;
   ctx.fillRect(pad, y, innerW, betBoxH);
-  ctx.fillStyle = gold;
+  ctx.fillStyle = pal.accent;
   ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText('核心赌注', pad + 14, y + 22);
-  ctx.fillStyle = ink;
-  ctx.font = '400 18px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+  ctx.fillText('你的版本', pad + 14, y + 22);
+  ctx.fillStyle = pal.ink;
+  ctx.font = '400 17px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   let by = y + 48;
   for (const line of betLines) {
     ctx.fillText(line, pad + 14, by);
@@ -183,27 +333,29 @@ export function renderBlueprintShareDataUrl(card, ambitionText, isDark = false) 
   }
   y += betBoxH + 18;
 
-  ctx.fillStyle = gold;
-  ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText('用到的东西', pad, y);
-  y += 24;
-  ctx.font = '400 16px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  for (const tool of bp.recipe || []) {
-    ctx.fillStyle = ink;
-    ctx.fillText(`▪ ${tool.name} — `, pad, y);
-    const nw = ctx.measureText(`▪ ${tool.name} — `).width;
-    ctx.fillStyle = ink2;
-    ctx.fillText(tool.role, pad + nw, y);
-    y += 28;
+  if (bp.recipe?.length) {
+    ctx.fillStyle = pal.accent;
+    ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillText('用到的东西', pad, y);
+    y += 24;
+    ctx.font = '400 15px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    for (const tool of bp.recipe) {
+      ctx.fillStyle = pal.ink;
+      ctx.fillText(`▪ ${tool.name} — `, pad, y);
+      const nw = ctx.measureText(`▪ ${tool.name} — `).width;
+      ctx.fillStyle = pal.ink2;
+      ctx.fillText(tool.role, pad + nw, y);
+      y += 27;
+    }
+    y += 8;
   }
 
-  y += 12;
-  ctx.fillStyle = gold;
+  ctx.fillStyle = pal.accent;
   ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   ctx.fillText('最小验证步骤', pad, y);
   y += 24;
-  ctx.fillStyle = ink;
-  ctx.font = '400 16px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+  ctx.fillStyle = pal.ink;
+  ctx.font = '400 15.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   for (const step of (bp.steps || []).slice(0, 4)) {
     for (const line of wrapText(ctx, `• ${step}`, innerW - 14)) {
       ctx.fillText(line, pad, y);
@@ -211,26 +363,27 @@ export function renderBlueprintShareDataUrl(card, ambitionText, isDark = false) 
     }
   }
 
-  y += 12;
-  ctx.fillStyle = boxBg;
+  y += 10;
   const lineBoxH = 26 + (passLines.length + stopLines.length) * 25;
+  ctx.fillStyle = pal.box;
   ctx.fillRect(pad, y, innerW, lineBoxH);
   let ly = y + 28;
-  ctx.fillStyle = ink;
+  ctx.fillStyle = pal.ink;
   ctx.font = '500 15px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   for (const line of passLines) {
     ctx.fillText(line, pad + 14, ly);
     ly += 25;
   }
-  ctx.fillStyle = ink2;
+  ctx.fillStyle = pal.ink2;
   for (const line of stopLines) {
     ctx.fillText(line, pad + 14, ly);
     ly += 25;
   }
 
-  ctx.fillStyle = ink2;
-  ctx.font = '400 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText('小念 Nian · 平时替你养念头，时机到了叫醒你', pad, h - 36);
-
+  drawPosterFooter(ctx, w, h, pad, pal);
   return canvas.toDataURL('image/png');
+}
+
+export function renderBlueprintShareDataUrl(card, _ambitionText, isDark = false) {
+  return renderShareCardDataUrl({ kind: 'plan', data: card, isDark });
 }

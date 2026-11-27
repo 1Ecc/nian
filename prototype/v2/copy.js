@@ -34,8 +34,9 @@ export const COPY = {
   },
   passReasons: ['本周精力顾不上', '方向不对路', '门槛还是太高'],
   passComfort: '记下了，清醒的拒绝也是资产。一个月后回头看这步放得对不对。',
-  stopComfort: '及时止损，省下的时间留给更值得的念头。这次踩坑已写入战绩簿。',
-  winCongrats: '成了！已收入作品陈列柜。要不要顺手把新能力写入「你的筹码」？',
+  stopComfort: '及时止损，省下的时间留给更值得的念头。',
+  winCongrats: '成了！已放进「战绩 → 作品卡册」。要不要顺手把新能力记入「我的条件」？',
+  rocketIcon: '<svg class="rocket-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09Z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2Z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>',
   refineCapsules: [
     { key: 'cut_4h', label: '砍到周末 4 小时' },
     { key: 'shift_angle', label: '换个切口' },

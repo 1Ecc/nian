@@ -1,11 +1,20 @@
 import { COPY } from './copy.js';
 import { createSeedState } from './seed.js';
-import { buildLaunchArtifacts, downloadTextFile, renderBlueprintShareDataUrl } from './share-card.js';
+import {
+  buildLaunchArtifacts,
+  buildPromptMarkdown,
+  downloadTextFile,
+  renderBlueprintShareDataUrl,
+  renderShareCardDataUrl,
+  slugifyFilename,
+} from './share-card.js';
 import {
   computeEnergySummary,
   esc,
   getTodayDeck,
+  renderBadgeModal,
   renderDueModal,
+  renderFollowDetailModal,
   renderFollowView,
   renderMeChatPane,
   renderMeView,
@@ -15,7 +24,7 @@ import {
   safeUrl,
 } from './views.js';
 
-const STORAGE_KEY = 'nian_v2_proto_state_v4';
+const STORAGE_KEY = 'nian_v2_proto_state_v5';
 
 function loadState() {
   try {
@@ -27,6 +36,7 @@ function loadState() {
         && parsed?.signals?.shifts?.[0]?.evidence
         && parsed?.signals?.items?.[0]?.excerpt
         && parsed?.today?.cards?.[0]?.slot
+        && parsed?.follow?.ledger?.badges?.length === 14
       ) {
         return parsed;
       }
@@ -42,6 +52,14 @@ function loadState() {
     wildForceOpen: false,
     freshStampId: null,
     followTab: 'trials',
+    waitFilter: 'all',
+    waitQuery: '',
+    recordFilter: 'all',
+    recordQuery: '',
+    recordOnlyReopen: false,
+    albumTab: 'badges',
+    albumPage: 0,
+    launchTab: 'prompt',
     signalTab: 'shifts',
     shiftFilter: 'all',
     fateFilter: 'all',
@@ -177,56 +195,115 @@ function renderModal() {
 
   if (m.type === 'launch') {
     const card = findLaunchSourceCard(m.cardId);
-    const target = m.target || state.settings.defaultLaunchTarget || 'claude-code';
-    const art = buildLaunchArtifacts(card, target);
+    const tab = m.tab || state.ui.launchTab || 'prompt';
+    const filename = slugifyFilename(card.title, card.serial);
+    const markdown = buildPromptMarkdown(card);
     const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    const shareUrl = target === 'bundle' ? renderBlueprintShareDataUrl(card, card.goal || '已定稿方案', isDark) : '';
+    const shareUrl = tab === 'share' ? renderShareCardDataUrl({ kind: 'plan', data: card, isDark }) : '';
+    const pngBase = filename.replace(/\.md$/, '') || 'nian-plan';
+    const isExistingTrial = m.isTrial || state.follow.trials.some((t) => t.id === card.id || t.id === `trial-${card.id}`);
 
     root.innerHTML = `
       <div class="backdrop" data-action="close-modal-backdrop">
-        <div class="modal wide" role="dialog" aria-modal="true" aria-label="交给外部工具开工">
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="开工指令">
           <div class="modal-head">
-            <div>
-              <strong>交给外部工具开工</strong>
-              <span class="faint" style="margin-left:8px;font-size:12.5px;">${esc(card.title)}</span>
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              ${COPY.rocketIcon}
+              <strong>开工指令</strong>
+              <span class="faint" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(card.title)}</span>
             </div>
             <button class="btn ghost sm" type="button" data-action="close-modal">关闭</button>
           </div>
           <div class="modal-body">
-            <div class="launch-targets">
-              ${COPY.launchTargets.map((lt) => `
-                <button type="button" class="target-slot ${target === lt.id ? 'active' : ''}" data-action="select-launch-target" data-target="${esc(lt.id)}">
-                  <strong style="font-size:13px;">${esc(lt.name)}</strong>
-                  <span class="faint" style="font-size:11.5px;">${esc(lt.tag)}</span>
-                </button>
-              `).join('')}
+            <div class="tabs" role="tablist" style="width:fit-content;">
+              <button type="button" class="tab ${tab === 'prompt' ? 'active' : ''}" data-action="select-launch-tab" data-tab="prompt">开工指令（${esc(filename)}）</button>
+              <button type="button" class="tab ${tab === 'share' ? 'active' : ''}" data-action="select-launch-tab" data-tab="share">分享长图</button>
             </div>
 
-            ${target === 'bundle' ? `
+            ${tab === 'share' ? `
               <div class="share-preview">
-                <img src="${shareUrl}" alt="分享长图预览">
-                <a class="btn gold sm" href="${shareUrl}" download="${esc((card.serial || 'nian').replace('#', ''))}-plan.png">保存分享长图 PNG</a>
+                <img src="${shareUrl}" alt="方案分享长图预览">
+                <a class="btn primary sm" href="${shareUrl}" download="${esc(pngBase)}-plan.png">保存分享长图 PNG</a>
               </div>
             ` : `
               <div>
-                <div class="card-top" style="margin-bottom:6px;">
-                  <span class="faint" style="font-size:12px;">${esc(art.previewLabel)}</span>
-                  <div style="display:flex;gap:6px;">
+                <div class="card-top" style="margin-bottom:8px;">
+                  <span class="faint" style="font-size:12px;">统一格式，可直接丢给任意 AI 工具或代码助手开干</span>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     <button class="btn sm" type="button" data-action="copy-launch">一键复制指令</button>
-                    <button class="btn sm" type="button" data-action="download-launch">下载 prompt.md</button>
+                    <button class="btn sm" type="button" data-action="download-launch">下载 ${esc(filename)}</button>
                   </div>
                 </div>
-                <pre class="code-preview">${esc(art.command)}</pre>
+                <pre class="code-preview">${esc(markdown)}</pre>
               </div>
             `}
           </div>
           <div class="modal-foot">
-            <button class="btn ghost" type="button" data-action="close-modal">先不开工</button>
-            <button class="btn primary" type="button" data-action="confirm-launch" data-id="${esc(card.id)}" data-target="${esc(target)}">确认，开始试</button>
+            ${isExistingTrial ? `
+              <button class="btn primary" type="button" data-action="close-modal">完成</button>
+            ` : `
+              <button class="btn ghost" type="button" data-action="close-modal">先放着</button>
+              <button class="btn primary" type="button" data-action="confirm-launch" data-id="${esc(card.id)}">开始试做（放入在试）</button>
+            `}
           </div>
         </div>
       </div>
     `;
+    return;
+  }
+
+  if (m.type === 'share') {
+    const ledger = state.follow?.ledger || {};
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    let title = '分享长图';
+    let downloadName = 'nian-share.png';
+    let data = null;
+
+    if (m.kind === 'work') {
+      const work = (ledger.wins || []).find((w) => w.id === m.id);
+      if (!work) { root.innerHTML = ''; return; }
+      title = `作品卡片 · ${work.serial || ''}`;
+      downloadName = `${slugifyFilename(work.title, work.serial).replace(/\.md$/, '')}-work.png`;
+      data = work;
+    } else if (m.kind === 'badge') {
+      const badge = (ledger.badges || []).find((b) => b.id === m.id);
+      if (!badge) { root.innerHTML = ''; return; }
+      title = `成就勋章 · ${badge.name}`;
+      downloadName = `nian-badge-${badge.id}.png`;
+      data = badge;
+    } else {
+      title = '个人战绩长图';
+      downloadName = 'nian-summary.png';
+      data = { stats: ledger.stats || {}, works: ledger.wins || [], badges: ledger.badges || [] };
+    }
+
+    const shareUrl = renderShareCardDataUrl({ kind: m.kind || 'summary', data, isDark });
+    root.innerHTML = `
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+          <div class="modal-head">
+            <strong>${esc(title)}</strong>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="modal-body">
+            <div class="share-preview">
+              <img src="${shareUrl}" alt="${esc(title)}">
+              <a class="btn primary sm" href="${shareUrl}" download="${esc(downloadName)}">保存分享长图 PNG</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (m.type === 'follow-detail') {
+    root.innerHTML = renderFollowDetailModal(state, m);
+    return;
+  }
+
+  if (m.type === 'badge-detail') {
+    root.innerHTML = renderBadgeModal(state, m.id);
     return;
   }
 
@@ -578,7 +655,7 @@ function renderModal() {
                 ['sources', '信号源'],
                 ['models', '模型连接'],
                 ['push', '推送渠道'],
-                ['agents', '外部 Agent 连接器'],
+                ['agents', '开工与分享'],
                 ['data', '数据与隐私'],
               ].map(([id, label]) => `
                 <button type="button" class="settings-tab ${st === id ? 'active' : ''}" data-action="settings-tab" data-tab="${id}">${label}</button>
@@ -738,18 +815,8 @@ function renderSettingsPane(tab) {
   if (tab === 'agents') {
     return `
       <div>
-        <h3 style="margin-bottom:6px;">外部 Agent 连接器（一期导出偏好 → 二期真派单）</h3>
-        <p class="muted" style="font-size:13px;margin-bottom:12px;">一期专注把蓝图金卡编译成目标工具最顺手的开工包；二期开放本机 CLI / MCP 授权执行并回传验收卡。</p>
-        <div style="display:grid;gap:8px;">
-          ${COPY.launchTargets.map((lt) => `
-            <div class="row-item">
-              <div><strong>${esc(lt.name)}</strong><div class="faint" style="font-size:12px;">${esc(lt.tag)}</div></div>
-              <button class="btn sm ${s.defaultLaunchTarget === lt.id ? 'primary' : ''}" type="button" data-action="set-default-target" data-target="${esc(lt.id)}">
-                ${s.defaultLaunchTarget === lt.id ? '默认发射槽' : '设为默认'}
-              </button>
-            </div>
-          `).join('')}
-        </div>
+        <h3 style="margin-bottom:6px;">开工指令与分享规格</h3>
+        <p class="muted" style="font-size:13px;margin-bottom:12px;">当前统一导出标准结构的 <code>xxx.md</code> 开工文档与分享长图，可直接交给任意外部 AI 编程/写作助手使用，无需单独区分工具阵地。</p>
       </div>
     `;
   }
@@ -757,13 +824,44 @@ function renderSettingsPane(tab) {
   return `
     <div>
       <h3 style="margin-bottom:6px;">数据主权与本地存储</h3>
-      <p class="muted" style="font-size:13px;margin-bottom:12px;">全部档案、账本、蓝图与反馈事件均存在你自己的本机仓库里。凭据仅存于 0600 权限文件中，绝不上传第三方。</p>
+      <p class="muted" style="font-size:13px;margin-bottom:12px;">全部档案、跟进记录、定稿方案与反馈事件均存在你自己的本机仓库里。凭据仅存于 0600 权限文件中，绝不上传第三方。</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn primary sm" type="button" data-action="export-state-json">导出全量档案与账本 JSON</button>
+        <button class="btn primary sm" type="button" data-action="export-state-json">导出全量档案 JSON</button>
         <button class="btn danger sm" type="button" data-action="reset-demo">重置原型演示状态</button>
       </div>
     </div>
   `;
+}
+
+function buildSnapshotFromCard(card) {
+  if (!card) return null;
+  return {
+    goal: card.goal || '',
+    title: card.title || '',
+    hook: card.hook || '',
+    cost: card.cost || '',
+    yours: card.draftPatch?.yours || card.yours || '',
+    cheaper: card.cheaper || '',
+    recipe: card.recipe || null,
+    signals: card.signals || [],
+    shift: card.shift || '',
+    fit: card.fit || [],
+    against: card.against || [],
+  };
+}
+
+function bumpBadge(badgeId, sourceTitle = '', sourceId = '', delta = 1) {
+  const b = (state.follow?.ledger?.badges || []).find((x) => x.id === badgeId);
+  if (!b) return null;
+  b.progress = (b.progress || 0) + delta;
+  if (!b.unlocked && b.progress >= (b.target || 1)) {
+    b.unlocked = true;
+    b.unlockedAt = '今天';
+    b.sourceTitle = sourceTitle;
+    b.sourceId = sourceId;
+    return b.name;
+  }
+  return null;
 }
 
 function findLaunchSourceCard(cardId) {
@@ -771,14 +869,16 @@ function findLaunchSourceCard(cardId) {
   if (fromToday) return fromToday;
   const fromTrial = state.follow.trials.find((t) => t.id === cardId);
   if (fromTrial) {
+    const snap = fromTrial.cardSnapshot || {};
     return {
       id: fromTrial.id,
       serial: fromTrial.serial || '#NIAN-TRIAL',
       title: fromTrial.title,
       goal: fromTrial.goal,
+      yours: snap.yours || '',
       ambitionType: fromTrial.ambitionType || 'depth',
       blueprint: fromTrial.blueprint,
-      recipe: { tools: fromTrial.blueprint?.recipe || [] },
+      recipe: { tools: fromTrial.blueprint?.recipe || snap.recipe?.tools || [] },
       test: { steps: fromTrial.steps.map((s) => s.t), pass: fromTrial.pass, stop: fromTrial.stop },
     };
   }
@@ -878,6 +978,7 @@ function ensureTrialFromCard(card, launchTarget = null) {
     stop: card.blueprint?.stopLine || card.test.stop,
     notes: [],
     blueprint: card.blueprint,
+    cardSnapshot: card.cardSnapshot || buildSnapshotFromCard(card),
     result: null,
   };
   state.follow.trials.unshift(tr);
@@ -1293,20 +1394,27 @@ document.addEventListener('click', (e) => {
       state.ui.todayRefineId = null;
       save();
       render();
-      toast('已定稿，可以交给工具开工了');
+      toast('已定稿，可以查看开工指令了');
     }
     return;
   }
 
   if (act === 'open-launch' || act === 'open-trial-launch') {
-    state.ui.modal = { type: 'launch', cardId: id, target: state.settings.defaultLaunchTarget };
+    state.ui.modal = {
+      type: 'launch',
+      cardId: id,
+      isTrial: act === 'open-trial-launch',
+      tab: state.ui.launchTab || 'prompt',
+    };
     renderModal();
     return;
   }
 
-  if (act === 'select-launch-target') {
+  if (act === 'select-launch-tab') {
+    state.ui.launchTab = el.dataset.tab || 'prompt';
     if (state.ui.modal?.type === 'launch') {
-      state.ui.modal.target = el.dataset.target;
+      state.ui.modal.tab = state.ui.launchTab;
+      save();
       renderModal();
     }
     return;
@@ -1314,27 +1422,42 @@ document.addEventListener('click', (e) => {
 
   if (act === 'copy-launch') {
     const card = findLaunchSourceCard(state.ui.modal.cardId);
-    const art = buildLaunchArtifacts(card, state.ui.modal.target);
-    navigator.clipboard?.writeText(art.command).then(() => toast('已复制开工指令到剪贴板')).catch(() => toast('请手动复制预览框内指令'));
+    const markdown = buildPromptMarkdown(card);
+    const unlocked = bumpBadge('ach-prompt-launch', card.title, card.id);
+    if (unlocked) save();
+    navigator.clipboard?.writeText(markdown)
+      .then(() => toast(unlocked ? `已复制开工指令 · 点亮勋章「${unlocked}」` : '已复制开工指令到剪贴板'))
+      .catch(() => toast('请手动复制预览框内指令'));
     return;
   }
 
   if (act === 'download-launch') {
     const card = findLaunchSourceCard(state.ui.modal.cardId);
-    const art = buildLaunchArtifacts(card, state.ui.modal.target);
-    downloadTextFile(art.filename, art.files['prompt.md'] || art.command);
-    toast(`已导出 ${art.filename}`);
+    const filename = slugifyFilename(card.title, card.serial);
+    const markdown = buildPromptMarkdown(card);
+    const unlocked = bumpBadge('ach-prompt-launch', card.title, card.id);
+    if (unlocked) save();
+    downloadTextFile(filename, markdown);
+    toast(unlocked ? `已导出 ${filename} · 点亮勋章「${unlocked}」` : `已导出 ${filename}`);
     return;
   }
 
   if (act === 'confirm-launch') {
     const card = findLaunchSourceCard(id);
     if (card) {
+      const wasDecided = Boolean(card.decision);
       card.decision = 'try';
-      ensureTrialFromCard(card, el.dataset.target);
+      ensureTrialFromCard(card);
       if (card.slot === 'awaken' && card.waitId) {
         state.follow.waits = state.follow.waits.filter((w) => w.id !== card.waitId);
       }
+      if (!wasDecided && state.follow?.ledger?.stats) {
+        state.follow.ledger.stats.decidedCount = (state.follow.ledger.stats.decidedCount || 0) + 1;
+      }
+      bumpBadge('ach-prompt-launch', card.title, card.id);
+      if (card.draftPatch || card.refineMessages?.length) bumpBadge('ach-cut-4h', card.title, card.id);
+      if (card.slot === 'wild') bumpBadge('ach-wild-hunter', card.title, card.id);
+      if (card.slot === 'awaken' && (card.waitedDays || 0) >= 20) bumpBadge('ach-wait-wind', card.title, card.id);
       const coreCards = state.today.cards.filter((x) => x.slot !== 'wild');
       if (coreCards.length && coreCards.every((x) => x.decision)) {
         state.today.finishedAt = state.today.finishedAt || Date.now();
@@ -1345,8 +1468,7 @@ document.addEventListener('click', (e) => {
       save();
       location.hash = '#/follow';
       syncRouteFromHash();
-      const targetName = COPY.launchTargets.find((x) => x.id === el.dataset.target)?.name || el.dataset.target;
-      toast(`已交给 ${targetName} 准备开工，并放进「在试」`);
+      toast('已放入「跟进 → 在试」，可以按步骤推进了');
     }
     return;
   }
@@ -1356,15 +1478,24 @@ document.addEventListener('click', (e) => {
     const c = state.today.cards.find((x) => x.id === id);
     const v = el.dataset.v;
     if (!c) return;
+    const wasDecided = Boolean(c.decision);
     c.decision = v;
     if (state.ui.todayRefineId === c.id) state.ui.todayRefineId = null;
+    if (!wasDecided && state.follow?.ledger?.stats) {
+      state.follow.ledger.stats.decidedCount = (state.follow.ledger.stats.decidedCount || 0) + 1;
+    }
 
+    let badgeToast = null;
     if (v === 'try') {
       ensureTrialFromCard(c);
       if (c.slot === 'awaken' && c.waitId) {
         state.follow.waits = state.follow.waits.filter((w) => w.id !== c.waitId);
       }
-      toast('已加入「跟进 → 在试」');
+      if (c.draftPatch || c.refineMessages?.length) badgeToast = bumpBadge('ach-cut-4h', c.title, c.id) || badgeToast;
+      if (c.slot === 'wild') badgeToast = bumpBadge('ach-wild-hunter', c.title, c.id) || badgeToast;
+      if (c.slot === 'awaken' && (c.waitedDays || 0) >= 20) badgeToast = bumpBadge('ach-wait-wind', c.title, c.id) || badgeToast;
+      badgeToast = bumpBadge('ach-cross-field', c.title, c.id) || badgeToast;
+      toast(badgeToast ? `已加入「在试」· 点亮勋章「${badgeToast}」` : '已加入「跟进 → 在试」');
     } else if (v === 'wait') {
       if (c.slot === 'awaken') {
         if (c.fromWait && !state.follow.waits.some((w) => w.id === c.fromWait.id)) {
@@ -1382,6 +1513,7 @@ document.addEventListener('click', (e) => {
             lastChecked: '刚刚加入',
             readyItems: ['基础能力边界已出现'],
             missingItems: [c.waitFor],
+            cardSnapshot: buildSnapshotFromCard(c),
           });
         }
         toast('已放入「跟进 → 在等」');
@@ -1390,7 +1522,8 @@ document.addEventListener('click', (e) => {
       if (c.slot === 'awaken' && c.waitId) {
         state.follow.waits = state.follow.waits.filter((w) => w.id !== c.waitId);
       }
-      toast('已记入对账');
+      badgeToast = bumpBadge('ach-five-pass', c.title, c.id);
+      toast(badgeToast ? `已放过 · 点亮勋章「${badgeToast}」` : '已放过，把精力留给更值得的事');
     }
 
     const coreCards = state.today.cards.filter((x) => x.slot !== 'wild');
@@ -1435,6 +1568,9 @@ document.addEventListener('click', (e) => {
         state.today.finishedAt = null;
         state.ui.wildSkipped = false;
       }
+      if (prevDecision && state.follow?.ledger?.stats) {
+        state.follow.ledger.stats.decidedCount = Math.max(0, (state.follow.ledger.stats.decidedCount || 0) - 1);
+      }
       state.follow.trials = state.follow.trials.filter((t) => !(t.id === `trial-${c.id}` && !t.result));
       if (c.slot === 'awaken') {
         if (prevDecision === 'wait' && c.waitId) {
@@ -1467,15 +1603,38 @@ document.addEventListener('click', (e) => {
     const d = state.today.dueTrials.find((x) => x.id === id);
     if (d) {
       d.resolved = true;
+      const tr = state.follow.trials.find((x) => x.id === d.id);
       if (el.dataset.r === 'win') {
-        state.follow.ledger.wins.unshift({ id: `win-${Date.now()}`, serial: '#NIAN-011', title: d.title, date: '今天', badge: '7 天验证通关', impact: '已按成立标准收口完成' });
-        toast('太棒了！已记入作品陈列柜');
+        if (tr) tr.result = 'win';
+        const serialNum = (state.follow.ledger.wins || []).length + 1;
+        state.follow.ledger.wins.unshift({
+          id: `win-${Date.now()}`,
+          serial: `#${String(serialNum).padStart(2, '0')}`,
+          title: d.title,
+          date: '今天',
+          badge: '做成作品',
+          impact: '已按成立标准收口完成',
+          svgIcon: '<path d="M12 3l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8Z"/>',
+          cardSnapshot: tr?.cardSnapshot || null,
+        });
+        if (state.follow?.ledger?.stats) state.follow.ledger.stats.worksCount = state.follow.ledger.wins.length;
+        bumpBadge('ach-first-win', d.title, d.id);
+        bumpBadge('ach-dual-track', d.title, d.id);
+        toast(COPY.winCongrats);
       } else if (el.dataset.r === 'stop') {
-        state.follow.ledger.stops.unshift({ id: `st-${Date.now()}`, title: d.title, when: '今天安全止损', saved: '按止损线果断撤退，省下时间' });
-        toast('及时止损，省下的时间留给更值得的念头。');
+        if (tr) tr.result = 'stop';
+        state.follow.ledger.stops.unshift({
+          id: `st-${Date.now()}`,
+          title: d.title,
+          when: '今天安全止损',
+          saved: '果断收手，省下时间留给更值得的事',
+          cardSnapshot: tr?.cardSnapshot || null,
+        });
+        if (state.follow?.ledger?.stats) state.follow.ledger.stats.savedHours = (state.follow.ledger.stats.savedHours || 0) + 4;
+        bumpBadge('ach-clean-stop', d.title, d.id);
+        toast(COPY.stopComfort);
       } else {
         d.total = Math.min(60, (d.total || 7) + 7);
-        const tr = state.follow.trials.find((x) => x.id === d.id);
         if (tr) tr.total = Math.min(60, (tr.total || 7) + 7);
         toast('已延长 7 天，继续在「跟进」里盯着');
       }
@@ -1487,6 +1646,36 @@ document.addEventListener('click', (e) => {
   }
 
   if (act === 'follow-tab') { state.ui.followTab = el.dataset.tab; save(); render(); return; }
+  if (act === 'wait-filter') { state.ui.waitFilter = el.dataset.filter || 'all'; save(); render(); return; }
+  if (act === 'record-filter') { state.ui.recordFilter = el.dataset.filter || 'all'; save(); render(); return; }
+  if (act === 'album-tab') { state.ui.albumTab = el.dataset.tab || 'badges'; state.ui.albumPage = 0; save(); render(); return; }
+  if (act === 'album-page') {
+    const pageSize = window.innerWidth <= 820 ? 6 : 12;
+    const items = (state.ui.albumTab || 'badges') === 'works'
+      ? (state.follow?.ledger?.wins || [])
+      : (state.follow?.ledger?.badges || []);
+    const maxPage = Math.max(0, Math.ceil(items.length / pageSize) - 1);
+    const next = Math.max(0, Math.min(maxPage, Number(el.dataset.page) || 0));
+    state.ui.albumPage = next;
+    save();
+    render();
+    return;
+  }
+  if (act === 'open-follow-detail') {
+    state.ui.modal = { type: 'follow-detail', kind: el.dataset.kind, id };
+    renderModal();
+    return;
+  }
+  if (act === 'open-badge-detail') {
+    state.ui.modal = { type: 'badge-detail', id };
+    renderModal();
+    return;
+  }
+  if (act === 'open-share-modal') {
+    state.ui.modal = { type: 'share', kind: el.dataset.kind || 'summary', id: id || '' };
+    renderModal();
+    return;
+  }
   if (act === 'signal-tab') { state.ui.signalTab = el.dataset.tab; save(); render(); return; }
   if (act === 'funnel-range') { state.signals.funnelRange = el.dataset.range; save(); render(); return; }
   if (act === 'shift-filter') { state.ui.shiftFilter = el.dataset.kind; save(); render(); return; }
@@ -1551,10 +1740,12 @@ document.addEventListener('click', (e) => {
         lastChecked: '刚刚从预告转入',
         readyItems: [`已观察 ${e.daysSeen} 天，攒到 ${e.evidenceCount} 条线索`],
         missingItems: [e.missingEvidence],
+        cardSnapshot: null,
       });
+      const unlocked = bumpBadge('ach-promote-emerging', e.title, e.id);
       save();
       render();
-      toast('已放进「跟进 → 在等」，条件齐备叫醒你');
+      toast(unlocked ? `已放入「在等」· 点亮勋章「${unlocked}」` : '已放进「跟进 → 在等」，条件齐备叫醒你');
     }
     return;
   }
@@ -1571,16 +1762,45 @@ document.addEventListener('click', (e) => {
     const tr = state.follow.trials.find((x) => x.id === id);
     if (!tr) return;
     tr.result = el.dataset.r;
+    if (state.ui.modal?.type === 'follow-detail' && state.ui.modal.id === tr.id) {
+      state.ui.modal = null;
+    }
     if (el.dataset.r === 'win') {
-      state.follow.ledger.wins.unshift({ id: `win-${Date.now()}`, serial: tr.serial || '#NIAN-WIN', title: tr.title, date: '今天', badge: '刚通关作品', impact: tr.pass });
-      state.follow.ledger.stats.forgedWins += 1;
+      const serialNum = (state.follow.ledger.wins || []).length + 1;
+      const winId = `win-${Date.now()}`;
+      state.follow.ledger.wins.unshift({
+        id: winId,
+        serial: `#${String(serialNum).padStart(2, '0')}`,
+        title: tr.title,
+        date: '今天',
+        badge: '做成作品',
+        impact: tr.pass,
+        svgIcon: '<path d="M12 3l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8Z"/>',
+        cardSnapshot: tr.cardSnapshot || null,
+      });
+      if (state.follow?.ledger?.stats) {
+        state.follow.ledger.stats.worksCount = state.follow.ledger.wins.length;
+      }
       if (!state.me.conditions.have.some((h) => h.text.includes(tr.title.slice(0, 6)))) {
         state.me.conditions.have.push({ text: `${tr.title.slice(0, 12)}经验`, fromAuto: true });
       }
-      toast(COPY.winCongrats);
+      let unlocked = bumpBadge('ach-first-win', tr.title, winId);
+      if ((tr.day || 0) <= 3) unlocked = bumpBadge('ach-one-night', tr.title, winId) || unlocked;
+      unlocked = bumpBadge('ach-dual-track', tr.title, winId) || unlocked;
+      toast(unlocked ? `${COPY.winCongrats} 点亮勋章「${unlocked}」` : COPY.winCongrats);
     } else {
-      state.follow.ledger.stops.unshift({ id: `st-${Date.now()}`, title: tr.title, when: '今天安全止损', saved: '释放主力槽位，避开沉没成本' });
-      toast(COPY.stopComfort);
+      state.follow.ledger.stops.unshift({
+        id: `st-${Date.now()}`,
+        title: tr.title,
+        when: '今天止损停掉',
+        saved: '果断收手，省下精力留给更值得的事',
+        cardSnapshot: tr.cardSnapshot || null,
+      });
+      if (state.follow?.ledger?.stats) {
+        state.follow.ledger.stats.savedHours = (state.follow.ledger.stats.savedHours || 0) + Math.round((tr.weeklyHours || 3) * 2);
+      }
+      const unlocked = bumpBadge('ach-clean-stop', tr.title, tr.id);
+      toast(unlocked ? `${COPY.stopComfort} 点亮勋章「${unlocked}」` : COPY.stopComfort);
     }
     save();
     render();
@@ -1589,9 +1809,24 @@ document.addEventListener('click', (e) => {
 
   if (act === 'open-wish') { state.ui.modal = { type: 'wish' }; renderModal(); return; }
 
+  if (act === 'rm-wait-cond') {
+    const w = state.follow.waits.find((x) => x.id === id);
+    if (w) {
+      const idx = Number(el.dataset.idx);
+      const list = el.dataset.group === 'ready' ? w.readyItems : w.missingItems;
+      if (Array.isArray(list) && idx >= 0 && idx < list.length) {
+        list.splice(idx, 1);
+        save();
+        render();
+      }
+    }
+    return;
+  }
+
   if (act === 'simulate-awaken') {
     const w = state.follow.waits.find((x) => x.id === id);
     if (w) {
+      state.ui.modal = null;
       state.follow.waits = state.follow.waits.filter((x) => x.id !== id);
       const reasonText = `缺失条件「${w.missingItems?.[0] || w.waitFor}」今日在最新信号中已补齐。`;
       state.today.cards.unshift({
@@ -1634,6 +1869,7 @@ document.addEventListener('click', (e) => {
         },
         cheaper: '先用现成公开样例跑通一次流程，暂不接自己的完整内容。',
         against: ['新工具刚发布可能存在早期兼容问题，先小步试水'],
+        cardSnapshot: w.cardSnapshot || null,
         decision: null,
         reason: '',
         openSection: null,
@@ -1647,16 +1883,19 @@ document.addEventListener('click', (e) => {
       save();
       if (location.hash === '#/today') syncRouteFromHash();
       else location.hash = '#/today';
-      toast('条件齐备！已生成叫醒卡放回「今日」');
+      toast('条件齐备，已生成叫醒卡放回「今日」');
     }
     return;
   }
 
   if (act === 'drop-wait') {
+    if (state.ui.modal?.type === 'follow-detail' && state.ui.modal.id === id) {
+      state.ui.modal = null;
+    }
     state.follow.waits = state.follow.waits.filter((x) => x.id !== id);
     save();
     render();
-    toast('已放掉该条守候');
+    toast('已放掉，不再盯着这条');
     return;
   }
 
@@ -1664,22 +1903,27 @@ document.addEventListener('click', (e) => {
     const m = state.follow.ledger.missed.find((x) => x.id === id);
     if (m) {
       m.reopened = true;
-      toast('已复活该方向，已排入「在试」准备验证');
+      if (state.ui.modal?.type === 'follow-detail' && state.ui.modal.id === id) {
+        state.ui.modal = null;
+      }
       state.follow.trials.unshift({
         id: `trial-reopen-${Date.now()}`,
-        goal: '悔棋复活验证',
+        goal: '捡回来验证',
         title: m.title,
         tier: 'raw',
         weeklyHours: 3,
         day: 1,
         total: 7,
-        steps: [{ t: '拉取 GitHub 4k 星新方案跑通 1 个样本', done: false }],
+        steps: [{ t: '拉取新方案跑通 1 个最小样本', done: false }],
         pass: '一个周末内跑通最小版本',
-        stop: '仍需重度后端维护即止损',
+        stop: '仍需重度维护即果断收手',
         notes: [],
+        cardSnapshot: m.cardSnapshot || null,
       });
+      const unlocked = bumpBadge('ach-reopen-pick', m.title, m.id);
       save();
       render();
+      toast(unlocked ? `已捡回「在试」· 点亮勋章「${unlocked}」` : '已捡回来，放入「在试」准备验证');
     }
     return;
   }
@@ -1937,7 +2181,7 @@ document.addEventListener('click', (e) => {
   if (act === 'settings-tab') { state.settings.activeTab = el.dataset.tab; renderModal(); return; }
   if (act === 'set-theme') { state.settings.theme = el.dataset.val; save(); applyTheme(); renderModal(); return; }
   if (act === 'set-accent') { state.settings.accent = el.dataset.val; save(); applyTheme(); renderModal(); return; }
-  if (act === 'set-default-target') { state.settings.defaultLaunchTarget = el.dataset.target; save(); renderModal(); toast('默认发射槽位已更新'); return; }
+  if (act === 'set-default-target') { state.settings.defaultLaunchTarget = el.dataset.target; save(); renderModal(); toast('默认开工方式已更新'); return; }
   if (act === 'toggle-webpush') { state.settings.pushChannels.webPushEnabled = !state.settings.pushChannels.webPushEnabled; save(); renderModal(); return; }
   if (act === 'send-test-push') {
     state.settings.pushLogs.unshift({ day: '刚刚', status: 'pushed', detail: '测试推送已发出：早，这是小念的一条测试问候。' });
@@ -1990,17 +2234,29 @@ document.addEventListener('change', (e) => {
     const tr = state.follow.trials.find((x) => x.id === el.dataset.id);
     if (tr) { tr.steps[Number(el.dataset.idx)].done = el.checked; save(); render(); }
   }
+  if (el.dataset.action === 'toggle-reopen-only') {
+    state.ui.recordOnlyReopen = el.checked;
+    save();
+    render();
+  }
   if (el.dataset.action === 'fate-filter') { state.ui.fateFilter = el.value; save(); render(); }
   if (el.dataset.action === 'set-push-time') { state.settings.pushTime = el.value || '08:00'; save(); toast('晨间推送时间已更新'); }
 });
 
 document.addEventListener('input', (e) => {
-  if (e.target.dataset.action === 'item-search') {
+  const act = e.target.dataset.action;
+  if (act === 'item-search' || act === 'wait-search' || act === 'record-search') {
+    const idMap = {
+      'item-search': ['itemQuery', 'sig-item-search'],
+      'wait-search': ['waitQuery', 'wait-search-input'],
+      'record-search': ['recordQuery', 'record-search-input'],
+    };
+    const [uiKey, inputId] = idMap[act];
     const pos = e.target.selectionStart ?? e.target.value.length;
-    state.ui.itemQuery = e.target.value;
+    state.ui[uiKey] = e.target.value;
     save();
     render();
-    const nextInput = document.getElementById('sig-item-search');
+    const nextInput = document.getElementById(inputId);
     if (nextInput) {
       nextInput.focus();
       nextInput.setSelectionRange(pos, pos);
@@ -2057,17 +2313,40 @@ document.addEventListener('submit', (e) => {
     return;
   }
 
+  if (act === 'add-wait-cond') {
+    const w = state.follow.waits.find((x) => x.id === form.dataset.id);
+    const group = String(fd.get('group') || 'missing');
+    const text = String(fd.get('text') || '').trim();
+    if (w && text) {
+      if (group === 'ready') {
+        w.readyItems = w.readyItems || [];
+        w.readyItems.push(text);
+      } else {
+        w.missingItems = w.missingItems || [];
+        w.missingItems.push(text);
+      }
+      save();
+      render();
+      toast('已补充条件');
+    }
+    return;
+  }
+
   if (act === 'submit-wish') {
+    const title = String(fd.get('title') || '').trim();
+    const waitId = `wait-${Date.now()}`;
     state.follow.waits.unshift({
-      id: `wait-${Date.now()}`,
+      id: waitId,
       origin: 'wish',
-      title: String(fd.get('title') || '').trim(),
+      title,
       waitFor: String(fd.get('missing') || '').trim(),
       sinceDays: 1,
       lastChecked: '刚刚种下',
       readyItems: [String(fd.get('ready') || '').trim()],
       missingItems: [String(fd.get('missing') || '').trim()],
+      cardSnapshot: null,
     });
+    bumpBadge('ach-plant-seed', title, waitId);
     state.ui.modal = null;
     save();
     render();
@@ -2233,6 +2512,18 @@ if (viewStage) {
     }
   }, { passive: true });
 }
+
+let lastIsMobileLayout = window.innerWidth <= 820;
+window.addEventListener('resize', () => {
+  const isMobile = window.innerWidth <= 820;
+  if (isMobile !== lastIsMobileLayout) {
+    lastIsMobileLayout = isMobile;
+    if (state.ui.route === 'follow' && state.ui.followTab === 'ledger') {
+      state.ui.albumPage = 0;
+      render();
+    }
+  }
+});
 
 window.addEventListener('hashchange', syncRouteFromHash);
 syncRouteFromHash();

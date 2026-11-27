@@ -276,7 +276,7 @@ function renderDeckCard(card, state, deck) {
         ${!isFixed ? `
           <button type="button" class="today-link-btn" data-action="open-today-refine" data-id="${esc(card.id)}">改一改</button>
         ` : `
-          <button type="button" class="today-link-btn is-accent" data-action="open-launch" data-id="${esc(card.id)}">交给 ${esc(launchTargetName)} 开工</button>
+          <button type="button" class="today-link-btn is-accent today-launch-btn" data-action="open-launch" data-id="${esc(card.id)}">${COPY.rocketIcon}<span>开工指令</span></button>
         `}
       </div>
     </article>
@@ -510,219 +510,588 @@ export function renderTodayView(state) {
   `;
 }
 
+function buildFollowRecords(state) {
+  const ledger = state.follow?.ledger || {};
+  const list = [];
+  (ledger.wins || []).forEach((w) => list.push({
+    id: w.id,
+    kind: 'win',
+    statusLabel: '成了',
+    title: w.title,
+    date: w.date,
+    detail: w.impact,
+    serial: w.serial,
+    evidenceUrl: '',
+    canReopen: false,
+    reopened: false,
+    raw: w,
+    cardSnapshot: w.cardSnapshot || null,
+  }));
+  (ledger.missed || []).forEach((m) => list.push({
+    id: m.id,
+    kind: 'pass',
+    statusLabel: m.reopened ? '已捡回' : '可捡回',
+    title: m.title,
+    date: m.when,
+    detail: m.now,
+    evidenceUrl: m.evidenceUrl || '',
+    canReopen: !m.reopened,
+    reopened: Boolean(m.reopened),
+    raw: m,
+    cardSnapshot: m.cardSnapshot || null,
+  }));
+  (ledger.goodPasses || []).forEach((g) => list.push({
+    id: g.id,
+    kind: 'pass',
+    statusLabel: '放对了',
+    title: g.title,
+    date: g.when,
+    detail: g.reason,
+    evidenceUrl: g.evidenceUrl || '',
+    canReopen: false,
+    reopened: false,
+    raw: g,
+    cardSnapshot: g.cardSnapshot || null,
+  }));
+  (ledger.stops || []).forEach((s) => list.push({
+    id: s.id,
+    kind: 'stop',
+    statusLabel: '停掉了',
+    title: s.title,
+    date: s.when,
+    detail: s.saved,
+    evidenceUrl: '',
+    canReopen: false,
+    reopened: false,
+    raw: s,
+    cardSnapshot: s.cardSnapshot || null,
+  }));
+  return list;
+}
+
+function renderCardSnapshotSection(snap) {
+  if (!snap) return '';
+  return `
+    <div class="follow-snap">
+      <div class="follow-snap-head">
+        <strong>当初为什么做这个</strong>
+        ${snap.goal ? `<span class="faint">${esc(snap.goal)}</span>` : ''}
+      </div>
+      ${snap.yours ? `
+        <div class="follow-snap-sec">
+          <h4>你的版本</h4>
+          <p>${esc(snap.yours)}</p>
+        </div>
+      ` : ''}
+      ${snap.cheaper ? `
+        <div class="follow-snap-sec">
+          <h4>更省的做法</h4>
+          <p>${esc(snap.cheaper)}</p>
+        </div>
+      ` : ''}
+      ${snap.recipe ? `
+        <div class="follow-snap-sec">
+          <h4>他是怎么做到的</h4>
+          ${renderHowHeDidIt(snap.recipe)}
+        </div>
+      ` : ''}
+      ${snap.signals?.length ? `
+        <div class="follow-snap-sec">
+          <h4>发生了什么</h4>
+          <ul class="today-signals">
+            ${snap.signals.map((s) => `
+              <li>
+                <span class="today-sig-src">${esc(s.src)}</span>
+                ${safeUrl(s.url) !== '#'
+                  ? `<a class="today-sig-link" href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title)} ↗</a>`
+                  : `<span>${esc(s.title)}</span>`}
+                <span class="faint">${esc(s.when)}</span>
+              </li>
+            `).join('')}
+          </ul>
+        </div>
+      ` : ''}
+      ${snap.shift ? `
+        <div class="follow-snap-sec">
+          <h4>什么变得可能了</h4>
+          <p>${esc(snap.shift)}</p>
+        </div>
+      ` : ''}
+      ${snap.fit?.length ? `
+        <div class="follow-snap-sec">
+          <h4>为什么是你</h4>
+          <ul class="today-bullets">${snap.fit.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
+        </div>
+      ` : ''}
+      ${snap.against?.length ? `
+        <div class="follow-snap-sec">
+          <h4>反方意见</h4>
+          <ul class="today-bullets">${snap.against.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+export function renderFollowDetailModal(state, modal) {
+  const { kind, id } = modal || {};
+  let title = '';
+  let subtitle = '';
+  let bodyHtml = '';
+  let snapshot = null;
+
+  if (kind === 'trial') {
+    const tr = (state.follow.trials || []).find((x) => x.id === id);
+    if (!tr) return '';
+    const doneCount = (tr.steps || []).filter((s) => s.done).length;
+    title = tr.title;
+    subtitle = `${tr.goal} · 第 ${tr.day}/${tr.total} 天 · ${tr.weeklyHours}h/周${tr.tier === 'blueprint' ? ' · 已定稿' : ''}`;
+    snapshot = tr.cardSnapshot || null;
+    bodyHtml = `
+      <div class="follow-detail-sec">
+        <div class="follow-detail-k">
+          <strong>当前进展</strong>
+          <span class="mono faint">${doneCount}/${(tr.steps || []).length}</span>
+        </div>
+        <div class="chk-list">
+          ${(tr.steps || []).map((s, idx) => `
+            <label class="chk-item ${s.done ? 'done' : ''}">
+              <input type="checkbox" ${s.done ? 'checked' : ''} data-action="toggle-step" data-id="${esc(tr.id)}" data-idx="${idx}">
+              <span>${esc(s.t)}</span>
+            </label>
+          `).join('')}
+        </div>
+        <div class="trial-lines">
+          <div><strong>算成立：</strong>${esc(tr.pass)}</div>
+          <div class="muted"><strong>止损线：</strong>${esc(tr.stop)}</div>
+        </div>
+        ${tr.notes?.length ? `
+          <div class="notes-list">
+            ${tr.notes.map((n) => `<div class="note-row"><span class="mono faint">[${esc(n.at)}]</span> ${n.kind === 'blocker' ? '⚠ ' : ''}${esc(n.text)}</div>`).join('')}
+          </div>
+        ` : ''}
+        <form class="refine-form" data-action="add-trial-note" data-id="${esc(tr.id)}">
+          <input class="input" name="note" placeholder="记一句进展或卡点…" required>
+          <button class="btn sm" type="submit">记一笔</button>
+        </form>
+        <div class="follow-detail-actions">
+          <button class="btn primary sm" type="button" data-action="settle-trial" data-id="${esc(tr.id)}" data-r="win">成了</button>
+          <button class="btn ghost sm" type="button" data-action="settle-trial" data-id="${esc(tr.id)}" data-r="stop">停掉</button>
+          <button class="btn sm today-launch-btn" type="button" data-action="open-trial-launch" data-id="${esc(tr.id)}">${COPY.rocketIcon}<span>开工指令</span></button>
+        </div>
+      </div>
+    `;
+  } else if (kind === 'wait') {
+    const w = (state.follow.waits || []).find((x) => x.id === id);
+    if (!w) return '';
+    title = w.title;
+    subtitle = `${w.origin === 'wish' ? '我种下的' : '来自今日'} · 已等 ${w.sinceDays} 天 · 上次扫 ${w.lastChecked}`;
+    snapshot = w.cardSnapshot || null;
+    bodyHtml = `
+      <div class="follow-detail-sec">
+        <div class="follow-detail-k"><strong>还在等的条件</strong></div>
+        <p class="muted" style="font-size:13.5px;">触发时机：${esc(w.waitFor)}</p>
+        <div class="cond-edit-grid">
+          <div class="cond-col">
+            <div class="faint" style="font-size:12px;">已就绪（${(w.readyItems || []).length}）</div>
+            ${(w.readyItems || []).map((r, i) => `
+              <div class="cond-chip ready">
+                <span>✓ ${esc(r)}</span>
+                <button type="button" class="cond-rm" data-action="rm-wait-cond" data-id="${esc(w.id)}" data-group="ready" data-idx="${i}" aria-label="删除">×</button>
+              </div>
+            `).join('') || '<div class="faint" style="font-size:12.5px;">暂无已就绪条件</div>'}
+          </div>
+          <div class="cond-col">
+            <div class="faint" style="font-size:12px;">还在等（${(w.missingItems || []).length}）</div>
+            ${(w.missingItems || []).map((m, i) => `
+              <div class="cond-chip missing">
+                <span>◌ ${esc(m)}</span>
+                <button type="button" class="cond-rm" data-action="rm-wait-cond" data-id="${esc(w.id)}" data-group="missing" data-idx="${i}" aria-label="删除">×</button>
+              </div>
+            `).join('') || '<div class="faint" style="font-size:12.5px;">暂无待补条件</div>'}
+          </div>
+        </div>
+        <form class="refine-form" data-action="add-wait-cond" data-id="${esc(w.id)}">
+          <select class="input" name="group" style="width:105px;flex:none;">
+            <option value="missing">还在等</option>
+            <option value="ready">已就绪</option>
+          </select>
+          <input class="input" name="text" placeholder="补一条条件或进度…" required>
+          <button class="btn sm" type="submit">加上</button>
+        </form>
+        <div class="follow-detail-actions">
+          <button class="btn primary sm" type="button" data-action="simulate-awaken" data-id="${esc(w.id)}">条件到了，叫醒回今日</button>
+          <button class="btn ghost sm" type="button" data-action="drop-wait" data-id="${esc(w.id)}">放掉不养了</button>
+        </div>
+      </div>
+    `;
+  } else if (kind === 'ledger') {
+    const rec = buildFollowRecords(state).find((r) => r.id === id);
+    if (!rec) return '';
+    title = rec.title;
+    subtitle = `${rec.statusLabel} · ${rec.date}${rec.serial ? ` · ${rec.serial}` : ''}`;
+    snapshot = rec.cardSnapshot || null;
+    bodyHtml = `
+      <div class="follow-detail-sec">
+        <div class="follow-detail-k"><strong>结果与复盘</strong></div>
+        <p class="muted" style="font-size:13.5px;">${esc(rec.detail)}</p>
+        <div class="follow-detail-actions">
+          ${rec.kind === 'win' ? `<button class="btn primary sm" type="button" data-action="open-share-modal" data-kind="work" data-id="${esc(rec.id)}">生成作品长图</button>` : ''}
+          ${rec.canReopen ? `<button class="btn primary sm" type="button" data-action="reopen-ledger" data-id="${esc(rec.id)}">捡回来，放入在试</button>` : ''}
+          ${rec.evidenceUrl ? `<a class="btn sm" href="${esc(safeUrl(rec.evidenceUrl))}" target="_blank" rel="noopener noreferrer">查看依据 ↗</a>` : ''}
+        </div>
+      </div>
+    `;
+  } else {
+    return '';
+  }
+
+  return `
+    <div class="backdrop light" data-action="close-modal-backdrop">
+      <div class="modal follow-detail-modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <div class="me-detail-head">
+          <div style="min-width:0;">
+            <div class="faint" style="font-size:12px;">${esc(subtitle)}</div>
+            <strong class="me-detail-title" style="display:block;margin-top:3px;">${esc(title)}</strong>
+          </div>
+          <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+        </div>
+        <div class="me-detail-body">
+          ${bodyHtml}
+          ${snapshot ? renderCardSnapshotSection(snapshot) : '<p class="faint" style="font-size:12.5px;">这条由你主动记下，没有关联原始推荐卡。</p>'}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderBadgeModal(state, badgeId) {
+  const b = (state.follow?.ledger?.badges || []).find((x) => x.id === badgeId);
+  if (!b) return '';
+  return `
+    <div class="backdrop light" data-action="close-modal-backdrop">
+      <div class="modal me-cond-modal" role="dialog" aria-modal="true" aria-label="${esc(b.name)}">
+        <div class="me-detail-head">
+          <div class="faint" style="font-size:12.5px;">${esc(b.family)}线 · ${esc(b.rarity)}</div>
+          <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+        </div>
+        <div class="me-detail-body" style="justify-items:center;text-align:center;">
+          <div class="badge-modal-emblem ${b.unlocked ? 'is-unlocked' : 'is-locked'}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${b.icon}</svg>
+          </div>
+          <strong style="font-size:20px;">${esc(b.name)}</strong>
+          <p class="muted" style="font-size:13.5px;">${esc(b.desc)}</p>
+          ${b.unlocked ? `
+            <div class="badge-modal-meta">
+              <div>已于 ${esc(b.unlockedAt || '近期')} 点亮</div>
+              ${b.sourceTitle ? `<div>点亮项目：<strong>${esc(b.sourceTitle)}</strong></div>` : ''}
+            </div>
+            <div class="due-modal-actions" style="justify-content:center;">
+              <button type="button" class="btn primary sm" data-action="open-share-modal" data-kind="badge" data-id="${esc(b.id)}">生成勋章长图</button>
+            </div>
+          ` : `
+            <div class="badge-modal-meta">当前进度：<span class="mono">${Math.min(b.progress || 0, b.target || 1)} / ${b.target || 1}</span> · 尚未点亮</div>
+          `}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function renderFollowView(state) {
   const tab = state.ui.followTab || 'trials';
   const energy = computeEnergySummary(state);
-  const activeTrials = state.follow.trials.filter((t) => !t.result);
-  const waits = state.follow.waits;
-  const ledger = state.follow.ledger;
-  const pct = Math.min(100, Math.round((energy.usedHours / energy.budget) * 100));
+  const activeTrials = (state.follow.trials || []).filter((t) => !t.result);
+  const waits = state.follow.waits || [];
+  const drops = state.signals?.drops || [];
+  const ledger = state.follow.ledger || {};
+  const stats = ledger.stats || { worksCount: (ledger.wins || []).length, decidedCount: 0, filteredNoise: 0, savedHours: 0 };
+  const badges = ledger.badges || [];
+  const works = ledger.wins || [];
+
+  const waitFilter = state.ui.waitFilter || 'all';
+  const waitQuery = (state.ui.waitQuery || '').trim().toLowerCase();
+  const waitRows = [
+    ...waits.map((w) => ({
+      kind: 'wait',
+      cat: w.origin === 'wish' ? 'wish' : 'watch',
+      id: w.id,
+      title: w.title,
+      sub: `还在等：${w.waitFor}`,
+      meta: `${w.origin === 'wish' ? '我种下的' : '守候中'} · 已等 ${w.sinceDays} 天 · 上次扫 ${w.lastChecked}`,
+      progress: `已备 ${(w.readyItems || []).length}/${(w.readyItems || []).length + (w.missingItems || []).length}`,
+    })),
+    ...drops.map((d) => ({
+      kind: 'drop',
+      cat: 'drop',
+      id: d.id,
+      title: d.text,
+      sub: d.status,
+      meta: `丢给小念 · ${d.when}`,
+      progress: '丢给小念',
+    })),
+  ].filter((row) => (waitFilter === 'all' || row.cat === waitFilter)
+    && (!waitQuery || row.title.toLowerCase().includes(waitQuery) || row.sub.toLowerCase().includes(waitQuery)));
+
+  const recordFilter = state.ui.recordFilter || 'all';
+  const recordQuery = (state.ui.recordQuery || '').trim().toLowerCase();
+  const onlyReopen = Boolean(state.ui.recordOnlyReopen);
+  const allRecords = buildFollowRecords(state);
+  const visibleRecords = allRecords.filter((r) => {
+    if (onlyReopen && !r.canReopen) return false;
+    if (recordFilter !== 'all' && r.kind !== recordFilter) return false;
+    if (recordQuery && !r.title.toLowerCase().includes(recordQuery) && !r.detail.toLowerCase().includes(recordQuery)) return false;
+    return true;
+  });
+
+  const albumTab = state.ui.albumTab || 'badges';
+  const pageSize = typeof window !== 'undefined' && window.innerWidth <= 820 ? 6 : 12;
+  const albumItems = albumTab === 'works' ? works : badges;
+  const totalPages = Math.max(1, Math.ceil(albumItems.length / pageSize));
+  const albumPage = Math.max(0, Math.min(state.ui.albumPage || 0, totalPages - 1));
+  const pageItems = albumItems.slice(albumPage * pageSize, (albumPage + 1) * pageSize);
+  const unlockedBadges = badges.filter((b) => b.unlocked).length;
 
   return `
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">跟进</h1>
-        <p class="page-sub">克制精力管理、替你养长期念头，以及判断力战绩对账</p>
-      </div>
-      <div class="tabs" role="tablist">
-        <button class="tab ${tab === 'trials' ? 'active' : ''}" type="button" data-action="follow-tab" data-tab="trials">在试 (${activeTrials.length}/${energy.maxSlots})</button>
-        <button class="tab ${tab === 'waits' ? 'active' : ''}" type="button" data-action="follow-tab" data-tab="waits">在等 (${waits.length})</button>
-        <button class="tab ${tab === 'ledger' ? 'active' : ''}" type="button" data-action="follow-tab" data-tab="ledger">对账 · 战绩</button>
-      </div>
-    </div>
-
-    ${tab === 'trials' ? `
-      <div class="energy-meter">
-        <div class="meter-top">
-          <div>
-            <strong>本周主力精力槽位</strong>
-            <span class="muted" style="margin-left:8px;font-size:13px;">占用 <span class="mono">${energy.usedSlots} / ${energy.maxSlots}</span> 席 · 已安排 <span class="mono">${energy.usedHours}h</span> · 剩余 <span class="mono">${energy.remainingHours}h</span></span>
-          </div>
-          <div class="slot-dots" aria-hidden="true">
-            ${Array.from({ length: energy.maxSlots }).map((_, i) => `<span class="slot-pip ${i < energy.usedSlots ? 'used' : ''}"></span>`).join('')}
-          </div>
+    <div class="follow-page">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">跟进</h1>
+          <p class="page-sub">在试的、在等的，和一路走来的战绩</p>
         </div>
-        <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
-        ${energy.isFull ? `<div class="pill warn" style="justify-self:start;">主力槽位已满 · 小念会在每日出卡时自动建议先收口或再等等</div>` : ''}
+        <div class="tabs" role="tablist">
+          <button class="tab ${tab === 'trials' ? 'active' : ''}" type="button" data-action="follow-tab" data-tab="trials">在试 (${activeTrials.length})</button>
+          <button class="tab ${tab === 'waits' ? 'active' : ''}" type="button" data-action="follow-tab" data-tab="waits">在等 (${waits.length + drops.length})</button>
+          <button class="tab ${tab === 'ledger' ? 'active' : ''}" type="button" data-action="follow-tab" data-tab="ledger">战绩</button>
+        </div>
       </div>
 
-      ${activeTrials.length ? activeTrials.map((tr) => {
-        const doneCount = tr.steps.filter((s) => s.done).length;
-        return `
-          <article class="trial-card ${tr.tier === 'blueprint' ? 'is-blueprint' : ''}">
-            <div class="card-top">
-              <div class="card-badges">
-                <span class="pill">${esc(tr.goal)}</span>
-                ${tr.serial ? `<span class="bp-serial">${esc(tr.serial)}</span>` : ''}
-                ${tr.launchTarget ? `<span class="pill accent">已发射 → ${esc(COPY.launchTargets.find((x) => x.id === tr.launchTarget)?.name || tr.launchTarget)}</span>` : ''}
+      ${tab === 'trials' ? `
+        <div class="follow-hint-line">
+          <span>这周在试 <strong class="mono">${activeTrials.length}</strong> 件 · 已排 <strong class="mono">${energy.usedHours}h</strong>，还余 <strong class="mono">${energy.remainingHours}h</strong></span>
+          ${energy.isFull ? '<span class="follow-hint-warn">这周排满了，先收口手头这几件</span>' : ''}
+        </div>
+
+        ${activeTrials.length ? activeTrials.map((tr) => {
+          const doneCount = (tr.steps || []).filter((s) => s.done).length;
+          return `
+            <article class="trial-card">
+              <div class="card-top">
+                <div class="follow-trial-meta">
+                  <span>${esc(tr.goal)}</span>
+                  ${tr.tier === 'blueprint' ? '<span class="meta-sep">·</span><span class="meta-fixed">已定稿</span>' : ''}
+                </div>
+                <span class="mono faint" style="font-size:12px;">第 ${tr.day}/${tr.total} 天 · ${tr.weeklyHours}h/周</span>
               </div>
-              <span class="mono muted" style="font-size:12px;">第 ${tr.day}/${tr.total} 天 · ${tr.weeklyHours}h/周</span>
-            </div>
 
-            <h3>${esc(tr.title)}</h3>
+              <h3 class="follow-trial-title" role="button" tabindex="0" data-action="open-follow-detail" data-kind="trial" data-id="${esc(tr.id)}">${esc(tr.title)}</h3>
 
-            <div class="chk-list">
-              <div class="card-top" style="font-size:12px;color:var(--ink-3);margin-bottom:2px;">
-                <span>阶段节点</span>
-                <span class="mono">${doneCount}/${tr.steps.length}</span>
+              <div class="chk-list">
+                <div class="card-top" style="font-size:12px;color:var(--ink-3);margin-bottom:2px;">
+                  <span>阶段节点</span>
+                  <span class="mono">${doneCount}/${(tr.steps || []).length}</span>
+                </div>
+                ${(tr.steps || []).map((s, idx) => `
+                  <label class="chk-item ${s.done ? 'done' : ''}">
+                    <input type="checkbox" ${s.done ? 'checked' : ''} data-action="toggle-step" data-id="${esc(tr.id)}" data-idx="${idx}">
+                    <span>${esc(s.t)}</span>
+                  </label>
+                `).join('')}
               </div>
-              ${tr.steps.map((s, idx) => `
-                <label class="chk-item ${s.done ? 'done' : ''}">
-                  <input type="checkbox" ${s.done ? 'checked' : ''} data-action="toggle-step" data-id="${esc(tr.id)}" data-idx="${idx}">
-                  <span>${esc(s.t)}</span>
-                </label>
-              `).join('')}
-            </div>
 
-            <div style="display:grid;gap:4px;font-size:13px;padding:10px 12px;border-radius:10px;background:var(--surface-2);">
-              <div><strong>通关线：</strong>${esc(tr.pass)}</div>
-              <div class="muted"><strong>撤退止损线：</strong>${esc(tr.stop)}</div>
-            </div>
-
-            ${tr.notes?.length ? `
-              <div class="notes-list">
-                ${tr.notes.map((n) => `<div class="note-row"><span class="mono faint">[${esc(n.at)}]</span> ${n.kind === 'blocker' ? '⚠ ' : ''}${esc(n.text)}</div>`).join('')}
+              <div class="trial-lines">
+                <div><strong>算成立：</strong>${esc(tr.pass)}</div>
+                <div class="muted"><strong>止损线：</strong>${esc(tr.stop)}</div>
               </div>
-            ` : ''}
 
-            <form class="refine-form" data-action="add-trial-note" data-id="${esc(tr.id)}">
-              <input class="input" name="note" placeholder="随手记一句进展或卡点（回车记入）" required>
-              <button class="btn sm" type="submit">记一笔</button>
-            </form>
+              ${tr.notes?.length ? `
+                <div class="notes-list">
+                  ${tr.notes.map((n) => `<div class="note-row"><span class="mono faint">[${esc(n.at)}]</span> ${n.kind === 'blocker' ? '⚠ ' : ''}${esc(n.text)}</div>`).join('')}
+                </div>
+              ` : ''}
 
-            <div class="card-actions" style="margin-top:4px;">
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button class="btn primary sm" type="button" data-action="settle-trial" data-id="${esc(tr.id)}" data-r="win">通关 · 成为作品</button>
-                <button class="btn ghost sm" type="button" data-action="settle-trial" data-id="${esc(tr.id)}" data-r="stop">安全止损</button>
+              <form class="refine-form" data-action="add-trial-note" data-id="${esc(tr.id)}">
+                <input class="input" name="note" placeholder="随手记一句进展或卡点（回车记入）" required>
+                <button class="btn sm" type="submit">记一笔</button>
+              </form>
+
+              <div class="card-actions" style="margin-top:2px;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <button class="btn primary sm" type="button" data-action="settle-trial" data-id="${esc(tr.id)}" data-r="win">成了</button>
+                  <button class="btn ghost sm" type="button" data-action="settle-trial" data-id="${esc(tr.id)}" data-r="stop">停掉</button>
+                  <button class="btn sm today-launch-btn" type="button" data-action="open-trial-launch" data-id="${esc(tr.id)}">${COPY.rocketIcon}<span>开工指令</span></button>
+                </div>
+                <button class="today-link-btn" type="button" data-action="open-follow-detail" data-kind="trial" data-id="${esc(tr.id)}">详情 ›</button>
               </div>
-              <button class="btn sm" type="button" data-action="open-trial-launch" data-id="${esc(tr.id)}">再看发射规格</button>
-            </div>
-          </article>
-        `;
-      }).join('') : `<div class="panel"><p class="muted">当前没有占槽的试做，去「今日」挑一件心动的事动手吧。</p></div>`}
-    ` : ''}
-
-    ${tab === 'waits' ? `
-      <div class="card-top">
-        <p class="muted" style="font-size:13px;">把此刻做不了的长期梦想交给小念替你守着，条件齐了自动叫醒你。</p>
-        <button class="btn primary sm" type="button" data-action="open-wish">+ 种一个念头</button>
-      </div>
-
-      ${state.signals.drops?.length ? `
-        <section class="panel" style="padding:14px 16px;gap:8px;" aria-label="你丢给小念的线索">
-          <div class="card-top">
-            <strong style="font-size:13.5px;">你丢给小念 · 待评估线索（${state.signals.drops.length}）</strong>
-            <button class="btn ghost sm" type="button" data-action="open-drop">+ 再丢一条</button>
-          </div>
-          ${state.signals.drops.map((d) => `
-            <div class="row-item" style="padding:8px 0;">
-              <div style="flex:1;min-width:200px;">
-                <div style="font-size:13.5px;font-weight:500;">${esc(d.text)}</div>
-                <div class="faint" style="font-size:12px;margin-top:2px;">${esc(d.when)} · ${esc(d.status)}</div>
-              </div>
-            </div>
-          `).join('')}
-        </section>
+            </article>
+          `;
+        }).join('') : '<div class="panel"><p class="muted">手头还没有在试的事，去「今日」挑一件动手吧。</p></div>'}
       ` : ''}
 
-      ${waits.map((w) => `
-        <article class="wait-card">
-          <div class="card-top">
-            <div class="card-badges">
-              <span class="pill live"><span class="live-dot"></span>追踪中 · 已守候 ${w.sinceDays} 天</span>
-              <span class="pill ${w.origin === 'wish' ? 'accent' : ''}">${w.origin === 'wish' ? '主动种下的梦想' : '来自旧卡再等等'}</span>
-            </div>
-            <span class="faint mono" style="font-size:11.5px;">上次扫描 ${esc(w.lastChecked)}</span>
+      ${tab === 'waits' ? `
+        <div class="follow-toolbar">
+          <div class="sig-filter-links" role="group" aria-label="按来源筛选">
+            ${[
+              ['all', '全部', waits.length + drops.length],
+              ['watch', '守候中', waits.filter((w) => w.origin !== 'wish').length],
+              ['wish', '我种下的', waits.filter((w) => w.origin === 'wish').length],
+              ['drop', '丢给小念', drops.length],
+            ].map(([k, lbl, cnt]) => `
+              <button type="button" class="sig-filter-btn ${waitFilter === k ? 'active' : ''}" data-action="wait-filter" data-filter="${k}">
+                <span>${lbl}</span><span class="sig-filter-count mono">${cnt}</span>
+              </button>
+            `).join('')}
           </div>
-
-          <h3>${esc(w.title)}</h3>
-          <p class="muted" style="font-size:13px;">触发条件：${esc(w.waitFor)}</p>
-
-          <div class="puzzle-grid">
-            ${(w.readyItems || []).map((r) => `<div class="puzzle-block ready"><span>✓</span><span><strong>已就绪：</strong>${esc(r)}</span></div>`).join('')}
-            ${(w.missingItems || []).map((m) => `<div class="puzzle-block missing"><span>◌</span><span><strong>待补齐：</strong>${esc(m)}</span></div>`).join('')}
+          <div class="follow-toolbar-right">
+            <input id="wait-search-input" class="sig-search-input" type="search" placeholder="搜念头或条件…" value="${esc(state.ui.waitQuery || '')}" data-action="wait-search">
+            <button class="btn primary sm" type="button" data-action="open-wish">+ 种一个念头</button>
           </div>
-
-          <div class="card-actions" style="margin-top:4px;">
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button class="btn sm" type="button" data-action="simulate-awaken" data-id="${esc(w.id)}">模拟条件齐备 → 觉醒回今日</button>
-              <button class="btn ghost sm" type="button" data-action="drop-wait" data-id="${esc(w.id)}">放掉不养了</button>
-            </div>
-          </div>
-        </article>
-      `).join('')}
-    ` : ''}
-
-    ${tab === 'ledger' ? `
-      <div class="stats-4">
-        <div class="stat-tile"><span class="faint" style="font-size:12px;">替你过滤噪音</span><div class="stat-num">${ledger.stats.filteredNoise}</div></div>
-        <div class="stat-tile"><span class="faint" style="font-size:12px;">本月严肃拍板</span><div class="stat-num">${ledger.stats.decidedCount}</div></div>
-        <div class="stat-tile"><span class="faint" style="font-size:12px;">铸成作品金卡</span><div class="stat-num">${ledger.stats.forgedWins}</div></div>
-        <div class="stat-tile"><span class="faint" style="font-size:12px;">神预判避坑</span><div class="stat-num">${ledger.stats.goodPasses}</div></div>
-      </div>
-
-      <section class="panel">
-        <strong>作品陈列柜（通关蓝图金卡）</strong>
-        <div class="trophy-grid">
-          ${ledger.wins.map((w) => `
-            <div class="trophy-card">
-              <div class="card-top"><span class="bp-serial">${esc(w.serial)}</span><span class="faint mono" style="font-size:11.5px;">${esc(w.date)}</span></div>
-              <strong>${esc(w.title)}</strong>
-              <p class="muted" style="font-size:12.5px;">${esc(w.impact)}</p>
-              <span class="pill gold" style="justify-self:start;">${esc(w.badge)}</span>
-            </div>
-          `).join('')}
         </div>
-      </section>
 
-      <section class="panel">
-        <strong>神预判（1 个月后回头看：放对了）</strong>
-        ${ledger.goodPasses.map((g) => `
-          <div class="row-item">
-            <div>
-              <strong>${esc(g.title)}</strong> <span class="pill" style="margin-left:6px;">${esc(g.when)}</span>
-              <div class="muted" style="font-size:12.5px;margin-top:3px;">${esc(g.reason)}</div>
+        <div class="compact-list">
+          ${waitRows.length ? waitRows.map((r) => r.kind === 'wait' ? `
+            <div class="compact-row is-clickable" role="button" tabindex="0" data-action="open-follow-detail" data-kind="wait" data-id="${esc(r.id)}">
+              <div class="compact-row-main">
+                <div class="compact-row-title">${esc(r.title)}</div>
+                <div class="compact-row-sub">${esc(r.sub)}</div>
+                <div class="compact-row-meta">${esc(r.meta)}</div>
+              </div>
+              <div class="compact-row-right">
+                <span class="mono faint">${esc(r.progress)}</span>
+                <span class="compact-arrow">查看 ›</span>
+              </div>
             </div>
-            <a class="sig-link" href="${esc(safeUrl(g.evidenceUrl))}" target="_blank" rel="noopener noreferrer">依据 ↗</a>
-          </div>
-        `).join('')}
-      </section>
-
-      <section class="panel">
-        <strong>悔棋区（可能放早了 · 支持一键复活）</strong>
-        ${ledger.missed.map((m) => `
-          <div class="row-item">
-            <div>
-              <strong>${esc(m.title)}</strong> <span class="pill warn" style="margin-left:6px;">${esc(m.when)}</span>
-              <div class="muted" style="font-size:12.5px;margin-top:3px;">${esc(m.now)}</div>
+          ` : `
+            <div class="compact-row">
+              <div class="compact-row-main">
+                <div class="compact-row-title">${esc(r.title)}</div>
+                <div class="compact-row-sub">${esc(r.sub)}</div>
+                <div class="compact-row-meta">${esc(r.meta)}</div>
+              </div>
+              <div class="compact-row-right">
+                <span class="faint" style="font-size:12px;">${esc(r.progress)}</span>
+              </div>
             </div>
-            ${m.reopened ? '<span class="pill accent">已复活至今日</span>' : `<button class="btn primary sm" type="button" data-action="reopen-ledger" data-id="${esc(m.id)}">复活重开</button>`}
-          </div>
-        `).join('')}
-      </section>
-
-      <section class="panel">
-        <strong>安全止损档案</strong>
-        ${ledger.stops.map((s) => `
-          <div class="row-item">
-            <div><strong>${esc(s.title)}</strong> <span class="pill" style="margin-left:6px;">${esc(s.when)}</span><div class="muted" style="font-size:12.5px;margin-top:3px;">${esc(s.saved)}</div></div>
-          </div>
-        `).join('')}
-      </section>
-
-      <section class="panel">
-        <strong>成就图鉴（克制记录你的判断复利）</strong>
-        <div class="badge-wall">
-          ${ledger.badges.map((b) => `
-            <div class="badge-item ${b.unlocked ? '' : 'locked'}">
-              <div class="badge-medallion" aria-hidden="true">★</div>
-              <strong style="font-size:13px;">${esc(b.name)}</strong>
-              <span class="faint" style="font-size:11.5px;">${esc(b.desc)}</span>
-            </div>
-          `).join('')}
+          `).join('') : '<div class="sig-empty">这一类下暂时没有在等的事。</div>'}
         </div>
-      </section>
-    ` : ''}
+      ` : ''}
+
+      ${tab === 'ledger' ? `
+        <div class="ledger-hero">
+          <div class="ledger-summary-card">
+            <div class="faint" style="font-size:12.5px;">做成作品</div>
+            <div class="ledger-big-num">${works.length} <span class="ledger-unit">件</span></div>
+            <div class="ledger-mini-stats">
+              <div class="ledger-mini-row"><span class="faint">认真拍板</span><span class="mono">${stats.decidedCount || 0} 次</span></div>
+              <div class="ledger-mini-row"><span class="faint">过滤噪音</span><span class="mono">${Number(stats.filteredNoise || 0).toLocaleString('en-US')} 条</span></div>
+              <div class="ledger-mini-row"><span class="faint">避坑省时</span><span class="mono">约 ${stats.savedHours || 0}h</span></div>
+            </div>
+            <button type="button" class="btn sm" style="width:100%;margin-top:auto;" data-action="open-share-modal" data-kind="summary">生成战绩长图</button>
+          </div>
+
+          <div class="album-card">
+            <div class="album-head">
+              <div class="album-head-left">
+                <strong>我的卡册</strong>
+                <div class="album-subtabs" role="tablist">
+                  <button type="button" class="album-subtab ${albumTab === 'badges' ? 'active' : ''}" data-action="album-tab" data-tab="badges">成就勋章</button>
+                  <button type="button" class="album-subtab ${albumTab === 'works' ? 'active' : ''}" data-action="album-tab" data-tab="works">作品卡册</button>
+                </div>
+              </div>
+              <span class="faint mono" style="font-size:12px;">
+                ${albumTab === 'badges' ? `已点亮 ${unlockedBadges} / ${badges.length}` : `已收藏 ${works.length} 件`}
+              </span>
+            </div>
+
+            ${albumTab === 'badges' ? `
+              <div class="album-grid">
+                ${pageItems.map((b) => `
+                  <button type="button" class="album-tile ${b.unlocked ? 'is-unlocked' : 'is-locked'}" data-action="open-badge-detail" data-id="${esc(b.id)}">
+                    <span class="album-tile-top">
+                      <span class="album-tile-fam">${esc(b.family)}</span>
+                      <span class="album-tile-rarity">${esc(b.rarity)}</span>
+                    </span>
+                    <span class="album-emblem" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${b.icon}</svg>
+                    </span>
+                    <span class="album-tile-name">${esc(b.name)}</span>
+                  </button>
+                `).join('')}
+              </div>
+            ` : `
+              <div class="album-grid is-works">
+                ${pageItems.length ? pageItems.map((w) => `
+                  <button type="button" class="album-tile is-work is-unlocked" data-action="open-follow-detail" data-kind="ledger" data-id="${esc(w.id)}">
+                    <span class="album-tile-top">
+                      <span class="mono">${esc(w.serial || '#01')}</span>
+                      <span>${esc(w.date)}</span>
+                    </span>
+                    <span class="album-emblem is-work-svg" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${w.svgIcon || '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 12l2 2 4-4"/>'}</svg>
+                    </span>
+                    <span class="album-tile-name">${esc(w.title)}</span>
+                  </button>
+                `).join('') : '<div class="sig-empty" style="grid-column:1/-1;">做成第 1 件作品后，这里会收藏你的专属作品卡。</div>'}
+              </div>
+            `}
+
+            <div class="album-pager">
+              <button type="button" class="pager-btn" data-action="album-page" data-page="${albumPage - 1}" ${albumPage <= 0 ? 'disabled' : ''} aria-label="上一页">‹</button>
+              <div class="pager-dots">
+                ${Array.from({ length: totalPages }).map((_, pi) => `
+                  <button type="button" class="pager-dot ${pi === albumPage ? 'active' : ''}" data-action="album-page" data-page="${pi}" aria-label="第 ${pi + 1} 页"></button>
+                `).join('')}
+              </div>
+              <button type="button" class="pager-btn" data-action="album-page" data-page="${albumPage + 1}" ${albumPage >= totalPages - 1 ? 'disabled' : ''} aria-label="下一页">›</button>
+            </div>
+          </div>
+        </div>
+
+        <section class="records-section" aria-label="过往记录">
+          <div class="follow-toolbar">
+            <div class="sig-filter-links" role="group" aria-label="记录筛选">
+              ${[
+                ['all', '全部', allRecords.length],
+                ['win', '做成了', allRecords.filter((r) => r.kind === 'win').length],
+                ['stop', '停掉了', allRecords.filter((r) => r.kind === 'stop').length],
+                ['pass', '放过了', allRecords.filter((r) => r.kind === 'pass').length],
+              ].map(([k, lbl, cnt]) => `
+                <button type="button" class="sig-filter-btn ${recordFilter === k ? 'active' : ''}" data-action="record-filter" data-filter="${k}">
+                  <span>${lbl}</span><span class="sig-filter-count mono">${cnt}</span>
+                </button>
+              `).join('')}
+            </div>
+            <div class="follow-toolbar-right">
+              <label class="reopen-toggle">
+                <input type="checkbox" ${onlyReopen ? 'checked' : ''} data-action="toggle-reopen-only">
+                <span>只看可捡回</span>
+              </label>
+              <input id="record-search-input" class="sig-search-input" type="search" placeholder="搜做过或放过的事…" value="${esc(state.ui.recordQuery || '')}" data-action="record-search">
+            </div>
+          </div>
+
+          <div class="compact-list">
+            ${visibleRecords.length ? visibleRecords.map((r) => `
+              <div class="compact-row is-clickable" role="button" tabindex="0" data-action="open-follow-detail" data-kind="ledger" data-id="${esc(r.id)}">
+                <div class="compact-row-main">
+                  <div class="compact-row-title-row">
+                    <span class="rec-tag ${r.kind === 'win' ? 'is-win' : r.canReopen ? 'is-reopen' : ''}">${esc(r.statusLabel)}</span>
+                    <span class="compact-row-title">${esc(r.title)}</span>
+                  </div>
+                  <div class="compact-row-sub">${esc(r.detail)}</div>
+                  <div class="compact-row-meta">${esc(r.date)}</div>
+                </div>
+                <div class="compact-row-right">
+                  ${r.canReopen ? `<button type="button" class="btn primary sm" data-action="reopen-ledger" data-id="${esc(r.id)}">捡回来</button>` : ''}
+                  ${r.evidenceUrl ? `<a class="today-sig-link" href="${esc(safeUrl(r.evidenceUrl))}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">依据 ↗</a>` : ''}
+                  <span class="compact-arrow">详情 ›</span>
+                </div>
+              </div>
+            `).join('') : '<div class="sig-empty">没有符合筛选条件的记录。</div>'}
+          </div>
+        </section>
+      ` : ''}
+    </div>
   `;
 }
 
