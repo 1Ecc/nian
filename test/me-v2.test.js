@@ -1,0 +1,246 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { createApi } from '../server/api.js';
+import { createFixtureLlm, createSwitchableLlm, LlmPending } from '../server/llm/index.js';
+import { activateConnection, saveConnection } from '../server/llm/connections.js';
+import { z } from 'zod';
+import { setup, item, seedItems } from './helpers.js';
+
+const ids = ['career', 'interest', 'efficiency', 'finance', 'health', 'growth', 'other'];
+const day = '2026-11-12';
+const draft = { about: '喜欢自己做小工具', summary: '动手做工具', goals: [] };
+const answer = { reply: '最近做过哪个工具？', options: ['画图', '整理笔记', '查资料'], draft };
+function app(handlers = {}) {
+  const { db, config } = setup();
+  const llm = createFixtureLlm(handlers);
+  const api = createApi({ db, config, llm, now: () => new Date(day + 'T04:00:00Z') });
+  const read = path => api('GET', path);
+  const post = (path, body = {}) => api('POST', path, {}, body);
+  const put = (path, body) => api('PUT', path, {}, body);
+  return { db, config, llm, read, post, put };
+}
+
+test('旧档案与种子可首次初始化，保留未确认状态，不凭空推断维度', async () => {
+  const { db, config, read } = app();
+  db.run("DELETE FROM kv WHERE k='profile'");
+  const seed = { goals: ['旧目标'], hours: 8, budget: 500, have: ['画图'], wont: ['露脸'], pushTime: '09:30' };
+  fs.writeFileSync(path.join(config.dataDir, 'profile.seed.json'), JSON.stringify(seed));
+  const me = await read('/api/me');
+  assert.equal(me.dimensions.length, 7);
+  assert.equal(me.dimensions[0].id, 'other');
+  assert.deepEqual(me.dimensions[0].goals, seed.goals);
+  assert.deepEqual(me.dimensions.slice(1).map(d => d.id), ids.slice(0, 6));
+  assert.deepEqual(me.conditions, { invest: { hoursPerWeek: 8, budgetPerMonth: 500 }, have: [{ text: '画图' }], wont: [{ text: '露脸' }], limits: [] });
+  assert.equal(db.kvGet('profile'), null);
+  const state = await read('/api/state');
+  assert.equal(state.profileReady, false);
+  assert.deepEqual(state.me, me);
+});
+
+test('双向同步旧档案，排序、手动编辑和重置维度，保留其他条件与偏好', async () => {
+  const { db, read, put, post } = app();
+  await put('/api/profile', { pushTime: '09:15', learned: [{ t: '周末', e: '自己说的', off: false }] });
+  const career = '/api/me/dimensions/career';
+  const edited = await put(career, { ...draft, goals: ['试试行业小工具'] });
+  assert.equal(edited.dimension.timeline[0].title, '手动微调了内容');
+  assert.equal(edited.dimension.lit, true);
+  assert.deepEqual(edited.state.profile.goals, ['副业：做内容', '试试行业小工具']);
+  db.run("UPDATE me_dimensions SET updated_at='2020' WHERE id='other'");
+  assert.equal((await read('/api/me')).dimensions[0].id, 'career');
+  const updated = await put('/api/me/conditions', { invest: { hoursPerWeek: 4.5 }, have: [{ text: '画图', fromAuto: true }], limits: ['周末'] });
+  assert.equal(updated.state.profile.hours, 4.5);
+  assert.equal(updated.state.profile.budget, 300);
+  assert.deepEqual(updated.state.profile.learned, [{ t: '周末', e: '自己说的', off: false }]);
+  const olderClient = await put('/api/profile', { budget: 600, wont: ['直播'], goals: ['试试行业小工具', '学习摄影'] });
+  assert.equal(olderClient.me.conditions.invest.budgetPerMonth, 600);
+  assert.deepEqual(olderClient.me.conditions.limits, [{ text: '周末' }]);
+  assert.deepEqual(olderClient.me.conditions.have, [{ text: '画图', fromAuto: true }]);
+  assert.deepEqual((await read(career)).dimension.goals, ['试试行业小工具']);
+  assert.deepEqual((await read('/api/me/dimensions/other')).dimension.goals, ['学习摄影']);
+  const { session } = await post('/api/me/dialog', { mode: 'dimension', dimId: 'career' });
+  const reset = await post(career + '/reset');
+  assert.deepEqual([reset.dimension.lit, reset.dimension.about, reset.dimension.summary, reset.dimension.timeline], [false, '', '', []]);
+  assert.deepEqual(reset.state.profile.goals, ['学习摄影']);
+  assert.equal(reset.state.profile.pushTime, '09:15');
+  await assert.rejects(post('/api/me/dialog', { mode: 'dimension', dimId: 'career', sessionId: session.id }), { status: 404 });
+});
+
+test('所有维度首轮提供原型选项，八轮连续对话和重复提交只生成一条动态', async () => {
+  const { db, post, llm } = app({ 'me-dialog': answer });
+  db.kvSet('profile', { hours: 4, goals: [], confirmed: false });
+  let session;
+  for (const dimId of ids) {
+    ({ session } = await post('/api/me/dialog', { mode: 'dimension', dimId }));
+    assert.equal(session.round, 0);
+    assert.equal(session.messages[0].options.length, 3);
+    assert.match(session.messages[0].options[2], /还没想具体/);
+  }
+  assert.equal(llm.calls.length, 0);
+  for (let i = 1; i <= 8; i++) {
+    ({ session } = await post('/api/me/dialog', { mode: 'dimension', dimId: 'other', message: '还在探索', sessionId: session.id }));
+    assert.equal(session.round, i);
+    assert.deepEqual(session.messages.at(-1).options, answer.options);
+  }
+  assert.equal(session.messages.length, 17);
+  const body = { sessionId: session.id };
+  assert.equal((await post('/api/me/dialog/commit', body)).session.savedRound, 8);
+  const out = await post('/api/me/dialog/commit', body);
+  assert.equal(out.me.dimensions[0].timeline.length, 1);
+  assert.equal(out.state.profileReady, true);
+  assert.deepEqual(out.state.profile.goals, []);
+  assert.equal(db.get('SELECT count(*) AS n FROM feedback_events').n, 1);
+});
+
+test('条件草稿只在确认时应用；503 和错误模式均保留完整会话', async () => {
+  let mode = 'pending';
+  const changes = { hoursPerWeek: 3, addHave: ['画图', '画图'], addLimit: ['周末整块时间'] };
+  const { post, db, read } = app({ 'me-dialog': () => {
+    if (mode === 'pending') throw new LlmPending('手动模型未就绪');
+    return mode === 'wrong' ? answer : { ...answer, draft: { summary: '周末能画图', changes } };
+  } });
+  const { session } = await post('/api/me/dialog', { mode: 'conditions' });
+  const req = { mode: 'conditions', sessionId: session.id, message: '现在有周末可用' };
+  await assert.rejects(post('/api/me/dialog', req), { status: 503 });
+  mode = 'wrong';
+  await assert.rejects(post('/api/me/dialog', req), { status: 502 });
+  assert.deepEqual((await post('/api/me/dialog', { mode: 'conditions', sessionId: session.id })).session, session);
+  mode = 'good';
+  await post('/api/me/dialog', req);
+  assert.equal((await read('/api/me')).conditions.invest.hoursPerWeek, 6);
+  const saved = await post('/api/me/dialog/commit', { sessionId: session.id });
+  assert.deepEqual(saved.me.conditions.have.map(x => x.text), ['会写代码', '画图']);
+  assert.equal(db.kvGet('profile').hours, 3);
+  assert.equal(db.kvGet('profile').budget, 300);
+  assert.equal(saved.me.conditions.limits[0].text, '周末整块时间');
+});
+
+test('并发回合和重置不会覆盖新的会话状态', async () => {
+  let advance, started;
+  const gate = new Promise(r => { advance = r; });
+  const ready = new Promise(r => { started = r; });
+  const { post } = app({ 'me-dialog': async req => {
+    if (JSON.parse(req.user).messages.at(-1).content === '稍慢') { started(); await gate; }
+    return answer;
+  } });
+  const { session } = await post('/api/me/dialog', { mode: 'dimension', dimId: 'growth' });
+  const body = { mode: 'dimension', dimId: 'growth', sessionId: session.id };
+  const slow = post('/api/me/dialog', { ...body, message: '稍慢' });
+  await ready;
+  const fast = await post('/api/me/dialog', { ...body, message: '先返回' });
+  advance();
+  await assert.rejects(slow, { status: 409 });
+  assert.equal(fast.session.round, 1);
+  assert.deepEqual((await post('/api/me/dialog', body)).session, fast.session);
+});
+
+test('学习只接受真实证据，确认维度或条件、撤回动态、拒绝重复归纳', async () => {
+  let run = 0;
+  const { db, post, put, read } = app({ learn: req => {
+    const { evidence } = JSON.parse(req.user);
+    assert.match(evidence['item:aihot:e1'], /捞回/);
+    assert.match(evidence['decision:c'], /重运营/);
+    assert.match(evidence['ledger:l'], /结论/);
+    assert.ok(Object.keys(evidence).some(k => k.startsWith('event:')));
+    const evidenceIds = ['decision:c', 'item:aihot:e1'];
+    return { discoveries: [
+      { targetType: 'dimension', dimId: 'career', appendAbout: '偏爱验证工具', addGoal: '做一个工具', text: '想自己验证一下', evidenceIds },
+      { targetType: 'condition', condKey: 'wont', addText: '重运营', text: '跳过重运营？', evidenceIds },
+      { targetType: 'condition', condKey: 'limits', addText: '暂缓线下', text: '暂缓线下？', evidenceIds: run++ ? evidenceIds : ['invented'] },
+    ] };
+  } });
+  await put('/api/me/dimensions/career', draft);
+  seedItems(db, day, [item(1)]);
+  await post('/api/signals/items/aihot:e1/rescue');
+  db.run("INSERT INTO decisions VALUES ('c','pass','重运营','2026-11-12')");
+  db.run("INSERT INTO ledger (id,verdict,title,day,outcome) VALUES ('l','pass','回头看',?,'结论')", day);
+  const { proposals, me } = await post('/api/me/discoveries/summarize');
+  assert.equal(proposals.length, 2);
+  assert.equal(me.pendingDiscoveries.length, 2);
+  assert.match(proposals[0].evidence, /decision:c/);
+  assert.deepEqual(me.conditions.wont, []);
+  const [career, wont] = proposals;
+  await post(`/api/learn/${wont.id}/confirm`);
+  await post(`/api/learn/${wont.id}/confirm`);
+  assert.deepEqual((await read('/api/me')).conditions.wont, [{ text: '重运营', fromAuto: true }]);
+  const confirmed = await post(`/api/me/discoveries/${career.id}/confirm`);
+  const dim = confirmed.me.dimensions.find(d => d.id === 'career');
+  assert.match(dim.about, /偏爱验证工具/);
+  assert.deepEqual(dim.goals, ['做一个工具']);
+  assert.ok(dim.timeline[0].revocable);
+  const revoke = `/api/me/dimensions/career/timeline/${dim.timeline[0].id}/revoke`;
+  const revoked = await post(revoke);
+  assert.equal(revoked.dimension.about, draft.about);
+  assert.deepEqual(revoked.dimension.goals, []);
+  assert.deepEqual(revoked.state.profile.goals, ['副业：做内容']);
+  assert.equal(revoked.dimension.timeline.length, 1);
+  const next = await post('/api/learn/summarize');
+  assert.equal(next.proposals.length, 1);
+  const dismiss = `/api/learn/${next.proposals[0].id}/dismiss`;
+  assert.deepEqual((await post(dismiss)).me.pendingDiscoveries, []);
+  await assert.rejects(post(`/api/learn/${next.proposals[0].id}/confirm`), { status: 409 });
+  assert.equal((await post('/api/learn/summarize')).proposals.length, 0);
+});
+
+test('无依据不调用学习；超界、草稿缺失和错误资源均返回客户端错误', async () => {
+  const { read, put, post, llm } = app();
+  assert.deepEqual((await post('/api/learn/summarize')).proposals, []);
+  assert.equal(llm.calls.length, 0);
+  for (const body of [{ invest: { hoursPerWeek: -1 } }, { invest: { budgetPerMonth: 100001 } }, { bogus: ['x'] }, { have: ['x'.repeat(201)] }]) {
+    await assert.rejects(put('/api/me/conditions', body), { status: 400 });
+  }
+  await assert.rejects(read('/api/me/dimensions/nope'), { status: 404 });
+  await assert.rejects(put('/api/me/dimensions/career', { goals: 1 }), { status: 400 });
+  await assert.rejects(post('/api/learn/absent/dismiss'), { status: 404 });
+  const { session } = await post('/api/me/dialog', { mode: 'dimension', dimId: 'career' });
+  await assert.rejects(post('/api/me/dialog/commit', { sessionId: session.id }), { status: 400 });
+  const saved = await post('/api/me/dialog/commit', { sessionId: session.id, draft });
+  const event = saved.me.dimensions.find(d => d.id === 'career').timeline[0];
+  await assert.rejects(post('/api/me/dimensions/career/timeline/' + event.id + '/revoke'), { status: 409 });
+});
+
+test('活动连接的对话、归纳模型各自可配置，未指定则复用写卡模型', async () => {
+  const { config } = setup();
+  config.root = config.dataDir;
+  const base = { mode: 'byok', providerId: 'custom', baseUrl: 'https://example.com/v1', apiKey: 'test-only', translateModel: 'writer' };
+  const connection = saveConnection(config, { ...base, refineModel: 'dialogue', learnModel: 'learner' });
+  activateConnection(config, connection);
+  const models = [];
+  const llm = createSwitchableLlm(config, { fetchImpl: async (_url, init) => {
+    models.push(JSON.parse(init.body).model);
+    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }] });
+  } });
+  const call = step => llm.json({ step, system: '', user: '', schema: z.object({ ok: z.boolean() }) });
+  await call('me-dialog'); await call('learn');
+  saveConnection(config, { ...base, id: connection }); llm.reload();
+  await call('me-dialog'); await call('learn');
+  assert.deepEqual(models, ['dialogue', 'learner', 'writer', 'writer']);
+});
+
+test('只有自动发现点亮的维度，撤回后同步移除自动摘要与档案背景', async () => {
+  const { db, post } = app({ learn: { discoveries: [{ targetType: 'dimension', dimId: 'health',
+    appendAbout: '在意作息', text: '留意作息工具', evidenceIds: ['decision:c'] }] } });
+  db.run("INSERT INTO decisions VALUES ('c','try','想试试记录作息','2026-11-12')");
+  const { proposals } = await post('/api/learn/summarize');
+  const confirmed = await post('/api/learn/' + proposals[0].id + '/confirm');
+  const dim = confirmed.me.dimensions.find(d => d.id === 'health');
+  const { dimension, state } = await post('/api/me/dimensions/health/timeline/' + dim.timeline[0].id + '/revoke');
+  assert.deepEqual([dimension.lit, dimension.summary, dimension.about, dimension.timeline], [false, '', '', []]);
+  assert.equal(state.profile.meHasContext, false);
+});
+
+test('Codex 订阅传输可选草稿时使用严格结构，空草稿还原为省略字段', async () => {
+  const { createSubscriptionLlm } = await import('../server/llm/subscription-cli.js');
+  const { MeDialogOutput } = await import('../server/pipeline/schemas.js');
+  const llm = createSubscriptionLlm({ llm: { provider: 'codex' } }, { runImpl: async (_cmd, args) => {
+    if (args[0] === 'login') return { code: 0, out: 'Logged in using ChatGPT', err: '' };
+    const wire = JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8'));
+    assert.deepEqual(wire.required, ['reply', 'options', 'draft']);
+    assert.ok(wire.properties.draft.anyOf.some(v => v.type === 'null'));
+    fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JSON.stringify({ ...answer, draft: null }));
+    return { code: 0, out: '', err: '' };
+  } });
+  const out = await llm.json({ step: 'me-dialog', schema: MeDialogOutput });
+  assert.deepEqual(out.data, { reply: answer.reply, options: answer.options });
+});

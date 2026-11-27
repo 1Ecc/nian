@@ -2,14 +2,26 @@
 // 结构化输出不支持数值范围等约束，所以数量上限（例如最多 3 张卡）在代码里另行截断。
 import { z } from 'zod';
 
+export const ShiftKind = z.enum(['作品', '能力', '工具', '渠道', '规则']);
+export const DimensionId = z.enum(['career', 'interest', 'efficiency', 'finance', 'health', 'growth', 'other']);
+const Recipe = z.object({
+  tools: z.array(z.object({ name: z.string(), role: z.string() })),
+  effort: z.string(), cost: z.string(),
+});
+
 export const SiftOutput = z.object({
   shifts: z.array(z.object({
     title: z.string(),
     shift: z.string(),
     who: z.string(),
-    kind: z.enum(['作品', '能力', '工具', '渠道', '规则']),
+    kind: ShiftKind,
+    stage: z.enum(['formed', 'emerging']).optional(),
+    continues: z.string().optional(),
+    missingEvidence: z.string().optional(),
+    recipe: Recipe.optional(),
     items: z.array(z.number().int()),
-  })),
+  }).refine(s => s.stage !== 'emerging' || (s.missingEvidence?.trim() && s.items.length >= 1 && s.items.length <= 2),
+    '预告需要一至两条线索与缺失证据说明')),
   ignored: z.array(z.object({
     reason: z.string(),
     items: z.array(z.number().int()),
@@ -56,4 +68,30 @@ export const ProfileDraft = z.object({
   have: z.array(z.string()),
   wont: z.array(z.string()),
   questions: z.array(z.string()),
+});
+
+const fact = z.string().trim().min(1).max(200);
+export const DimensionDraft = z.object({
+  about: z.string().trim().max(3000), goals: z.array(fact).max(20), summary: z.string().trim().max(240),
+});
+export const investment = {
+  hoursPerWeek: z.number().min(0).max(80).optional(),
+  budgetPerMonth: z.number().min(0).max(100000).optional(),
+};
+const additions = z.array(fact).max(40).optional();
+export const ConditionsDraft = z.object({
+  summary: fact, changes: z.strictObject({ ...investment, addHave: additions, addWont: additions, addLimit: additions }),
+});
+export const MeDialogOutput = z.object({
+  reply: z.string().trim().min(1).max(2000), options: z.array(fact).length(3),
+  draft: z.union([DimensionDraft, ConditionsDraft]).optional(),
+});
+
+const citation = { text: fact, evidenceIds: z.array(z.string()).min(1).max(5) };
+export const LearnOutput = z.object({
+  discoveries: z.array(z.discriminatedUnion('targetType', [
+    z.object({ ...citation, targetType: z.literal('dimension'), dimId: DimensionId,
+      appendAbout: fact.optional(), addGoal: fact.optional(), timelineTitle: fact.optional() }),
+    z.object({ ...citation, targetType: z.literal('condition'), condKey: z.enum(['have', 'wont', 'limits']), addText: fact }),
+  ])).max(3),
 });

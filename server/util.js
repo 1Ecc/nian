@@ -78,9 +78,12 @@ export function isPublicHttpUrl(raw) {
   try {
     const u = new URL(raw);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    const h = u.hostname.toLowerCase();
+    if (u.username || u.password) return false;
+    const h = u.hostname.toLowerCase().replace(/\.$/, '');
     if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return false;
     if (/^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h)) return false;
+    if (/^(192\.0\.(0|2)\.|198\.(1[89]\.|51\.100\.)|203\.0\.113\.|192\.88\.99\.)/.test(h)) return false;
+    if (/^\d+\./.test(h) && Number(h.split('.')[0]) >= 224 && /^[\d.]+$/.test(h)) return false;
     if (h.includes(':') || h.startsWith('[')) return false; // IPv6 字面量一律不放行
     return h.includes('.');
   } catch {
@@ -89,8 +92,8 @@ export function isPublicHttpUrl(raw) {
 }
 
 /** 带超时的抓取。非 2xx 抛错，错误信息里不带请求头。 */
-export async function fetchText(url, { headers = {}, timeoutMs = 20000, fetchImpl = fetch, method = 'GET', body } = {}) {
-  const res = await fetchImpl(url, { method, headers, body, signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
+export async function fetchText(url, { headers = {}, timeoutMs = 20000, fetchImpl = fetch, method = 'GET', body, redirect = 'follow' } = {}) {
+  const res = await fetchImpl(url, { method, headers, body, signal: AbortSignal.timeout(timeoutMs), redirect });
   if (!res.ok) throw new Error(`${new URL(url).hostname} 返回 ${res.status}`);
   return res.text();
 }
@@ -102,3 +105,7 @@ export async function fetchJson(url, opts = {}) {
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const nowIso = () => new Date().toISOString();
+
+export function evidenceUrl(value) {
+  return /^https?:\/\//i.test(value) && isPublicHttpUrl(value) ? value : '';
+}

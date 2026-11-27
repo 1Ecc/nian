@@ -31,7 +31,8 @@ function readBody(req) {
       if (!chunks.length) return resolve({});
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        resolve(body && typeof body === 'object' && !Array.isArray(body) ? body : {});
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return reject(new UserError('请提交 JSON 对象'));
+        resolve(body);
       } catch {
         reject(new UserError('请求体不是合法的 JSON'));
       }
@@ -52,6 +53,7 @@ function serveStatic(webDir, pathname, res) {
 
 export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
   const api = createApi({ db, config, llm, ctx, now });
+  const publicOrigin = URL.canParse(config.publicUrl) ? new URL(config.publicUrl).origin : null;
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://local');
     const send = (status, data) => {
@@ -67,8 +69,8 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
       if (req.method !== 'GET') {
         // 还没有登录机制，先挡住别的网页跨站发来的写请求：只收同源的 JSON 请求。
         const origin = req.headers.origin;
-        if (origin && new URL(origin).host !== req.headers.host) return send(403, { error: '不接受跨站请求' });
-        if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(415, { error: '只接受 JSON' });
+        if (origin && origin !== `http://${req.headers.host}` && origin !== publicOrigin) return send(403, { error: '不接受跨站请求' });
+        if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') return send(415, { error: '只接受 JSON' });
       }
       const body = req.method === 'GET' ? {} : await readBody(req);
       return send(200, await api(req.method, url.pathname, Object.fromEntries(url.searchParams), body));

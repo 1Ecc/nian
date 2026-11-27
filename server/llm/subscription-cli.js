@@ -11,6 +11,22 @@ function installedCommand(name) {
   return candidates.find((file) => { try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; } }) || name;
 }
 
+// Codex 的严格输出格式要求对象的所有属性都在 required。可选字段在传输时允许 null，
+// 读回后恢复为缺省，继续使用与其他适配器相同的 Zod 业务结构。
+function strictSchema(node) {
+  if (Array.isArray(node)) return node.map(strictSchema);
+  if (!node || typeof node !== 'object') return node;
+  const out = Object.fromEntries(Object.entries(node).map(([key, value]) => [key === 'oneOf' ? 'anyOf' : key, strictSchema(value)]));
+  if (out.properties) {
+    const required = new Set(out.required);
+    for (const [key, value] of Object.entries(out.properties)) {
+      if (!required.has(key)) out.properties[key] = { anyOf: [value, { type: 'null' }] };
+    }
+    out.required = Object.keys(out.properties);
+  }
+  return out;
+}
+
 /** 在空目录运行，关闭工具；订阅进程不继承 API 计费密钥。 */
 export function createSubscriptionLlm(config, { runImpl = run } = {}) {
   const codex = config.llm.provider === 'codex';
@@ -35,7 +51,9 @@ export function createSubscriptionLlm(config, { runImpl = run } = {}) {
         }
         const schemaFile = path.join(dir, 'schema.json');
         const outputFile = path.join(dir, 'result.json');
-        fs.writeFileSync(schemaFile, JSON.stringify(z.toJSONSchema(req.schema)), { mode: 0o600 });
+        const optionalFields = ['sift', 'learn', 'me-dialog'].includes(req.step);
+        const schema = z.toJSONSchema(req.schema);
+        fs.writeFileSync(schemaFile, JSON.stringify(optionalFields ? strictSchema(schema) : schema), { mode: 0o600 });
         const args = ['exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never',
           '-c', 'features.shell_tool=false', '-c', 'features.apply_patch_freeform=false', '-c', 'features.multi_agent=false', '-c', 'web_search="disabled"',
           '--output-schema', schemaFile, '--output-last-message', outputFile];
@@ -45,7 +63,7 @@ export function createSubscriptionLlm(config, { runImpl = run } = {}) {
         const result = await runImpl(command, args, prompt, 15 * 60 * 1000, options);
         if (result.code !== 0) throw new LlmError('Codex 订阅调用失败，请检查账户登录、模型权限和额度');
         let raw;
-        try { raw = JSON.parse(fs.readFileSync(outputFile, 'utf8')); } catch { throw new LlmError('Codex 没有返回可用的结构化结果'); }
+        try { raw = JSON.parse(fs.readFileSync(outputFile, 'utf8'), (_key, value) => optionalFields && value === null ? undefined : value); } catch { throw new LlmError('Codex 没有返回可用的结构化结果'); }
         return { data: validate(req.schema, raw, req.step), usage: null, model: req.model || 'Codex 订阅默认模型' };
       } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     },

@@ -1,7 +1,11 @@
 // 给前端的数据：一次取全“今日、跟进、信号、我”四页要用的东西；信号页的明细另有接口按需取。
 import { channels } from './push.js';
 import { getProfile, profileReady } from './profile.js';
-import { dayOf, daysBetween, shiftDay } from './util.js';
+import { dayOf, evidenceUrl, daysBetween, shiftDay } from './util.js';
+
+import { getMe } from './me.js';
+import { funnel, waitView } from './signals.js';
+export { funnel, listItems, listShifts } from './signals.js';
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
 
@@ -9,25 +13,11 @@ function cardsOf(db, day) {
   return db.all(
     `SELECT c.id, c.body, c.shift_id, d.verdict, d.reason, d.decided_at FROM cards c LEFT JOIN decisions d ON d.card_id = c.id WHERE c.day = ? ORDER BY c.rank`,
     day,
-  ).map((r) => ({ id: r.id, shiftId: r.shift_id, ...JSON.parse(r.body), decision: r.verdict ? { v: r.verdict, reason: r.reason, at: r.decided_at } : null }));
-}
-
-/** 筛选漏斗：看了多少、各种去向各多少、归并成几个变化、写成几张卡。 */
-export function funnel(db, from, to) {
-  const fates = Object.fromEntries(db.all('SELECT fate, COUNT(*) AS n FROM items WHERE day >= ? AND day <= ? GROUP BY fate', from, to).map((r) => [r.fate, r.n]));
-  const scanned = Object.values(fates).reduce((a, b) => a + b, 0);
-  return {
-    from,
-    to,
-    scanned,
-    dup: fates.dup || 0,
-    weak: fates.weak || 0,
-    offtopic: fates.offtopic || 0,
-    pending: fates.new || 0,
-    relevant: fates.shift || 0,
-    shifts: db.get('SELECT COUNT(*) AS n FROM shifts WHERE day >= ? AND day <= ?', from, to).n,
-    cards: db.get('SELECT COUNT(*) AS n FROM cards WHERE day >= ? AND day <= ?', from, to).n,
-  };
+  ).map(r => {
+    const body = JSON.parse(r.body);
+    if (body.signals) body.signals = body.signals.map(it => ({ ...it, url: evidenceUrl(it.url) }));
+    return { id: r.id, shiftId: r.shift_id, ...body, decision: r.verdict ? { v: r.verdict, reason: r.reason, at: r.decided_at } : null };
+  });
 }
 
 // 用户每天花在拍板上的时间：从当天第一次看到卡，到当天最后一次拍板。按拍板发生的那天算，
@@ -67,9 +57,7 @@ export function buildState({ db, config, llm, day }) {
       result: t.result, fromToday: t.start_day === day, due: !t.result && dayNo >= t.total_days,
     };
   });
-  const waiting = db.all('SELECT * FROM waits WHERE closed_at IS NULL ORDER BY start_day DESC').map((w) => ({
-    id: w.id, title: w.title, waitFor: w.wait_for, since: daysBetween(w.start_day, day), status: w.status, hit: Boolean(w.hit),
-  }));
+  const waiting = db.all('SELECT * FROM waits WHERE closed_at IS NULL ORDER BY start_day DESC').map(w => ({ ...waitView(w), since: daysBetween(w.start_day, day) }));
   const entries = db.all('SELECT * FROM ledger ORDER BY day DESC, id LIMIT 60').map((e) => ({
     id: e.id, v: e.verdict, title: e.title, when: e.day, outcome: e.outcome, tag: e.tag, canReopen: Boolean(e.can_reopen), reopened: Boolean(e.reopened_at),
   }));
@@ -89,6 +77,10 @@ export function buildState({ db, config, llm, day }) {
     ? db.get('SELECT MAX(d.decided_at) AS t FROM decisions d JOIN cards c ON c.id = d.card_id WHERE c.day = ?', day).t
     : null;
 
+  const drops = db.all('SELECT id, text, status, created_at FROM drops ORDER BY created_at DESC LIMIT 20').map((d) => ({
+      id: d.id, text: d.text, status: d.status === 'new' ? '收到。读完后，下一次的卡里给你结论。' : d.status === 'queued' ? '正在读。' : d.status,
+    }));
+  const counts = { today: funnel(db, day, day), week: funnel(db, weekFrom, day) };
   return {
     day,
     maxCards: config.maxCards,
@@ -113,53 +105,13 @@ export function buildState({ db, config, llm, day }) {
       entries,
     },
     sources,
-    funnel: { today: funnel(db, day, day), week: funnel(db, weekFrom, day) },
-    drops: db.all('SELECT id, text, status, created_at FROM drops ORDER BY created_at DESC LIMIT 20').map((d) => ({
-      id: d.id, text: d.text, status: d.status === 'new' ? '收到。读完后，下一次的卡里给你结论。' : d.status === 'queued' ? '正在读。' : d.status,
-    })),
+    funnel: counts,
+    drops,
+    signals: { funnel: counts, shifts: counts.today.formed, emerging: counts.today.emerging, sources, drops },
+    me: getMe(db, config),
     push: {
       channels: channels(config).map((c) => ({ id: c.id, name: c.name })),
       last: lastPush ? { day: lastPush.day, channel: lastPush.channel, body: lastPush.body, sentAt: lastPush.sent_at, ok: Boolean(lastPush.ok), error: lastPush.error } : null,
     },
   };
-}
-
-const FATES = new Set(['dup', 'weak', 'offtopic', 'shift', 'new']);
-
-/** 信号页的明细：某个范围内刷到的条目，按去向、来源、关键词筛。 */
-export function listItems(db, { from, to, fate, source, shift, q, limit = 60, offset = 0 }) {
-  const where = ['i.day >= ?', 'i.day <= ?'];
-  const args = [from, to];
-  if (fate && FATES.has(fate)) { where.push('i.fate = ?'); args.push(fate); }
-  if (source) { where.push('i.source_id = ?'); args.push(source); }
-  if (shift) { where.push('i.shift_id = ?'); args.push(shift); }
-  if (q) { where.push('(i.title LIKE ? OR i.summary LIKE ? OR i.author LIKE ?)'); const like = `%${q.replace(/[%_]/g, '')}%`; args.push(like, like, like); }
-  const sql = `FROM items i LEFT JOIN shifts s ON s.id = i.shift_id WHERE ${where.join(' AND ')}`;
-  const total = db.get(`SELECT COUNT(*) AS n ${sql}`, ...args).n;
-  const rows = db.all(
-    `SELECT i.id, i.title, i.url, i.author, i.source_id, i.published_at, i.day, i.score, i.fate, i.fate_reason, i.rescued, i.summary,
-            s.title AS shift_title, s.fate AS shift_fate, s.fate_reason AS shift_reason
-     ${sql} ORDER BY i.day DESC, i.rescued DESC, COALESCE(i.score, 50) DESC, i.id LIMIT ? OFFSET ?`,
-    ...args, Math.min(200, Number(limit) || 60), Math.max(0, Number(offset) || 0),
-  );
-  return {
-    total,
-    items: rows.map((r) => ({
-      id: r.id, title: r.title, url: r.url, from: r.author, source: r.source_id, at: r.published_at, day: r.day, score: r.score, summary: r.summary,
-      fate: r.fate, reason: r.fate_reason, rescued: Boolean(r.rescued),
-      shift: r.shift_title ? { title: r.shift_title, fate: r.shift_fate, reason: r.shift_reason } : null,
-    })),
-  };
-}
-
-/** 信号页的“变化”列表：归并出了什么，各自是写成了卡还是被略过，理由是什么。 */
-export function listShifts(db, { from, to }) {
-  return db.all(
-    `SELECT s.*, c.body FROM shifts s LEFT JOIN cards c ON c.id = s.card_id WHERE s.day >= ? AND s.day <= ?
-     ORDER BY s.day DESC, CASE s.fate WHEN 'card' THEN 0 WHEN 'pool' THEN 1 ELSE 2 END, s.item_count DESC, s.id`,
-    from, to,
-  ).map((s) => ({
-    id: s.id, day: s.day, title: s.title, shift: s.shift, who: s.who, kind: s.kind, count: s.item_count,
-    fate: s.fate, reason: s.fate_reason, cardTitle: s.body ? JSON.parse(s.body).title : '',
-  }));
 }

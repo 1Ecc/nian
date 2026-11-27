@@ -1,7 +1,7 @@
 // 筛：先用规则去重、去掉低分，再让模型把剩下的归并成“变化”。
 // 每一条都会留下去向和理由（items.fate / fate_reason），信号页据此展示筛选过程。
 import fs from 'node:fs';
-import { canonicalUrl, clip, normTitle, shiftDay } from '../util.js';
+import { canonicalUrl, clip, daysBetween, normTitle, shiftDay, evidenceUrl, nowIso } from '../util.js';
 import { SiftOutput } from './schemas.js';
 
 const PROMPT = fs.readFileSync(new URL('./prompts/sift.md', import.meta.url), 'utf8');
@@ -106,6 +106,16 @@ export function prefilter(db, config, day) {
 
 const line = (it, n) => `[${n}] ${it.author || it.source_id} | ${clip(it.title, 90)} | ${clip(it.summary, 180)}${it.echo ? `（另有 ${it.echo} 个来源在说同一件事）` : ''}`;
 
+function recipeFrom(raw, items) {
+  const facts = items.map(it => it.title + ' ' + it.summary).join('\n').toLowerCase();
+  const extract = (v, length) => v?.trim() && facts.includes(v.trim().toLowerCase()) ? clip(v, length) : '';
+  return {
+    tools: (raw?.tools || []).map(t => ({ name: extract(t.name, 80), role: extract(t.role, 120) })).filter(t => t.name).slice(0, 20),
+    effort: extract(raw?.effort, 120), cost: extract(raw?.cost, 120),
+    references: items.filter(it => evidenceUrl(it.url)).map(it => ({ title: it.title, url: it.url })),
+  };
+}
+
 /** 归并：一次模型调用，把候选归成变化；没归进去的写明理由。 */
 export async function siftDay({ db, llm, config, day }) {
   const { candidates, counts } = prefilter(db, config, day);
@@ -113,13 +123,16 @@ export async function siftDay({ db, llm, config, day }) {
   if (!candidates.length) return stats;
 
   // 模型这一步如果没做成，候选仍是“还没筛”的状态，下次从这里接着来。
+  const previews = db.all(`SELECT id,title,missing_evidence FROM shifts
+    WHERE stage='emerging' AND day BETWEEN ? AND ? ORDER BY day DESC,id LIMIT 50`, shiftDay(day, -7), shiftDay(day, -1));
+  const priorIds = new Set(previews.map(s => s.id));
   const result = await llm.json({
     day,
     step: 'sift',
     model: config.llm.siftModel,
     effort: 'medium',
     system: PROMPT,
-    user: `今天是 ${day}。下面是今天刷到的 ${candidates.length} 条，每条一行：编号、来源、标题、摘要。\n\n${candidates.map((it, i) => line(it, i + 1)).join('\n')}`,
+    user: `近七天可续接的预告（id、标题、缺口）：${JSON.stringify(previews)}\n今天是 ${day}。下面是今天刷到的 ${candidates.length} 条，每条一行：编号、来源、标题、摘要。\n\n${candidates.map((it, i) => line(it, i + 1)).join('\n')}`,
     schema: SiftOutput,
   });
 
@@ -129,12 +142,26 @@ export async function siftDay({ db, llm, config, day }) {
     for (const s of result.data.shifts.slice(0, MAX_SHIFTS)) {
       const picked = [...new Set(s.items)].map((n) => candidates[n - 1]).filter((it) => it && !used.has(it.id));
       if (!picked.length) continue;
-      seq += 1;
-      const shiftId = `${day}-s${seq}`;
-      db.run(
-        'INSERT INTO shifts (id, day, title, shift, who, kind, item_count) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        shiftId, day, clip(s.title, 60), clip(s.shift, 400), clip(s.who, 80), s.kind, picked.length,
-      );
+      const stage = s.stage || 'formed';
+      const prior = priorIds.has(s.continues) ? db.get("SELECT * FROM shifts WHERE id=? AND stage='emerging' AND day<?", s.continues, day) : null;
+      const oldItems = prior ? db.all('SELECT * FROM items WHERE shift_id=?', prior.id) : [];
+      const linked = [...oldItems, ...picked];
+      // 同一弱预告最多两条线索；更多未补齐缺口的观察作为独立快照。
+      const resume = prior && (stage === 'formed' || linked.length <= 2);
+      const items = resume ? linked : picked;
+      const data = [day, clip(s.title, 28), clip(s.shift, 400), clip(s.who, 80), s.kind, items.length, stage,
+        JSON.stringify(recipeFrom(s.recipe, items)), stage === 'emerging' ? clip(s.missingEvidence, 300) : ''];
+      let shiftId;
+      if (resume) {
+        shiftId = prior.id;
+        db.run('INSERT INTO shift_history VALUES (?,?,?,?)', shiftId, prior.day, prior.stage, JSON.stringify(prior));
+        db.run(`UPDATE shifts SET day=?,title=?,shift=?,who=?,kind=?,item_count=?,stage=?,recipe_json=?,missing_evidence=?,days_seen=? WHERE id=?`,
+          ...data, prior.days_seen + daysBetween(prior.day, day), shiftId);
+      } else {
+        do { shiftId = `${day}-s${++seq}`; } while (db.get('SELECT id FROM shifts WHERE id=?', shiftId));
+        db.run(`INSERT INTO shifts (day,title,shift,who,kind,item_count,stage,recipe_json,missing_evidence,created_at,id)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?)`, ...data, nowIso(), shiftId);
+      }
       for (const it of picked) {
         used.add(it.id);
         db.run(`UPDATE items SET fate = 'shift', fate_reason = '', shift_id = ? WHERE id = ?`, shiftId, it.id);
