@@ -138,6 +138,7 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false }) {
     if (referenced) throw new Error(`${day} 的变化已有跨日记录或用户标记，不能清空重跑`);
     if (decided) throw new Error(`${day} 已经拍过板，不能重跑`);
     db.tx(() => {
+      db.run('UPDATE waits SET awakened_card_id = NULL WHERE awakened_card_id IN (SELECT id FROM cards WHERE day = ?)', day);
       db.run('DELETE FROM cards WHERE day = ?', day);
       db.run('DELETE FROM shifts WHERE day = ?', day);
       db.run(`UPDATE items SET fate = 'new', fate_reason = '', shift_id = NULL WHERE day = ?`, day);

@@ -10,14 +10,17 @@ export function buildMorning(db, config, day) {
   const run = db.get('SELECT stage, stats FROM runs WHERE day = ?', day);
   if (!run || run.stage !== 'done') return { message: null, why: '今天的卡还没准备好' };
   const scanned = JSON.parse(run.stats).scanned || 0;
-  const cards = db.get('SELECT COUNT(*) AS n FROM cards WHERE day = ?', day).n;
+  const slots = db.all('SELECT body FROM cards WHERE day = ?', day).map((c) => JSON.parse(c.body).slot || 'main');
+  const mainCount = slots.filter((slot) => slot === 'main').length;
+  const awakenCount = slots.filter((slot) => slot === 'awaken').length;
   const due = db.all('SELECT total_days, start_day FROM trials WHERE result IS NULL')
     .filter((t) => daysBetween(t.start_day, day) + 1 >= t.total_days).length;
-  if (!cards && !due) return { message: null, why: `今天看了 ${fmt(scanned)} 条，没有够格的事，就不打扰你了` };
-  const parts = [cards
-    ? `早。从昨晚到现在替你看了 ${fmt(scanned)} 条，值得你拍板的有 ${cards} 件。`
+  if (!mainCount && !awakenCount && !due) return { message: null, why: `今天看了 ${fmt(scanned)} 条，没有够格的事，就不打扰你了` };
+  const parts = [mainCount
+    ? `早。从昨晚到现在替你看了 ${fmt(scanned)} 条，值得你拍板的有 ${mainCount} 件。`
     : '早。今天没有新的事要拍板。'];
-  if (due) parts.push(`${cards ? '另有' : '有'} ${due} 件试做到期了，等你说结果。`);
+  if (awakenCount) parts.push(`你等的 ${awakenCount} 件事有动静了。`);
+  if (due) parts.push(`${mainCount || awakenCount ? '另有' : '有'} ${due} 件试做到期了，等你说结果。`);
   return { message: { title: '拍板', body: parts.join(''), url: `${config.publicUrl}/#/today` }, why: '' };
 }
 

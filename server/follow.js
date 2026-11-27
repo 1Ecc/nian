@@ -29,6 +29,7 @@ export function decide(db, cardId, verdict, today) {
   if (!VERDICTS.has(verdict)) throw new UserError('拍板只有三个选项：试一下、再等等、不做');
   const card = cardOf(db, cardId);
   const b = card.body;
+  const waitId = b.slot === 'awaken' ? b.waitId : null;
   db.tx(() => {
     clearOutcome(db, cardId);
     db.run(
@@ -41,25 +42,34 @@ export function decide(db, cardId, verdict, today) {
         'INSERT OR REPLACE INTO trials (id, card_id, goal, title, steps, pass, stop, total_days, start_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         `t-${cardId}`, cardId, b.goal, b.title, JSON.stringify(b.test.steps.map((t) => ({ t, done: false }))), b.test.pass, b.test.stop, b.test.days, today,
       );
+      if (waitId) db.run("UPDATE waits SET closed_at = ?, status = '接住了，开始试', status_day = ? WHERE id = ?", nowIso(), today, waitId);
     } else if (verdict === 'wait') {
-      db.run(
-        'INSERT OR REPLACE INTO waits (id, card_id, title, wait_for, start_day, status, status_day) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        `w-${cardId}`, cardId, b.title, b.waitFor || '出现更强的证据', today, '今天开始盯', today,
-      );
+      if (waitId) {
+        db.run("UPDATE waits SET closed_at = NULL, hit = 0, status = '又等一阵', status_day = ? WHERE id = ?", today, waitId);
+      } else {
+        db.run(
+          'INSERT OR REPLACE INTO waits (id, card_id, title, wait_for, start_day, status, status_day) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          `w-${cardId}`, cardId, b.title, b.waitFor || '出现更强的证据', today, '今天开始盯', today,
+        );
+      }
     } else {
       db.run(
         `INSERT OR REPLACE INTO ledger (id, card_id, verdict, title, day, outcome, tag) VALUES (?, ?, 'pass', ?, ?, ?, '待对账')`,
         `l-${cardId}`, cardId, b.title, today, '一个月后告诉你，这件事后来怎样了。',
       );
+      if (waitId) db.run("UPDATE waits SET closed_at = ?, status = '这次不做了', status_day = ? WHERE id = ?", nowIso(), today, waitId);
     }
   });
 }
 
 export function undo(db, cardId) {
-  cardOf(db, cardId);
+  const card = cardOf(db, cardId);
   db.tx(() => {
     clearOutcome(db, cardId);
-    db.run('DELETE FROM decisions WHERE card_id = ?', cardId);
+    const removed = db.run('DELETE FROM decisions WHERE card_id = ?', cardId);
+    if (removed.changes && card.body.slot === 'awaken' && card.body.waitId) {
+      db.run("UPDATE waits SET closed_at = NULL, hit = 1, status = '等的条件有动静了', status_day = ? WHERE id = ?", card.day, card.body.waitId);
+    }
   });
 }
 
@@ -77,9 +87,14 @@ export function setStep(db, trialId, index, done) {
   db.run('UPDATE trials SET steps = ? WHERE id = ?', JSON.stringify(steps), trialId);
 }
 
-/** 试做出结果了：成了转成长期的事，没成停掉。两种都记进对账。 */
+/** 续期只改试做天数。成了或没成会结束试做并记入对账。 */
 export function setTrialResult(db, trialId, result, today) {
-  if (result !== 'go' && result !== 'stop') throw new UserError('结果只有两种：成了，或者没成');
+  if (result !== 'go' && result !== 'stop' && result !== 'extend') throw new UserError('请选择成了、再试几天或没成', 400);
+  if (result === 'extend') {
+    const updated = db.run('UPDATE trials SET total_days = MIN(60, total_days + 7) WHERE id = ?', trialId);
+    if (!updated.changes) throw new UserError('没有这件在试的事', 404);
+    return;
+  }
   const trial = db.get('SELECT * FROM trials WHERE id = ?', trialId);
   if (!trial) throw new UserError('没有这件在试的事', 404);
   db.tx(() => {

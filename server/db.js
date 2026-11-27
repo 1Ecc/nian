@@ -185,7 +185,7 @@ const additions = {
   drops: { rescue_item_id: 'TEXT' },
   me_dimension_events: { added_goal: "TEXT NOT NULL DEFAULT ''", added_summary: "TEXT NOT NULL DEFAULT ''" },
   waits: { origin: "TEXT NOT NULL DEFAULT 'card'", ready_items_json: "TEXT NOT NULL DEFAULT '[]'",
-    missing_items_json: "TEXT NOT NULL DEFAULT '[]'", last_checked_at: 'TEXT' },
+    missing_items_json: "TEXT NOT NULL DEFAULT '[]'", last_checked_at: 'TEXT', awakened_card_id: 'TEXT' },
 };
 
 export function openDb(file) {
