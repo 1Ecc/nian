@@ -1,7 +1,7 @@
 import { COPY } from './copy.js';
 import { createSeedState } from './seed.js';
 import { buildLaunchArtifacts, downloadTextFile, renderBlueprintShareDataUrl } from './share-card.js';
-import { computeEnergySummary, esc, renderFollowView, renderMeChatPane, renderMeView, renderSignalsView, renderTodayView } from './views.js';
+import { computeEnergySummary, esc, renderFollowView, renderMeChatPane, renderMeView, renderSignalsView, renderTodayView, safeUrl } from './views.js';
 
 const STORAGE_KEY = 'nian_v2_proto_state_v3';
 
@@ -1112,7 +1112,19 @@ function syncRouteFromHash() {
 document.addEventListener('click', (e) => {
   if (e.target.closest('a[href]') && !e.target.closest('[data-action]')?.matches('a')) return;
   const el = e.target.closest('[data-action]');
-  if (!el) return;
+  if (!el) {
+    if (!e.target.closest('button, input, textarea, select, label')) {
+      const itemCard = e.target.closest('[data-item-card]');
+      if (itemCard && !(window.getSelection?.().toString().trim())) {
+        const itemId = itemCard.dataset.itemCard;
+        state.ui.openExcerpts = state.ui.openExcerpts || {};
+        state.ui.openExcerpts[itemId] = !state.ui.openExcerpts[itemId];
+        save();
+        render();
+      }
+    }
+    return;
+  }
   const act = el.dataset.action;
   const id = el.dataset.id;
 
@@ -1939,6 +1951,27 @@ document.addEventListener('submit', (e) => {
     save();
     renderModal();
     toast('连接已保存（凭据绝不回传明文）');
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (state.ui.modal) {
+      state.ui.modal = null;
+      save();
+      renderModal();
+      return;
+    }
+    if (state.ui.route === 'me' && state.ui.meChat) {
+      state.ui.meChat = null;
+      save();
+      render();
+    }
+    return;
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('[role="button"][data-action]')) {
+    if (e.key === ' ') e.preventDefault();
+    e.target.click();
   }
 });
 

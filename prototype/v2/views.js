@@ -593,6 +593,7 @@ export function renderSignalsView(state) {
   const visibleShifts = sig.shifts
     .filter((s) => (range === 'week' || s.day === todayDay))
     .filter((s) => kindFilter === 'all' || s.kind === kindFilter);
+  const activeKindMeta = kindFilter !== 'all' ? COPY.signalKinds.find((k) => k.id === kindFilter) : null;
 
   const visibleItems = sig.items
     .filter((it) => (range === 'week' || it.day === todayDay))
@@ -686,7 +687,7 @@ export function renderSignalsView(state) {
               const canRescue = it.fate !== 'shift';
               const isOpen = Boolean(openExcerpts[it.id]);
               return `
-                <article class="sig-item-card">
+                <article class="sig-item-card" data-item-card="${esc(it.id)}">
                   <div class="sig-item-top">
                     <div class="sig-item-meta">
                       <span class="sig-src-dot" aria-hidden="true"></span>
@@ -752,6 +753,7 @@ export function renderSignalsView(state) {
                 </span>
               `).join('')}
             </div>
+            ${activeKindMeta ? `<span class="sig-kind-note">${esc(activeKindMeta.tooltip)}</span>` : ''}
           </div>
 
           <div class="sig-list">

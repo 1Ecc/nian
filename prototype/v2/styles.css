@@ -935,6 +935,10 @@ html[data-theme="dark"] .btn.gold { color: #16130C; }
   font-size: 11.5px;
   color: var(--ink-3);
 }
+.sig-kind-note {
+  font-size: 12px;
+  color: var(--ink-3);
+}
 .sig-search-input {
   width: 200px;
   max-width: 100%;
@@ -1011,14 +1015,24 @@ html[data-theme="dark"] .btn.gold { color: #16130C; }
   padding: 15px 18px;
   display: grid;
   gap: 8px;
-  transition: border-color 140ms var(--ease), background 140ms var(--ease);
+  transition: border-color 140ms var(--ease), background 140ms var(--ease), box-shadow 140ms var(--ease);
 }
+.sig-item-card,
 .sig-card {
   cursor: pointer;
 }
-.sig-item-card:hover,
+.sig-item-card:hover {
+  border-color: var(--line-strong);
+}
 .sig-card:hover {
   border-color: var(--line-strong);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-card);
+}
+.sig-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-color: var(--accent);
 }
 
 /* Tab 1：今天它刷了（仿截图极简三段式） */
@@ -1192,6 +1206,13 @@ html[data-theme="dark"] .btn.gold { color: #16130C; }
   font-size: 12.5px;
   color: var(--ink-3);
   flex: none;
+  transition: transform 140ms var(--ease), color 140ms var(--ease);
+}
+.sig-card:hover .sig-card-status {
+  transform: translateX(2px);
+}
+.sig-card:hover .sig-card-status:not(.is-card):not(.is-prio):not(.is-warn) {
+  color: var(--ink);
 }
 .sig-card-status.is-card {
   color: var(--accent);
