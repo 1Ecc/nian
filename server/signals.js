@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { feedback } from './feedback.js';
 import { UserError } from './follow.js';
+import { waitView } from './follow-views.js';
 import { ShiftKind } from './pipeline/schemas.js';
 import { evidenceUrl, nowIso } from './util.js';
 
@@ -111,11 +112,6 @@ export function listCards(db, { from, to }) {
     return { id: c.id, day: c.day, goal, title, shiftId: c.shift_id, shiftTitle: c.shift_title, suggest, suggestWhy, cost, slot: slot || 'main',
       decision: c.verdict ? { v: c.verdict, reason: c.reason, at: c.decided_at } : null };
   });
-}
-
-export function waitView(w) {
-  return { id: w.id, title: w.title, waitFor: w.wait_for, origin: w.origin, readyItems: JSON.parse(w.ready_items_json),
-    missingItems: JSON.parse(w.missing_items_json), lastCheckedAt: w.last_checked_at, status: w.status, hit: Boolean(w.hit) };
 }
 
 export function prioritize(db, id, value) {

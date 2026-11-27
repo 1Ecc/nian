@@ -1,0 +1,130 @@
+import { followWaitView, isWork, ledgerView, trialView } from './follow-views.js';
+import { daysBetween } from './util.js';
+
+const byDate = (a, b) => a.date.localeCompare(b.date);
+const mark = (date, title) => ({ date, title });
+const ledgerMark = (entry) => mark(entry.day, entry.title);
+
+function achievement(id, family, name, rarity, desc, target, events) {
+  const reached = [...events].sort(byDate)[target - 1];
+  return {
+    id: `ach-${id}`, family, name, rarity, desc, target, progress: Math.min(events.length, target),
+    unlocked: Boolean(reached), unlockedAt: reached?.date ?? null, sourceTitle: reached?.title ?? '',
+  };
+}
+
+function distinctGoals(events) {
+  const goals = new Set();
+  return [...events].sort(byDate).filter(({ goal }) => {
+    const key = goal?.trim();
+    if (!key || goals.has(key)) return false;
+    goals.add(key);
+    return true;
+  });
+}
+
+function passStreak(outcomes, target) {
+  let best = [];
+  let streak = [];
+  for (const outcome of outcomes) {
+    if (outcome.good) streak.push(outcome);
+    else streak = [];
+    if (streak.length > best.length) best = [...streak];
+    if (best.length === target) break;
+  }
+  return best;
+}
+
+function passOutcomes(entries, feedback) {
+  const reviews = new Map();
+  for (const event of feedback) {
+    if (event.entity_type === 'ledger' && ['ledger_good_pass', 'ledger_missed'].includes(event.event_type)) {
+      reviews.set(event.entity_id, event);
+    }
+  }
+  return entries.filter((entry) => entry.verdict === 'pass').reverse().flatMap((entry) => {
+    const review = reviews.get(entry.id);
+    const good = review ? review.event_type === 'ledger_good_pass' : entry.tag === '放对了';
+    if (!good && !review && !entry.can_reopen && entry.tag !== '放早了') return [];
+    return [{ good, ...mark(review?.created_at.slice(0, 10) ?? entry.day, entry.title) }];
+  }).sort(byDate);
+}
+
+function achievements(db, entries, wins, trialRows, feedback, outcomes) {
+  const trialsByLedger = new Map(trialRows.map((trial) => [`l-${trial.id}`, trial]));
+  const trialStarts = trialRows.map((trial) => ({ ...mark(trial.start_day, trial.title), goal: trial.goal }));
+  const completedGoals = wins.map((entry) => {
+    const card = JSON.parse(entry.card_body ?? '{}');
+    return { ...ledgerMark(entry), goal: trialsByLedger.get(entry.id)?.goal || card.goal, wild: card.slot === 'wild' || card.ambitionType === 'wildcard' };
+  });
+  const quickWins = wins.filter((entry) => {
+    const trial = trialsByLedger.get(entry.id);
+    if (!trial) return false;
+    const elapsed = daysBetween(trial.start_day, entry.day);
+    return elapsed >= 0 && elapsed <= 1;
+  }).map(ledgerMark);
+  const fromFeedback = (type) => feedback.filter((e) => e.event_type === type).map((e) =>
+    mark(e.created_at.slice(0, 10), JSON.parse(e.payload_json).title || ''));
+  const seeds = db.all("SELECT start_day, title FROM waits WHERE origin = 'wish'").map((w) => mark(w.start_day, w.title));
+  const wakeups = db.all(`SELECT COALESCE(c.day, w.status_day, substr(w.last_checked_at, 1, 10), w.start_day) AS day, w.title
+    FROM waits w LEFT JOIN cards c ON c.id = w.awakened_card_id WHERE w.hit = 1 OR c.id IS NOT NULL`).map(ledgerMark);
+  const matured = db.all("SELECT day, title FROM shifts WHERE sent_to_wait_id IS NOT NULL AND stage = 'formed'").map(ledgerMark);
+  const good = outcomes.filter((o) => o.good);
+  return [
+    achievement('first-win', '出手', '第一炮', '常规', '完成第 1 件在试并成功收口', 1, wins.map(ledgerMark)),
+    achievement('one-night', '出手', '一晚出活', '进阶', '从开始试做到当天或次日做成作品', 1, quickWins),
+    achievement('cut-4h', '出手', '手起刀落', '进阶', '确认一次「砍到 4 小时」的方案调整', 1, fromFeedback('cut_4h')),
+    achievement('prompt-launch', '出手', '借力开工', '常规', '记录一次用开工指令启动项目', 1, fromFeedback('prompt_launch')),
+    achievement('good-pass', '清醒', '没被带节奏', '常规', '放过的项目中，有 1 件后来确认放对了', 1, good),
+    achievement('five-pass', '清醒', '五连拒坑', '稀有', '连续 5 次确认放对了', 5, passStreak(outcomes, 5)),
+    achievement('clean-stop', '清醒', '及时收手', '常规', '主动停掉 1 件在试', 1,
+      entries.filter((e) => e.verdict === 'try' && e.tag === '试过，停了').map(ledgerMark)),
+    achievement('reopen-pick', '清醒', '回头捡漏', '进阶', '捡回 1 条历史记录', 1,
+      entries.filter((e) => e.reopened_at).map((e) => mark(e.reopened_at, e.title))),
+    achievement('plant-seed', '守候', '种下种子', '常规', '主动把 1 个念头放进守候', 1, seeds),
+    achievement('wait-wind', '守候', '等到风来', '稀有', '有 1 件守候等到了条件', 1, wakeups),
+    achievement('promote-emerging', '守候', '盯到成形', '进阶', '有 1 条送进守候的预告后来成形', 1, matured),
+    achievement('cross-field', '破圈', '换个战场', '进阶', '在 3 个不同方向开始试做', 3, distinctGoals(trialStarts)),
+    achievement('wild-hunter', '破圈', '野卡猎手', '稀有', '从破圈野卡做成 1 件作品', 1, completedGoals.filter((entry) => entry.wild)),
+    achievement('dual-track', '破圈', '双线开花', '稀有', '在 2 个不同方向做成作品', 2, distinctGoals(completedGoals)),
+  ];
+}
+
+export function buildFollow(db, { day, profile, trialRows, waitRows, drops }) {
+  const trials = trialRows.filter((t) => t.result === null).map((t) => trialView(t, day));
+  const weeklyBudgetHours = profile.hours || db.kvGet('me_conditions')?.invest?.hoursPerWeek || 8;
+  const usedWeeklyHours = trials.reduce((sum, t) => sum + t.weeklyHours, 0);
+  const entries = db.all(`SELECT l.*, c.body AS card_body FROM ledger l LEFT JOIN cards c
+    ON c.id = l.card_id AND l.verdict = 'try' AND l.tag = '试过，成了' ORDER BY l.day DESC, l.rowid DESC`);
+  const wins = entries.filter(isWork);
+  const works = wins.map((e) => ({
+    id: e.id, ledgerId: e.id, cardId: e.card_id, serial: e.serial, title: e.title, date: e.day,
+    impact: e.impact, svgIcon: e.svg_icon || '',
+  }));
+  const feedback = db.all(`SELECT event_type, entity_type, entity_id, created_at, payload_json FROM feedback_events
+    WHERE event_type IN ('cut_4h', 'prompt_launch', 'ledger_good_pass', 'ledger_missed') ORDER BY created_at, rowid`);
+  const outcomes = passOutcomes(entries, feedback);
+  return {
+    slots: {
+      maxSlots: Math.max(1, Math.min(4, Math.floor(weeklyBudgetHours / 4) || 2)),
+      usedSlots: trials.length, weeklyBudgetHours, usedWeeklyHours,
+      remainingWeeklyHours: Math.max(0, +(weeklyBudgetHours - usedWeeklyHours).toFixed(1)),
+    },
+    trials,
+    waits: waitRows.map((w) => followWaitView(w, day)),
+    drops,
+    stats: {
+      worksCount: works.length,
+      decidedCount: db.get('SELECT COUNT(*) AS n FROM decisions').n,
+      filteredNoise: db.get("SELECT COUNT(*) AS n FROM items WHERE fate IN ('dup', 'weak', 'offtopic')").n,
+      savedHours: entries.reduce((sum, e) => sum + e.saved_hours, 0) + outcomes.filter((o) => o.good).length * 4,
+    },
+    achievements: achievements(db, entries, wins, trialRows, feedback, outcomes),
+    works,
+    records: entries.map((e) => {
+      const { id, cardId, day: date, title, outcome, tag, evidenceUrl, canReopen, reopened } = ledgerView(e);
+      const kind = e.verdict === 'try' ? (isWork(e) ? 'win' : 'stop') : 'pass';
+      return { id, cardId, kind, title, date, outcome, tag, evidenceUrl, canReopen, reopened };
+    }),
+  };
+}

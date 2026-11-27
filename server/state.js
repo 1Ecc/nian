@@ -4,7 +4,9 @@ import { getProfile, profileReady } from './profile.js';
 import { dayOf, evidenceUrl, daysBetween, shiftDay } from './util.js';
 
 import { getMe } from './me.js';
-import { funnel, waitView } from './signals.js';
+import { funnel } from './signals.js';
+import { trialDay, waitView } from './follow-views.js';
+import { buildFollow } from './follow-state.js';
 export { funnel, listItems, listShifts } from './signals.js';
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
@@ -51,14 +53,16 @@ export function buildState({ db, config, llm, day }) {
   const weekFrom = shiftDay(day, -6);
   const monthFrom = `${day.slice(0, 8)}01`;
 
-  const trying = db.all('SELECT * FROM trials ORDER BY start_day DESC, id').filter((t) => !t.result || daysBetween(t.result_at.slice(0, 10), day) <= 7).map((t) => {
-    const dayNo = Math.min(t.total_days, daysBetween(t.start_day, day) + 1);
+  const trialRows = db.all('SELECT * FROM trials ORDER BY start_day DESC, id');
+  const trying = trialRows.filter((t) => !t.result || (t.result_at && daysBetween(t.result_at.slice(0, 10), day) <= 7)).map((t) => {
+    const dayNo = trialDay(t, day);
     return {
       id: t.id, goal: t.goal, title: t.title, day: dayNo, total: t.total_days, steps: JSON.parse(t.steps), pass: t.pass, stop: t.stop,
       result: t.result, fromToday: t.start_day === day, due: !t.result && dayNo >= t.total_days,
     };
   });
-  const waiting = db.all('SELECT * FROM waits WHERE closed_at IS NULL ORDER BY start_day DESC').map(w => ({ ...waitView(w), since: daysBetween(w.start_day, day) }));
+  const waitRows = db.all('SELECT * FROM waits WHERE closed_at IS NULL ORDER BY start_day DESC');
+  const waiting = waitRows.map(w => ({ ...waitView(w), since: daysBetween(w.start_day, day) }));
   const entries = db.all('SELECT * FROM ledger ORDER BY day DESC, id LIMIT 60').map((e) => ({
     id: e.id, v: e.verdict, title: e.title, when: e.day, outcome: e.outcome, tag: e.tag, canReopen: Boolean(e.can_reopen), reopened: Boolean(e.reopened_at),
   }));
@@ -86,9 +90,11 @@ export function buildState({ db, config, llm, day }) {
     : null;
   const seenAt = db.kvGet(`seen:${day}`);
 
-  const drops = db.all('SELECT id, text, status, created_at FROM drops ORDER BY created_at DESC LIMIT 20').map((d) => ({
-      id: d.id, text: d.text, status: d.status === 'new' ? '收到。读完后，下一次的卡里给你结论。' : d.status === 'queued' ? '正在读。' : d.status,
-    }));
+  const followDrops = db.all('SELECT id, text, status, created_at FROM drops ORDER BY created_at DESC LIMIT 20').map((d) => ({
+    id: d.id, text: d.text, status: d.status === 'new' ? '收到。读完后，下一次的卡里给你结论。' : d.status === 'queued' ? '正在读。' : d.status,
+    createdAt: d.created_at,
+  }));
+  const drops = followDrops.map(({ id, text, status }) => ({ id, text, status }));
   const counts = { today: funnel(db, day, day), week: funnel(db, weekFrom, day) };
   return {
     day,
@@ -115,6 +121,7 @@ export function buildState({ db, config, llm, day }) {
       backlogCards: backlog,
       awakenedWaits: [],
     },
+    follow: buildFollow(db, { day, profile, trialRows, waitRows, drops: followDrops }),
     trying,
     waiting,
     ledger: {

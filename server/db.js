@@ -186,7 +186,25 @@ const additions = {
   me_dimension_events: { added_goal: "TEXT NOT NULL DEFAULT ''", added_summary: "TEXT NOT NULL DEFAULT ''" },
   waits: { origin: "TEXT NOT NULL DEFAULT 'card'", ready_items_json: "TEXT NOT NULL DEFAULT '[]'",
     missing_items_json: "TEXT NOT NULL DEFAULT '[]'", last_checked_at: 'TEXT', awakened_card_id: 'TEXT' },
+  trials: { weekly_hours: 'REAL NOT NULL DEFAULT 3', notes_json: "TEXT NOT NULL DEFAULT '[]'",
+    tier: "TEXT NOT NULL DEFAULT 'raw'", serial: 'TEXT' },
+  ledger: { evidence_url: "TEXT NOT NULL DEFAULT ''", impact: "TEXT NOT NULL DEFAULT ''",
+    saved_hours: 'REAL NOT NULL DEFAULT 0', serial: 'TEXT', svg_icon: "TEXT NOT NULL DEFAULT ''",
+    badge: "TEXT NOT NULL DEFAULT ''" },
 };
+
+export function numberWorks(db) {
+  // 旧作品按完成顺序补编号。已发过的编号保留，包括后来改判为停掉的试做。
+  db.run(`WITH unnumbered AS (
+      SELECT id, ROW_NUMBER() OVER (ORDER BY day, rowid) AS n
+      FROM ledger WHERE verdict = 'try' AND tag = '试过，成了' AND COALESCE(serial, '') = ''
+    ), numbered AS (
+      SELECT COALESCE(MAX(CAST(substr(serial, 2) AS INTEGER)), 0) AS n
+      FROM ledger WHERE serial GLOB '#[0-9]*' AND substr(serial, 2) NOT GLOB '*[^0-9]*'
+    )
+    UPDATE ledger SET serial = printf('#%02d', unnumbered.n + numbered.n)
+    FROM unnumbered, numbered WHERE ledger.id = unnumbered.id`);
+}
 
 export function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -203,6 +221,7 @@ export function openDb(file) {
           if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
         }
       }
+      numberWorks(handle);
     });
     return handle;
   } catch (err) {

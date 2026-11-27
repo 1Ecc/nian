@@ -1,5 +1,8 @@
 // 拍板和跟：用户的三种拍板，以及拍板之后的去向（在试、在等、对账）。
-// 流转关系见 docs/页面与数据.md 的“一张卡的流转”。
+import { randomUUID } from 'node:crypto';
+import { numberWorks } from './db.js';
+import { feedback } from './feedback.js';
+import { cardSnapshot, followWaitView, ledgerView, trialView } from './follow-views.js';
 import { clip, nowIso } from './util.js';
 
 export class UserError extends Error {
@@ -16,6 +19,27 @@ function cardOf(db, cardId) {
   const row = db.get('SELECT * FROM cards WHERE id = ?', cardId);
   if (!row) throw new UserError('没有这张卡', 404);
   return { ...row, body: JSON.parse(row.body) };
+}
+
+function trialOf(db, id) {
+  const trial = db.get('SELECT * FROM trials WHERE id = ?', id);
+  if (!trial) throw new UserError('没有这件在试的事', 404);
+  return trial;
+}
+
+function weeklyHours(card) {
+  if (Number.isFinite(card.weeklyHours) && card.weeklyHours > 0) return card.weeklyHours;
+  const cost = String(card.cost || '').normalize('NFKC');
+  const digits = '〇一二三四五六七八九';
+  const value = cost.match(/(\d+(?:\.\d+)?|[一二两三四五六七八九十]{1,3}|半)\s*(?:个\s*)?(?:小时|钟头|hours?\b|hrs?\b|h\b)/i)?.[1];
+  if (!value) return 3;
+  if (value === '半') return 0.5;
+  const digit = (s) => s === '两' ? 2 : Math.max(0, digits.indexOf(s));
+  if (value.includes('十')) {
+    const [tens, ones] = value.split('十');
+    return (tens ? digit(tens) : 1) * 10 + (ones ? digit(ones) : 0);
+  }
+  return Number(value) || digit(value) || 3;
 }
 
 // 一张卡拍板后产生的记录都用卡的 id 关联，改主意时据此清掉。
@@ -39,17 +63,21 @@ export function decide(db, cardId, verdict, today) {
     );
     if (verdict === 'try') {
       db.run(
-        'INSERT OR REPLACE INTO trials (id, card_id, goal, title, steps, pass, stop, total_days, start_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        `INSERT OR REPLACE INTO trials (id, card_id, goal, title, steps, pass, stop, total_days, start_day, weekly_hours, tier, serial)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         `t-${cardId}`, cardId, b.goal, b.title, JSON.stringify(b.test.steps.map((t) => ({ t, done: false }))), b.test.pass, b.test.stop, b.test.days, today,
+        weeklyHours(b), b.tier || 'raw', b.serial || b.blueprint?.serial || null,
       );
       if (waitId) db.run("UPDATE waits SET closed_at = ?, status = '接住了，开始试', status_day = ? WHERE id = ?", nowIso(), today, waitId);
     } else if (verdict === 'wait') {
       if (waitId) {
         db.run("UPDATE waits SET closed_at = NULL, hit = 0, status = '又等一阵', status_day = ? WHERE id = ?", today, waitId);
       } else {
+        const waitFor = b.waitFor || '出现更强的证据';
         db.run(
-          'INSERT OR REPLACE INTO waits (id, card_id, title, wait_for, start_day, status, status_day) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          `w-${cardId}`, cardId, b.title, b.waitFor || '出现更强的证据', today, '今天开始盯', today,
+          `INSERT OR REPLACE INTO waits (id, card_id, title, wait_for, start_day, status, status_day, missing_items_json)
+           VALUES (?, ?, ?, ?, ?, '今天开始盯', ?, ?)`,
+          `w-${cardId}`, cardId, b.title, waitFor, today, today, JSON.stringify([waitFor]),
         );
       }
     } else {
@@ -88,23 +116,35 @@ export function setStep(db, trialId, index, done) {
 }
 
 /** 续期只改试做天数。成了或没成会结束试做并记入对账。 */
-export function setTrialResult(db, trialId, result, today) {
+export function setTrialResult(db, trialId, result, today, submittedImpact) {
   if (result !== 'go' && result !== 'stop' && result !== 'extend') throw new UserError('请选择成了、再试几天或没成', 400);
   if (result === 'extend') {
     const updated = db.run('UPDATE trials SET total_days = MIN(60, total_days + 7) WHERE id = ?', trialId);
     if (!updated.changes) throw new UserError('没有这件在试的事', 404);
     return;
   }
-  const trial = db.get('SELECT * FROM trials WHERE id = ?', trialId);
-  if (!trial) throw new UserError('没有这件在试的事', 404);
   db.tx(() => {
+    const trial = trialOf(db, trialId);
+    const ledgerId = `l-${trialId}`;
+    const entry = db.get('SELECT serial, evidence_url, svg_icon FROM ledger WHERE id = ?', ledgerId);
+    if (entry && trial.result === result) return;
+    const win = result === 'go';
+    const card = win && db.get('SELECT body FROM cards WHERE id = ?', trial.card_id);
+    const cardImpact = card && JSON.parse(card.body).impact;
+    const impact = win
+      ? ([submittedImpact, cardImpact].find((value) => typeof value === 'string' && value.trim())?.trim() || trial.pass)
+      : '';
     db.run('UPDATE trials SET result = ?, result_at = ? WHERE id = ?', result, nowIso(), trialId);
     db.run(
-      `INSERT OR REPLACE INTO ledger (id, card_id, verdict, title, day, outcome, tag) VALUES (?, ?, 'try', ?, ?, ?, ?)`,
-      `l-${trialId}`, trial.card_id, trial.title, today,
-      result === 'go' ? `试了 ${trial.total_days} 天的方案，你说成了，继续做。` : `试过之后你说没成，停了。算成立的标准是：${trial.pass}`,
-      result === 'go' ? '试过，成了' : '试过，停了',
+      `INSERT OR REPLACE INTO ledger (id, card_id, verdict, title, day, outcome, tag, serial, impact, badge, svg_icon, saved_hours, evidence_url)
+       VALUES (?, ?, 'try', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ledgerId, trial.card_id, trial.title, today,
+      win ? `试了 ${trial.total_days} 天的方案，你说成了，继续做。` : `试过之后你说没成，停了。算成立的标准是：${trial.pass}`,
+      win ? '试过，成了' : '试过，停了', entry?.serial ?? null, impact, win ? '做成作品' : '',
+      entry?.svg_icon || '', win ? 0 : Math.max(1, Number(trial.weekly_hours) || 3), entry?.evidence_url || '',
     );
+    if (win) numberWorks(db);
+    feedback(db, win ? 'ledger_win' : 'ledger_stop', 'trial', trialId, { title: trial.title });
   });
 }
 
@@ -124,6 +164,136 @@ export function dropWait(db, waitId, today) {
 
 /** 放过的事想重新考虑：记下来，下一次写卡时会带上。 */
 export function reopen(db, ledgerId, today) {
-  const changed = db.run('UPDATE ledger SET reopened_at = ? WHERE id = ?', today, ledgerId);
-  if (!changed.changes) throw new UserError('没有这条对账记录', 404);
+  db.tx(() => {
+    const changed = db.run('UPDATE ledger SET reopened_at = ? WHERE id = ?', today, ledgerId);
+    if (!changed.changes) throw new UserError('没有这条对账记录', 404);
+    feedback(db, 'reopen', 'ledger', ledgerId, {});
+  });
+}
+
+export function getItem(db, kind, id, today) {
+  let row, item;
+  switch (kind) {
+    case 'trial':
+      row = trialOf(db, id);
+      item = { ...trialView(row, today), result: row.result };
+      break;
+    case 'wait':
+      row = db.get('SELECT * FROM waits WHERE id = ?', id);
+      if (!row) throw new UserError('没有这件在等的事', 404);
+      item = followWaitView(row, today);
+      break;
+    case 'ledger':
+      row = db.get('SELECT * FROM ledger WHERE id = ?', id);
+      if (!row) throw new UserError('没有这条对账记录', 404);
+      item = ledgerView(row);
+      break;
+    default:
+      throw new UserError('未知的跟进条目类型');
+  }
+  const card = row.card_id && db.get('SELECT body FROM cards WHERE id = ?', row.card_id);
+  return { kind, item, cardSnapshot: cardSnapshot(card?.body) };
+}
+
+function requiredText(value, max, message) {
+  if (typeof value !== 'string' || !value.trim()) throw new UserError(message);
+  return clip(value, max);
+}
+
+export function addTrialNote(db, trialId, { text, kind = 'progress' }, today) {
+  text = requiredText(text, 300, '随手记不能为空');
+  if (kind !== 'progress' && kind !== 'blocker') throw new UserError('随手记类型需要是进展或卡点');
+  return db.tx(() => {
+    const trial = trialOf(db, trialId);
+    const notes = [{ id: randomUUID().slice(0, 8), at: today, kind, text }, ...JSON.parse(trial.notes_json)];
+    trial.notes_json = JSON.stringify(notes);
+    db.run('UPDATE trials SET notes_json = ? WHERE id = ?', trial.notes_json, trialId);
+    return { ...trialView(trial, today), result: trial.result };
+  });
+}
+
+function waitConditions({ waitFor, readyItems, missingItems }) {
+  const list = (items) => {
+    if (!Array.isArray(items) || items.some((item) => typeof item !== 'string')) throw new UserError('等候条件需要是文字列表');
+    return items.map((item) => clip(item, 160)).filter(Boolean).slice(0, 20);
+  };
+  return {
+    waitFor: waitFor === undefined ? undefined : requiredText(waitFor, 160, '请填写还在等的条件'),
+    readyItems: readyItems === undefined ? undefined : list(readyItems),
+    missingItems: missingItems === undefined ? undefined : list(missingItems),
+  };
+}
+
+export function addWish(db, body, today) {
+  const title = requiredText(body.title, 120, '请填写念头标题');
+  const { waitFor, readyItems = [], missingItems = [waitFor] } = waitConditions(body);
+  if (!waitFor) throw new UserError('请填写还在等的条件');
+  const id = randomUUID();
+  return db.tx(() => {
+    db.run(`INSERT INTO waits (id, title, wait_for, start_day, status, status_day, origin, ready_items_json, missing_items_json)
+      VALUES (?, ?, ?, ?, '今天种下', ?, 'wish', ?, ?)`, id, title, waitFor, today, today,
+    JSON.stringify(readyItems), JSON.stringify(missingItems));
+    feedback(db, 'add_wish', 'wait', id, { title });
+    return followWaitView(db.get('SELECT * FROM waits WHERE id = ?', id), today);
+  });
+}
+
+export function editWait(db, id, body, today) {
+  const { waitFor, readyItems, missingItems } = waitConditions(body);
+  if (waitFor === undefined && readyItems === undefined && missingItems === undefined) throw new UserError('请提供要更新的条件');
+  return db.tx(() => {
+    const wait = db.get('SELECT * FROM waits WHERE id = ?', id);
+    if (!wait) throw new UserError('没有这件在等的事', 404);
+    if (wait.closed_at !== null) throw new UserError('这件事已经结束守候', 409);
+    wait.wait_for = waitFor ?? wait.wait_for;
+    if (readyItems !== undefined) wait.ready_items_json = JSON.stringify(readyItems);
+    if (missingItems !== undefined) wait.missing_items_json = JSON.stringify(missingItems);
+    db.run('UPDATE waits SET wait_for = ?, ready_items_json = ?, missing_items_json = ? WHERE id = ?',
+      wait.wait_for, wait.ready_items_json, wait.missing_items_json, id);
+    return followWaitView(wait, today);
+  });
+}
+
+export function exportPlan(db, kind, id) {
+  if (kind !== 'card' && kind !== 'trial') throw new UserError('开工指令只能从原卡或试做导出');
+  const trial = kind === 'trial' ? trialOf(db, id) : null;
+  const card = trial
+    ? cardSnapshot(db.get('SELECT body FROM cards WHERE id = ?', trial.card_id)?.body) ?? {}
+    : cardSnapshot(db.get('SELECT body FROM cards WHERE id = ?', id)?.body);
+  if (!card) throw new UserError('没有这张卡', 404);
+
+  const title = clip(trial ? trial.title : card.title, 120) || '小念开工计划';
+  const slug = Array.from(title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '')).slice(0, 60).join('').replace(/-+$/, '');
+  const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(slug);
+  const filename = slug ? `${reserved ? 'nian-' : ''}${slug}.md` : 'nian-plan.md';
+  const blueprint = card.blueprint;
+  const recipe = card.recipe;
+  const goal = trial?.goal || card.goal;
+  const steps = trial ? JSON.parse(trial.steps).map((s) => s.t) : blueprint?.steps ?? card.test?.steps ?? [];
+  const tools = (blueprint?.recipe ?? recipe?.tools ?? []).map(({ name, role }) => role ? `${name}：${role}` : name);
+  const references = (recipe?.references ?? []).filter((ref) => ref.url)
+    .map(({ title: label, url }) => `${label ? `${label}：` : ''}<${new URL(url).href}>`);
+  const pass = trial?.pass || blueprint?.passLine || card.test?.pass;
+  const stop = trial?.stop || blueprint?.stopLine || card.test?.stop;
+  const inlineText = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
+  const bullets = (items, fallback) => {
+    const lines = items.map(inlineText).filter(Boolean).map((item) => `- ${item}`);
+    return lines.length ? lines.join('\n') : fallback;
+  };
+  const nonGoals = blueprint?.nonGoals?.length ? blueprint.nonGoals : ['验证结束前不扩大范围。'];
+  const markdown = [
+    `# ${title}`,
+    '## 目标与你的版本',
+    bullets([goal && `方向：${goal}`, blueprint?.coreBet, card.yours, ...(blueprint?.mvpScope ?? [])], '沿着标题做一次最小验证。'),
+    '## 分步动作',
+    steps.map(inlineText).filter(Boolean).map((step, index) => `${index + 1}. ${step}`).join('\n') || '先确认本次验证需要走完的步骤。',
+    '## 用到的东西',
+    bullets([...tools, recipe?.effort, recipe?.cost, card.cost, ...references], '暂无指定工具或参考资料。'),
+    '## 成立标准与止损线',
+    `- 成立标准：${inlineText(pass) || '待确认'}\n- 止损线：${inlineText(stop) || '待确认'}`,
+    '## 明确不做',
+    bullets([...nonGoals, ...(card.against ?? []).map((risk) => `留意反方意见：${risk}`)], '验证结束前不扩大范围。'),
+  ].join('\n\n') + '\n';
+  return { filename, title, markdown };
 }
