@@ -31,6 +31,7 @@
 | **BE-05** | 「译与推演」升级：四种野心跨界推演 | R10–R17, R43, R44 | `server/pipeline/prompts/translate.md`, `server/pipeline/translate.js`, `server/pipeline/schemas.js` | **联合 ecc 参考 Prompt 与 Felix 原文重写 `translate.md`**；默认降权纯速度杂活，强化 `altitude`/`depth`/`breadth` 跨界推演，支持至多 1 张 `wildcard` 破圈野卡及 `avoid` 避坑卡；读取在试槽位余量（满槽时建议转「再等等」）、对照「在等」条目检测觉醒；代码层强校验并注入原文 URL 与 `<=3` 卡硬截断 | `[ ]` |
 | **BE-06** | 统一设置接口与模型用途引用扩展 | R32, R41, R53 | `server/api.js`, `server/llm/connections.js`, `server/llm/settings.js`, `GET/PUT /api/settings` | 实现 `/api/settings` 读写通用外观、晨间推送时间、推送通道偏好与外部 Agent 默认导出槽位；`server/llm/` 支持在 `sift`/`translate` 基础上复用或独立指定 `refine`/`learn` 模型；现有 `/api/model-config/*` 与测试草稿隔离行为保持 100% 兼容 | `[ ]` |
 | **BE-07** | 真实模型凭据 + 微信推送 7 天实测闭环 | R1, R28, R29, R31, R41 | LaunchAgent（4180）、`server/scheduler.js`, `.secrets/` | **待 ecc 填入真实模型与推送密钥后实测**：连续跑满 7 天整点日批与晨间推送，无够格且无到期/觉醒时不推并记原因；验证质量达标（`V2-M1` 核心指标：≥5 天 2 分钟内拍完、≥60% 认为该出） | `[ ]` |
+| **BE-18** | **今日 v2.2 写卡分槽、叫醒卡、野卡与到期续期** | R10–R17, R22, R43, R44 | `server/pipeline/schemas.js`, `translate.js`, `translate.md`, `db.js`, `state.js`, `follow.js`, `api.js`, `push.js`, `signals.js`, `test/today-v2.test.js` | `CardDraft` 增 `slot`/`waitId`/`ambitionType`/`cheaper`；分槽截断（`main<=3`、`wild<=1`、`awaken<=2`）与 `recipe` 注入；`state.today`（兼容 v0.1 键）；叫醒卡 `decide`/`undo` 联动原 `wait`；`/api/trials/:id/result` 支持 `extend`；晨间推送按槽位计数；`GET /api/signals/cards` 含 `slot`；`npm test` 全绿 | `[~]` |
 
 ---
 
