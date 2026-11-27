@@ -21,6 +21,10 @@ import { clip, dayOf, isPublicHttpUrl, nowIso, shiftDay } from './util.js';
 
 const DRAFT_PROMPT = fs.readFileSync(new URL('./pipeline/prompts/profile-draft.md', import.meta.url), 'utf8');
 
+function pathParam(value) {
+  try { return decodeURIComponent(value); } catch { throw new UserError('路径参数无效'); }
+}
+
 export function createApi({ db, config, llm, ctx = {}, now = () => new Date() }) {
   const today = () => dayOf(now(), config.tz);
   const state = () => buildState({ db, config, llm, day: today() });
@@ -62,9 +66,23 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
     ['POST', /^\/api\/cards\/([\w-]+)\/undo$/, ([id]) => { follow.undo(db, id); return state(); }],
     ['POST', /^\/api\/cards\/([\w-]+)\/reason$/, ([id], body) => { follow.setReason(db, id, String(body.reason || '')); return state(); }],
     ['POST', /^\/api\/trials\/([\w-]+)\/step$/, ([id], body) => { follow.setStep(db, id, Number(body.i), body.done); return state(); }],
-    ['POST', /^\/api\/trials\/([\w-]+)\/result$/, ([id], body) => { follow.setTrialResult(db, id, body.r, today()); return state(); }],
+    ['POST', /^\/api\/trials\/([\w-]+)\/result$/, ([id], body) => { follow.setTrialResult(db, id, body.r, today(), body.impact); return state(); }],
     ['POST', /^\/api\/waits\/([\w-]+)\/drop$/, ([id]) => { follow.dropWait(db, id, today()); return state(); }],
     ['POST', /^\/api\/ledger\/([\w-]+)\/reopen$/, ([id]) => { follow.reopen(db, id, today()); return state(); }],
+    ['GET', /^\/api\/follow\/items\/([^/]+)\/([^/]+)$/, ([kind, id]) => follow.getItem(db, pathParam(kind), pathParam(id), today())],
+    ['POST', /^\/api\/trials\/([^/]+)\/note$/, ([id], b) => {
+      const trial = follow.addTrialNote(db, pathParam(id), b, today());
+      return { trial, state: state() };
+    }],
+    ['POST', /^\/api\/waits\/wish$/, (_m, b) => {
+      const wait = follow.addWish(db, b, today());
+      return { wait, state: state() };
+    }],
+    ['PUT', /^\/api\/waits\/([^/]+)$/, ([id], b) => {
+      const wait = follow.editWait(db, pathParam(id), b, today());
+      return { wait, state: state() };
+    }],
+    ['GET', /^\/api\/follow\/export\/([^/]+)\/([^/]+)$/, ([kind, id]) => follow.exportPlan(db, pathParam(kind), pathParam(id))],
 
     // 信号：筛选过程的明细
     ['GET', /^\/api\/signals\/items$/, (_m, _b, q) => listItems(db, { ...q, ...range(q) })],
