@@ -1339,8 +1339,8 @@ document.addEventListener('click', (e) => {
       state.ui.modal = null;
       state.ui.jumpCardId = id;
       save();
-      location.hash = '#/today';
-      syncRouteFromHash();
+      if (location.hash === '#/today') syncRouteFromHash();
+      else location.hash = '#/today';
     } else {
       state.ui.modal = { type: 'sig-card-preview', cardId: id };
       renderModal();
@@ -1420,8 +1420,8 @@ document.addEventListener('click', (e) => {
         resolved: false,
       });
       save();
-      location.hash = '#/today';
-      syncRouteFromHash();
+      if (location.hash === '#/today') syncRouteFromHash();
+      else location.hash = '#/today';
       toast('条件齐备！已推送觉醒提醒回「今日」');
     }
     return;
