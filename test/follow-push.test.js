@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import test from 'node:test';
 import * as follow from '../server/follow.js';
 import { createServer } from '../server/index.js';
@@ -10,7 +9,7 @@ import { SiftOutput } from '../server/pipeline/schemas.js';
 import { buildMorning, morningPush } from '../server/push.js';
 import { minusMinutes } from '../server/scheduler.js';
 import { buildState } from '../server/state.js';
-import { cardDraft, item, seedItems, setup } from './helpers.js';
+import { cardDraft, item, requestInProcess, seedItems, setup } from './helpers.js';
 
 const DAY = '2026-11-12';
 
@@ -23,23 +22,6 @@ async function withCards(extraConfig = {}) {
   });
   await runDaily({ db, config, llm, day: DAY });
   return { db, config, llm };
-}
-
-/** 起一个本地假服务，记录收到的请求，按给定函数应答。 */
-async function mockServer(reply) {
-  const seen = [];
-  const server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => { body += c; });
-    req.on('end', () => {
-      seen.push({ method: req.method, url: req.url, headers: req.headers, body: body ? JSON.parse(body) : null });
-      const out = reply(seen.at(-1));
-      res.writeHead(out.status || 200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(out.body));
-    });
-  });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { seen, url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) };
 }
 
 test('三种拍板各有去向，改主意会清干净', async () => {
@@ -79,11 +61,12 @@ test('试做到期会来问结果，结果记进对账；前几天没拍的卡�
 });
 
 test('晨间推送：有卡才推，没有够格的事不推，一天只推一次', async () => {
-  const hook = await mockServer(() => ({ body: { errcode: 0, errmsg: 'ok' } }));
   const { db, config } = await withCards();
-  // 把企业微信的地址换成本地假服务来检查发出去的内容
   const sent = [];
-  const fetchImpl = (url, init) => { sent.push({ url, body: JSON.parse(init.body) }); return fetch(`${hook.url}/send`, init); };
+  const fetchImpl = async (url, init) => {
+    sent.push({ url, body: JSON.parse(init.body) });
+    return Response.json({ errcode: 0, errmsg: 'ok' });
+  };
   const cfg = { ...config, publicUrl: 'https://paiban.example', push: { serverchanKey: '', wecomWebhook: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=TESTKEY' } };
 
   assert.match(buildMorning(db, cfg, DAY).message.body, /值得你拍板的有 3 件/);
@@ -101,7 +84,6 @@ test('晨间推送：有卡才推，没有够格的事不推，一天只推一�
   const skipped = await morningPush({ db: empty.db, config: cfg, day: DAY, fetchImpl });
   assert.match(skipped.skipped, /没有够格的事/);
   assert.equal(sent.length, 1);
-  await hook.close();
 });
 
 test('推送失败会如实记录', async () => {
@@ -117,16 +99,19 @@ test('推送失败会如实记录', async () => {
 test('Claude 接入：请求带模型、强度和输出结构；拒答和截断会报错', async () => {
   const good = { shifts: [{ title: 't', shift: 's', who: 'w', kind: '作品', items: [1] }], ignored: [] };
   let mode = 'ok';
-  const api = await mockServer(() => ({
-    body: {
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    const req = new Request(url, init);
+    seen.push({ url: req.url, headers: Object.fromEntries(req.headers), body: await req.json() });
+    return Response.json({
       id: 'msg_1', type: 'message', role: 'assistant', model: 'claude-opus-5-5',
       content: mode === 'refusal' ? [] : [{ type: 'text', text: mode === 'bad' ? '{"shifts": 1}' : JSON.stringify(good) }],
       stop_reason: mode === 'refusal' ? 'refusal' : mode === 'cut' ? 'max_tokens' : 'end_turn', stop_sequence: null,
       usage: { input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-    },
-  }));
+    });
+  };
   const { default: Anthropic } = await import('@anthropic-ai/sdk');
-  const client = new Anthropic({ apiKey: 'test-key', baseURL: api.url, maxRetries: 0 });
+  const client = new Anthropic({ apiKey: 'test-key', baseURL: 'https://claude.example', maxRetries: 0, fetch: fetchImpl });
   const { config } = setup();
   const llm = createAnthropicLlm({ ...config, llm: { ...config.llm, fallbacks: 'default' } }, { anthropicClient: client });
   const req = { step: 'sift', model: 'claude-opus-5-5', effort: 'medium', system: '系统提示', shared: '共用部分', user: '用户部分', schema: SiftOutput };
@@ -134,7 +119,7 @@ test('Claude 接入：请求带模型、强度和输出结构；拒答和截断�
   const out = await llm.json(req);
   assert.deepEqual(out.data, good);
   assert.equal(out.usage.input, 1200);
-  const sent = api.seen[0];
+  const sent = seen[0];
   assert.match(sent.url, /\/v1\/messages/);
   assert.equal(sent.body.model, 'claude-opus-5-5');
   assert.equal(sent.body.output_config.effort, 'medium');
@@ -145,7 +130,7 @@ test('Claude 接入：请求带模型、强度和输出结构；拒答和截断�
   assert.equal(sent.body.thinking, undefined, '这些模型的思考不能显式关闭，也不该带预算');
 
   await llm.json({ ...req, model: 'claude-haiku-5-5' });
-  assert.equal(api.seen[1].body.fallbacks, undefined, 'Haiku 不支持服务端换模型重跑');
+  assert.equal(seen[1].body.fallbacks, undefined, 'Haiku 不支持服务端换模型重跑');
 
   mode = 'refusal';
   await assert.rejects(llm.json(req), /拒绝/);
@@ -153,31 +138,28 @@ test('Claude 接入：请求带模型、强度和输出结构；拒答和截断�
   await assert.rejects(llm.json(req), /截断/);
   mode = 'bad';
   await assert.rejects(llm.json(req), /不合结构/);
-  await api.close();
 });
 
 test('接口：读状态、拍板、挡跨站请求、不许读 web 目录之外的文件', async () => {
   const { db, config, llm } = await withCards();
   const server = createServer({ config, db, llm, now: () => new Date(`${DAY}T02:00:00Z`) });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const post = (path, body, headers = {}) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const request = (path, init) => requestInProcess(server, path, init);
+  const post = (path, body, headers = {}) => request(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
-  const state = await (await fetch(`${base}/api/state`)).json();
+  const state = await (await request('/api/state')).json();
   assert.equal(state.cards.length, 3);
   assert.equal(state.maxCards, 3);
   const after = await (await post(`/api/cards/${DAY}-c1/decide`, { v: 'try' })).json();
   assert.equal(after.cards[0].decision.v, 'try');
   assert.equal((await post(`/api/cards/${DAY}-c1/decide`, { v: 'try' }, { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await post('/api/cards/nope/decide', { v: 'try' })).status, 404);
-  assert.equal((await fetch(`${base}/..%2Fpackage.json`)).status, 404);
-  assert.equal((await fetch(`${base}/`)).status, 200);
-  const items = await (await fetch(`${base}/api/signals/items?day=${DAY}&fate=shift`)).json();
+  assert.equal((await request('/..%2Fpackage.json')).status, 404);
+  assert.equal((await request('/')).status, 200);
+  const items = await (await request(`/api/signals/items?day=${DAY}&fate=shift`)).json();
   assert.equal(items.total, 3);
   assert.equal(items.items[0].shift.fate, 'card');
   const drop = await (await post('/api/drops', { text: '一条我刷到的东西 https://example.com/x' })).json();
   assert.equal(drop.drops.length, 1);
-  await new Promise((r) => server.close(r));
 });
 
 test('模型配置：密钥只写不读；OpenAI 兼容接口能解析并在不合结构时重试；订阅命令行的错误说得清', async () => {

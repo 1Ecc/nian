@@ -1,4 +1,4 @@
-// 译：对照用户档案，把当天的变化写成最多 3 张决策卡。
+// 译：对照用户档案，把当天的变化写成主卡、叫醒卡和野卡。
 // 卡上的依据（来源、链接、时间）由代码从库里取，不让模型自己写，保证“依据可查”。
 import fs from 'node:fs';
 import { clip, evidenceUrl, daysBetween, nowIso, shiftDay } from '../util.js';
@@ -98,23 +98,41 @@ export async function translateDay({ db, llm, config, day }) {
   });
   const out = result.data;
   const byKey = new Map(shifts.map((s) => [s.key, s]));
+  const hitWaitIds = new Set(out.waitChecks.filter((w) => w.hit).map((w) => w.waitId));
+  const limits = { main: Math.min(3, config.maxCards), awaken: 2, wild: 1 };
   const carded = new Set();
 
   db.tx(() => {
-    let rank = db.get('SELECT COALESCE(MAX(rank),0) AS n FROM cards WHERE day = ?', day).n;
+    const counts = { main: 0, awaken: 0, wild: 0 };
+    let rank = 0;
+    for (const row of db.all('SELECT rank, shift_id, body FROM cards WHERE day = ? ORDER BY rank', day)) {
+      counts[JSON.parse(row.body).slot || 'main'] += 1;
+      carded.add(row.shift_id);
+      rank = row.rank;
+    }
     for (const c of out.cards) {
       const s = byKey.get(c.shiftKey);
-      // 找不到出处的卡不要：没有依据的建议不该交给用户。超过 3 张的也截掉。
-      if (!s || carded.has(s.id) || rank >= Math.min(3, config.maxCards)) {
+      const wait = c.slot === 'awaken' && hitWaitIds.has(c.waitId)
+        ? db.get('SELECT id, start_day, wait_for FROM waits WHERE id = ? AND closed_at IS NULL', c.waitId)
+        : null;
+      const slot = c.slot === 'awaken' && !wait ? 'main' : c.slot;
+      if (!s || carded.has(s.id) || counts[slot] >= limits[slot]) {
         stats.invalid += 1;
         continue;
       }
       rank += 1;
+      counts[slot] += 1;
       const own = new Map(s.items.map((it) => [it.id, it]));
       let evidence = [...new Set(c.signals)].map((n) => own.get(byNumber.get(n))).filter(Boolean).slice(0, 4);
       if (!evidence.length) evidence = s.items.slice(0, 3);
+      const signals = evidence.map((it) => ({ src: shortSrc(it.author), from: it.author, text: clip(it.title, 120), url: evidenceUrl(it.url), at: it.published_at || it.fetched_at }));
+      const { tools = [], effort = '', cost = '' } = JSON.parse(s.recipe_json);
       const cardId = `${day}-c${rank}`;
       const body = {
+        slot,
+        ambitionType: slot === 'wild' ? 'wildcard' : c.ambitionType,
+        cheaper: clip(c.cheaper, 200),
+        recipe: { tools, effort, cost, references: signals.filter((it) => it.url).slice(0, 3).map(({ text, url }) => ({ title: text, url })) },
         goal: clip(c.goal, 30),
         flag: clip(c.flag, 16),
         title: clip(c.title, 60),
@@ -122,7 +140,7 @@ export async function translateDay({ db, llm, config, day }) {
         cost: clip(c.cost, 60),
         suggest: c.suggest,
         suggestWhy: clip(c.suggestWhy, 100),
-        signals: evidence.map((it) => ({ src: shortSrc(it.author), from: it.author, text: clip(it.title, 120), url: evidenceUrl(it.url), at: it.published_at || it.fetched_at })),
+        signals,
         shift: clip(c.shift, 400),
         yoursTitle: clip(c.yoursTitle, 20) || '你的版本',
         yours: clip(c.yours, 500),
@@ -136,10 +154,12 @@ export async function translateDay({ db, llm, config, day }) {
           stop: clip(c.test.stop, 160),
         },
         against: strs(c.against, 3, 200),
-        waitFor: clip(c.waitFor, 160),
+        waitFor: wait ? wait.wait_for : clip(c.waitFor, 160),
+        ...(wait && { waitId: wait.id, waitedDays: daysBetween(wait.start_day, day) }),
       };
       db.run('INSERT OR REPLACE INTO cards (id, day, rank, shift_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)', cardId, day, rank, s.id, JSON.stringify(body), nowIso());
       db.run(`UPDATE shifts SET fate = 'card', fate_reason = '', card_id = ? WHERE id = ?`, cardId, s.id);
+      if (wait) db.run('UPDATE waits SET awakened_card_id = ? WHERE id = ?', cardId, wait.id);
       carded.add(s.id);
       stats.cards += 1;
     }

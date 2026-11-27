@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable, Writable } from 'node:stream';
 import { openDb } from '../server/db.js';
 import { loadConfig } from '../server/config.js';
 import { seedSources } from '../server/pipeline/run.js';
@@ -15,6 +16,23 @@ export function setup(overrides = {}) {
   db.run('UPDATE sources SET enabled = 0');
   db.kvSet('profile', { confirmed: true, goals: ['副业：做内容'], hours: 6, budget: 300, pushTime: '08:00', have: ['会写代码'], wont: [], learned: [] });
   return { db, config };
+}
+
+/** 直接走服务的 HTTP 请求处理器，便于在禁止监听端口的环境测试。 */
+export function requestInProcess(server, url, { method = 'GET', headers, body } = {}) {
+  const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(body)]), {
+    method, url, headers: { host: 'localhost:4180', ...Object.fromEntries(new Headers(headers)) },
+  });
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    const res = new Writable({ write(chunk, _encoding, done) { chunks.push(chunk); done(); } });
+    let status;
+    let responseHeaders;
+    res.writeHead = (code, values) => { status = code; responseHeaders = values; };
+    res.on('error', reject);
+    res.on('finish', () => resolve(new Response(Buffer.concat(chunks), { status, headers: responseHeaders })));
+    server.emit('request', req, res);
+  });
 }
 
 // 互不相似的标题，免得被近似重复的规则折叠掉。
@@ -34,6 +52,7 @@ export function seedItems(db, day, items, sourceId = 'aihot') {
 }
 
 export const cardDraft = (shiftKey, extra = {}) => ({
+  slot: 'main', waitId: '', ambitionType: 'altitude', cheaper: '',
   shiftKey, goal: '副业 · 内容', flag: '', title: `做一件事 ${shiftKey}`, hook: '发生了一件事。', cost: '一个周末', suggest: 'try', suggestWhy: '投入小。',
   shift: '以前不行，现在行了。', yoursTitle: '你的版本', yours: '照着做。', fitTitle: '为什么是你', fit: ['你有 6 小时'],
   test: { title: '最便宜的验证', days: 7, steps: ['第一步', '第二步', '第三步'], pass: '有 10 个人看', stop: '做了 8 小时还不行就停' },

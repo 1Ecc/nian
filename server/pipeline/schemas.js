@@ -30,6 +30,10 @@ export const SiftOutput = z.object({
 
 export const CardDraft = z.object({
   shiftKey: z.string(),
+  slot: z.enum(['main', 'awaken', 'wild']),
+  waitId: z.string(),
+  ambitionType: z.enum(['altitude', 'depth', 'breadth', 'wildcard', 'avoid']),
+  cheaper: z.string(),
   goal: z.string(),
   flag: z.string(),
   title: z.string(),

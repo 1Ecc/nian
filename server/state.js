@@ -8,6 +8,7 @@ import { funnel, waitView } from './signals.js';
 export { funnel, listItems, listShifts } from './signals.js';
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
+const slotOrder = { awaken: 0, main: 1, wild: 2 };
 
 function cardsOf(db, day) {
   return db.all(
@@ -76,6 +77,14 @@ export function buildState({ db, config, llm, day }) {
   const lastDecided = cards.length && cards.every((c) => c.decision)
     ? db.get('SELECT MAX(d.decided_at) AS t FROM decisions d JOIN cards c ON c.id = d.card_id WHERE c.day = ?', day).t
     : null;
+  // cardsOf 已按 rank 排序，稳定排序保留同槽位内的顺序。
+  const todayCards = cards.map((c) => ({ ...c, slot: c.slot || 'main' }))
+    .sort((a, b) => slotOrder[a.slot] - slotOrder[b.slot]);
+  const coreCards = todayCards.filter((c) => c.slot === 'awaken' || c.slot === 'main');
+  const finishedAt = coreCards.every((c) => c.decision)
+    ? coreCards.reduce((last, c) => !last || c.decision.at > last ? c.decision.at : last, null)
+    : null;
+  const seenAt = db.kvGet(`seen:${day}`);
 
   const drops = db.all('SELECT id, text, status, created_at FROM drops ORDER BY created_at DESC LIMIT 20').map((d) => ({
       id: d.id, text: d.text, status: d.status === 'new' ? '收到。读完后，下一次的卡里给你结论。' : d.status === 'queued' ? '正在读。' : d.status,
@@ -91,8 +100,21 @@ export function buildState({ db, config, llm, day }) {
     cards,
     backlog,
     emptyNote: cards.length ? '' : (db.kvGet(`empty:${day}`) || ''),
-    seenAt: db.kvGet(`seen:${day}`),
+    seenAt,
     finishedAt: lastDecided,
+    today: {
+      day,
+      scannedCount: stats.scanned || 0,
+      qualifiedCount: todayCards.filter((c) => c.slot === 'main').length,
+      status: runRow?.stage || '',
+      statusReason: runRow?.note || runRow?.error || '',
+      seenAt,
+      finishedAt,
+      cards: todayCards,
+      dueTrials: trying.filter((t) => t.due).map(({ id, title, goal, day, total, pass, stop }) => ({ id, title, goal, day, total, pass, stop })),
+      backlogCards: backlog,
+      awakenedWaits: [],
+    },
     trying,
     waiting,
     ledger: {

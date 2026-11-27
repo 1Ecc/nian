@@ -107,8 +107,8 @@ export function listCards(db, { from, to }) {
   return db.all(`SELECT c.*,s.title AS shift_title,d.verdict,d.reason,d.decided_at FROM cards c
     LEFT JOIN shifts s ON c.shift_id=s.id LEFT JOIN decisions d ON c.id=d.card_id
     WHERE c.day BETWEEN ? AND ? ORDER BY c.day DESC,c.rank`, from, to).map(c => {
-    const { goal, title, suggest, suggestWhy, cost } = JSON.parse(c.body);
-    return { id: c.id, day: c.day, goal, title, shiftId: c.shift_id, shiftTitle: c.shift_title, suggest, suggestWhy, cost,
+    const { goal, title, suggest, suggestWhy, cost, slot } = JSON.parse(c.body);
+    return { id: c.id, day: c.day, goal, title, shiftId: c.shift_id, shiftTitle: c.shift_title, suggest, suggestWhy, cost, slot: slot || 'main',
       decision: c.verdict ? { v: c.verdict, reason: c.reason, at: c.decided_at } : null };
   });
 }
