@@ -33,7 +33,7 @@ function buildConnection(state, input, id, { legacy = false } = {}) {
   const connection = {
     id, name: clean(input.name, 60) || `${provider.name} · ${mode === 'byok' ? '我的密钥' : '我的订阅'}`,
     providerId: provider.id, mode, baseUrl, cliCommand,
-    modelIds: { sift: models[0].id, translate: models[1].id }, subscriptionId: subscription?.id || null,
+    modelIds: Object.fromEntries(models.map(m => [m.purpose, m.id])), subscriptionId: subscription?.id || null,
     credentialSource: input.credentialSource === 'environment' && legacy ? 'environment' : 'connection',
     updatedAt: new Date().toISOString(), test: null,
   };
@@ -42,8 +42,9 @@ function buildConnection(state, input, id, { legacy = false } = {}) {
 
 function replace(state, built) {
   const id = built.connection.id;
+  const previousIds = Object.values(state.connections.find(c => c.id === id)?.modelIds || {});
   state.connections = [...state.connections.filter((c) => c.id !== id), built.connection];
-  state.models = [...state.models.filter((m) => !Object.values(built.connection.modelIds).includes(m.id)), ...built.models];
+  state.models = [...state.models.filter((m) => !previousIds.includes(m.id)), ...built.models];
   state.subscriptions = state.subscriptions.filter((s) => s.id !== `${id}-subscription`);
   if (built.subscription) state.subscriptions.push(built.subscription);
   state.credentials[id] = built.credential;

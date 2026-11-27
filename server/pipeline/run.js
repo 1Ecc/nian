@@ -3,6 +3,7 @@ import { LlmPending } from '../llm/index.js';
 import { clip, fetchText, isPublicHttpUrl, nowIso, stripHtml } from '../util.js';
 import { profileReady, getProfile } from '../profile.js';
 import { DEFAULT_SOURCES, SOURCE_KINDS } from './sources.js';
+import { fetchDropPage } from './drop-page.js';
 import { siftDay } from './sift.js';
 import { translateDay } from './translate.js';
 
@@ -66,14 +67,19 @@ async function ingestDrops({ db, day, ctx }) {
     let summary = d.text;
     if (url && isPublicHttpUrl(url)) {
       try {
-        const html = await fetchText(url, { headers: { 'User-Agent': 'Mozilla/5.0 paiban/0.1' }, timeoutMs: 15000, fetchImpl: ctx.fetchImpl });
+        const html = ctx.fetchImpl
+          ? await fetchText(url, { timeoutMs: 15000, redirect: 'error', fetchImpl: ctx.fetchImpl })
+          : await fetchDropPage(url);
         const pageTitle = stripHtml(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '');
         if (pageTitle) title = clip(pageTitle, 100);
         summary = `${d.text}\n${clip(stripHtml(html), 1000)}`;
       } catch { /* 读不到正文就只用用户贴的文字 */ }
     }
-    insertItem(db, day, 'drop', { extId: d.id, url, title, summary, author: '你丢的', publishedAt: d.created_at, score: null }, 1);
-    db.run(`UPDATE drops SET status = 'queued', item_id = ? WHERE id = ?`, `drop:${d.id}`, d.id);
+    db.tx(() => {
+      if (!db.get("SELECT id FROM drops WHERE id=? AND status='new'", d.id)) return;
+      insertItem(db, day, 'drop', { extId: d.id, url, title, summary, author: '你丢的', publishedAt: d.created_at, score: null }, 1);
+      db.run("UPDATE drops SET status='queued',item_id=? WHERE id=?", `drop:${d.id}`, d.id);
+    });
   }
   return drops.length;
 }
@@ -83,8 +89,9 @@ function settleDrops(db) {
   for (const d of db.all(`SELECT d.id, i.fate, i.fate_reason, i.shift_id FROM drops d JOIN items i ON i.id = d.item_id WHERE d.status = 'queued'`)) {
     let status;
     if (d.fate === 'shift') {
-      const s = db.get('SELECT fate, fate_reason, card_id FROM shifts WHERE id = ?', d.shift_id);
+      const s = db.get('SELECT stage, fate, fate_reason, card_id FROM shifts WHERE id = ?', d.shift_id);
       if (s?.fate === 'card') status = `读完了，写成了一张卡：《${JSON.parse(db.get('SELECT body FROM cards WHERE id = ?', s.card_id).body).title}》`;
+      else if (s?.stage === 'emerging') status = '读完了，已记为预告，等更多依据。';
       else if (s?.fate === 'skipped') status = `读完了，没有写成卡：${s.fate_reason}`;
       else continue;
     } else if (d.fate === 'new') {
@@ -123,6 +130,12 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false }) {
   if (run && force) {
     // 重跑：把当天的筛选结果清掉，从头来。已经拍过板的日子不允许重跑，避免卡被换掉。
     const decided = db.get('SELECT COUNT(*) AS n FROM decisions d JOIN cards c ON c.id = d.card_id WHERE c.day = ?', day).n;
+    const referenced = db.get(`SELECT 1 FROM shifts s WHERE
+      (s.day=? AND (s.sent_to_wait_id IS NOT NULL OR s.prioritized=1 OR EXISTS (SELECT 1 FROM shift_history h WHERE h.shift_id=s.id)))
+      OR EXISTS (SELECT 1 FROM shift_history h WHERE h.shift_id=s.id AND h.day=?)
+      OR EXISTS (SELECT 1 FROM cards c WHERE c.shift_id=s.id AND c.day<>s.day AND (s.day=? OR c.day=?)) LIMIT 1`,
+      day, day, day, day);
+    if (referenced) throw new Error(`${day} 的变化已有跨日记录或用户标记，不能清空重跑`);
     if (decided) throw new Error(`${day} 已经拍过板，不能重跑`);
     db.tx(() => {
       db.run('DELETE FROM cards WHERE day = ?', day);

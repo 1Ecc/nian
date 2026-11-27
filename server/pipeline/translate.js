@@ -1,7 +1,7 @@
 // 译：对照用户档案，把当天的变化写成最多 3 张决策卡。
 // 卡上的依据（来源、链接、时间）由代码从库里取，不让模型自己写，保证“依据可查”。
 import fs from 'node:fs';
-import { clip, daysBetween, nowIso, shiftDay } from '../util.js';
+import { clip, evidenceUrl, daysBetween, nowIso, shiftDay } from '../util.js';
 import { getProfile } from '../profile.js';
 import { TranslateOutput } from './schemas.js';
 
@@ -20,7 +20,10 @@ export function shortSrc(author) {
 function sharedBlock(day, shifts, numbered) {
   const lines = [`今天是 ${day}。今天归并出 ${shifts.length} 个变化，依据条目统一编号。`];
   for (const s of shifts) {
-    lines.push('', `${s.key} 〔${s.kind}〕${s.title}`, `  变化：${s.shift}`, `  对谁有用：${s.who}`, '  依据：');
+    lines.push('', `${s.key} ${s.prioritized ? '【用户优先】' : ''}〔${s.kind}〕${s.title}`, `  变化：${s.shift}`, `  对谁有用：${s.who}`);
+    const recipe = JSON.parse(s.recipe_json);
+    if (recipe.tools?.length || recipe.effort || recipe.cost) lines.push(`  客观配方：${JSON.stringify({ tools: recipe.tools, effort: recipe.effort, cost: recipe.cost })}`);
+    lines.push('  依据：');
     for (const it of s.items) {
       const when = (it.published_at || it.fetched_at || '').slice(0, 10);
       lines.push(`  [${numbered.get(it.id)}] ${it.author} · ${when} | ${clip(it.title, 90)} | ${clip(it.summary, 260)}`);
@@ -35,6 +38,11 @@ function userBlock(db, day, profile) {
   out.push(`每周能投入 ${profile.hours} 小时；每月愿意花 ¥${profile.budget}`);
   out.push(`已有的：${profile.have.join('、') || '（还没填）'}`);
   out.push(`不做的：${profile.wont.join('、') || '（没有写）'}`);
+  for (const dim of db.all('SELECT id, about, goals_json FROM me_dimensions WHERE lit = 1 ORDER BY updated_at DESC')) {
+    out.push(`${dim.id}：${dim.about} · ${JSON.parse(dim.goals_json).join('、')}`);
+  }
+  const limits = db.kvGet('me_conditions')?.limits || [];
+  if (limits.length) out.push(`限制：${limits.map(v => v.text).join('、')}`);
   const learned = (profile.learned || []).filter((l) => !l.off);
   if (learned.length) out.push(`之前的推断（用户没有否认）：${learned.map((l) => l.t).join('；')}`);
 
@@ -62,7 +70,8 @@ const strs = (arr, max, len) => arr.map((s) => clip(s, len)).filter(Boolean).sli
 
 export async function translateDay({ db, llm, config, day }) {
   const stats = { cards: 0, skipped: 0, invalid: 0, waitHits: 0, usage: null };
-  const shifts = db.all(`SELECT * FROM shifts WHERE day = ? AND fate = 'pool' ORDER BY id`, day).map((s, i) => ({
+  const shifts = db.all(`SELECT * FROM shifts WHERE (day = ? OR (prioritized = 1 AND day < ?))
+    AND stage = 'formed' AND fate = 'pool' ORDER BY prioritized DESC, day DESC, id`, day, day).map((s, i) => ({
     ...s,
     key: `S${i + 1}`,
     items: db.all('SELECT * FROM items WHERE shift_id = ? ORDER BY rescued DESC, COALESCE(score, 50) DESC LIMIT 6', s.id),
@@ -92,11 +101,11 @@ export async function translateDay({ db, llm, config, day }) {
   const carded = new Set();
 
   db.tx(() => {
-    let rank = 0;
+    let rank = db.get('SELECT COALESCE(MAX(rank),0) AS n FROM cards WHERE day = ?', day).n;
     for (const c of out.cards) {
       const s = byKey.get(c.shiftKey);
       // 找不到出处的卡不要：没有依据的建议不该交给用户。超过 3 张的也截掉。
-      if (!s || carded.has(s.id) || rank >= config.maxCards) {
+      if (!s || carded.has(s.id) || rank >= Math.min(3, config.maxCards)) {
         stats.invalid += 1;
         continue;
       }
@@ -113,7 +122,7 @@ export async function translateDay({ db, llm, config, day }) {
         cost: clip(c.cost, 60),
         suggest: c.suggest,
         suggestWhy: clip(c.suggestWhy, 100),
-        signals: evidence.map((it) => ({ src: shortSrc(it.author), from: it.author, text: clip(it.title, 120), url: it.url, at: it.published_at || it.fetched_at })),
+        signals: evidence.map((it) => ({ src: shortSrc(it.author), from: it.author, text: clip(it.title, 120), url: evidenceUrl(it.url), at: it.published_at || it.fetched_at })),
         shift: clip(c.shift, 400),
         yoursTitle: clip(c.yoursTitle, 20) || '你的版本',
         yours: clip(c.yours, 500),
@@ -143,7 +152,7 @@ export async function translateDay({ db, llm, config, day }) {
     }
 
     for (const w of out.waitChecks) {
-      const changed = db.run('UPDATE waits SET status = ?, status_day = ?, hit = ? WHERE id = ? AND closed_at IS NULL', clip(w.note, 160), day, w.hit ? 1 : 0, w.waitId);
+      const changed = db.run('UPDATE waits SET status = ?, status_day = ?, last_checked_at = ?, hit = ? WHERE id = ? AND closed_at IS NULL', clip(w.note, 160), day, nowIso(), w.hit ? 1 : 0, w.waitId);
       if (changed.changes && w.hit) stats.waitHits += 1;
     }
   });

@@ -12,8 +12,12 @@ import { runDaily } from './pipeline/run.js';
 import { ProfileDraft } from './pipeline/schemas.js';
 import { sourceFromText } from './pipeline/sources.js';
 import { buildMorning, channels, sendAll } from './push.js';
-import { buildState, listItems, listShifts } from './state.js';
-import { clip, dayOf, nowIso, shiftDay } from './util.js';
+import { buildState } from './state.js';
+import { listItems, listShifts, listCards, getShift, prioritize, rescue, promote } from './signals.js';
+import { dimension, ensureMe, getMe, storeDimension, storeConditions, updateMe, revokeEvent, resetDimension } from './me.js';
+import { dialog, commitDialog } from './me-dialog.js';
+import { resolveDiscovery, summarize } from './discoveries.js';
+import { clip, dayOf, isPublicHttpUrl, nowIso, shiftDay } from './util.js';
 
 const DRAFT_PROMPT = fs.readFileSync(new URL('./pipeline/prompts/profile-draft.md', import.meta.url), 'utf8');
 
@@ -22,8 +26,21 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
   const state = () => buildState({ db, config, llm, day: today() });
 
   const range = (q) => {
-    const to = /^\d{4}-\d{2}-\d{2}$/.test(q.day || '') ? q.day : today();
-    return { from: shiftDay(to, -(Math.min(30, Math.max(1, Number(q.range) || 1)) - 1)), to };
+    const to = q.day ?? today();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(to) || !Number.isFinite(Date.parse(to)) || shiftDay(to, 0) !== to) throw new UserError('日期无效');
+    const days = q.range === 'week' ? 7 : q.range === 'today' ? 1 : Number(q.range ?? 1);
+    if (!Number.isInteger(days) || days < 1 || days > 30) throw new UserError('请选择 1 到 30 天');
+    return { from: shiftDay(to, 1 - days), to };
+  };
+
+  const meContext = () => ({ db, config, llm, day: today() });
+  const meResult = (extra = {}) => {
+    const snapshot = state();
+    return { ...extra, me: snapshot.me, state: snapshot };
+  };
+  const editDimension = (id, edit) => {
+    updateMe(db, config, edit);
+    return meResult({ dimension: dimension(db, id) });
   };
 
   const modelAction = (fn) => {
@@ -50,19 +67,31 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
     ['POST', /^\/api\/ledger\/([\w-]+)\/reopen$/, ([id]) => { follow.reopen(db, id, today()); return state(); }],
 
     // 信号：筛选过程的明细
-    ['GET', /^\/api\/signals\/items$/, (_m, _b, q) => listItems(db, { ...range(q), fate: q.fate, source: q.source, shift: q.shift, q: q.q, limit: q.limit, offset: q.offset })],
-    ['GET', /^\/api\/signals\/shifts$/, (_m, _b, q) => ({ shifts: listShifts(db, range(q)) })],
-    // 捞回来：被略过的条目，用户觉得值得看。作为“丢给它”的内容，下一次优先处理。
-    ['POST', /^\/api\/signals\/items\/(.+)\/rescue$/, ([rawId]) => {
-      const it = db.get('SELECT * FROM items WHERE id = ?', decodeURIComponent(rawId));
-      if (!it) throw new UserError('没有这一条', 404);
-      if (!it.rescued) {
-        db.tx(() => {
-          db.run('UPDATE items SET rescued = 1 WHERE id = ?', it.id);
-          db.run(`INSERT INTO drops (id, text, created_at, status) VALUES (?, ?, ?, 'new')`, crypto.randomUUID().slice(0, 8), `${it.title}${it.url ? ` ${it.url}` : ''}`, nowIso());
-        });
-      }
-      return state();
+    ['GET', /^\/api\/signals\/items$/, (_m, _b, q) => listItems(db, { ...q, ...range(q) })],
+    ['GET', /^\/api\/signals\/shifts$/, (_m, _b, q) => ({ shifts: listShifts(db, { ...q, ...range(q) }) })],
+    ['GET', /^\/api\/signals\/shifts\/([\w-]+)$/, ([id]) => ({ shift: getShift(db, id) })],
+    ['GET', /^\/api\/signals\/cards$/, (_m, _b, q) => ({ cards: listCards(db, range(q)) })],
+    ['POST', /^\/api\/signals\/shifts\/([\w-]+)\/prioritize$/, ([id], b) => ({ shift: prioritize(db, id, b.prioritized), state: state() })],
+    ['POST', /^\/api\/signals\/emerging\/([\w-]+)\/promote$/, ([id]) => ({ ...promote(db, id, today()), state: state() })],
+    ['POST', /^\/api\/signals\/items\/(.+)\/rescue$/, ([id], b) => { rescue(db, id, b); return state(); }],
+
+    ['GET', /^\/api\/me$/, () => getMe(db, config)],
+    ['GET', /^\/api\/me\/dimensions\/([\w-]+)$/, ([id]) => { ensureMe(db, config); return { dimension: dimension(db, id) }; }],
+    ['PUT', /^\/api\/me\/dimensions\/([\w-]+)$/, ([id], b) => editDimension(id, () =>
+      storeDimension(db, id, b, { day: today(), kind: 'manual', title: '手动微调了内容' }))],
+    ['POST', /^\/api\/me\/dimensions\/([\w-]+)\/reset$/, ([id]) => editDimension(id, () => resetDimension(db, id))],
+    ['POST', /^\/api\/me\/dimensions\/([\w-]+)\/timeline\/([\w-]+)\/revoke$/, ([id, event]) =>
+      editDimension(id, () => revokeEvent(db, id, event))],
+    ['PUT', /^\/api\/me\/conditions$/, (_m, b) => {
+      updateMe(db, config, () => storeConditions(db, b));
+      return meResult({ conditions: db.kvGet('me_conditions') });
+    }],
+    ['POST', /^\/api\/me\/dialog$/, async (_m, b) => ({ session: await dialog(meContext(), b), me: getMe(db, config) })],
+    ['POST', /^\/api\/me\/dialog\/commit$/, (_m, b) => meResult({ session: commitDialog(meContext(), b) })],
+    ['POST', /^\/api\/(?:me\/discoveries|learn)\/summarize$/, async () => meResult({ proposals: await summarize(meContext()) })],
+    ['POST', /^\/api\/(?:me\/discoveries|learn)\/([\w-]+)\/(confirm|dismiss)$/, ([id, action]) => {
+      resolveDiscovery(meContext(), id, action);
+      return meResult();
     }],
 
     ['POST', /^\/api\/sources$/, (_m, body) => {
@@ -89,6 +118,8 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
 
     ['POST', /^\/api\/drops$/, (_m, body) => {
       const text = clip(String(body.text || ''), 2000);
+      const urls = text.match(/(?:[a-z][\w+.-]*:\/\/|javascript:|data:|file:)[^\s"'<>）)]+/gi) || [];
+      if (urls.some(url => !isPublicHttpUrl(url))) throw new UserError('请使用公开的 HTTP 或 HTTPS 链接');
       if (!text) throw new UserError('贴一个链接，或者一段你看到的话');
       db.run(`INSERT INTO drops (id, text, created_at, status) VALUES (?, ?, ?, 'new')`, crypto.randomUUID().slice(0, 8), text, nowIso());
       return state();

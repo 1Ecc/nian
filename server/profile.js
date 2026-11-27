@@ -1,6 +1,7 @@
 // 档案：它眼里的用户。同一个变化，对不同的档案会写出不同的卡。
 import fs from 'node:fs';
 import path from 'node:path';
+import { importProfile } from './me-profile.js';
 import { clip } from './util.js';
 
 const EMPTY = { confirmed: false, goals: [], hours: 0, budget: 0, pushTime: '08:00', have: [], wont: [], learned: [] };
@@ -44,9 +45,16 @@ export function getProfile(db, config) {
 export function saveProfile(db, config, patch) {
   const { fromSeed, ...current } = getProfile(db, config);
   const next = cleanProfile(patch, current);
-  db.kvSet('profile', next);
+  // 整表回传时，避免清洗器截断 v2.2 中未被用户修改的字段。
+  for (const key of ['goals', 'have', 'wont', 'hours', 'budget']) {
+    if (JSON.stringify(patch[key]) === JSON.stringify(current[key])) next[key] = current[key];
+  }
+  db.tx(() => {
+    if (db.kvGet('me_conditions')) importProfile(db, next, current);
+    db.kvSet('profile', next);
+  });
   return next;
 }
 
 /** 档案够不够写卡：至少要有一个目标，并且知道能投入多少时间。 */
-export const profileReady = (p) => Boolean(p.confirmed && p.goals.length && p.hours > 0);
+export const profileReady = (p) => Boolean(p.confirmed && (p.goals.length || p.meHasContext) && p.hours > 0);

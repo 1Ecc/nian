@@ -3,6 +3,7 @@
 // shared 是所有用户共用的前缀（当天的变化池），user 是这个用户独有的部分。
 // 多用户时把缓存断点打在 shared 之后，同一天后面的用户只付缓存读取的钱。
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { createAnthropicLlm } from './anthropic.js';
@@ -47,8 +48,9 @@ function createManualLlm(config) {
     live: false,
     async json({ day, step, system, shared = '', user, schema }) {
       const dir = path.join(config.dataDir, 'llm', day);
-      const reqFile = path.join(dir, `${step}.request.md`);
-      const resFile = path.join(dir, `${step}.response.json`);
+      const name = ['me-dialog', 'learn'].includes(step) ? `${step}-${createHash('sha256').update(system + user).digest('hex').slice(0, 20)}` : step;
+      const reqFile = path.join(dir, `${name}.request.md`);
+      const resFile = path.join(dir, `${name}.response.json`);
       if (fs.existsSync(resFile)) {
         let raw;
         try {
@@ -64,9 +66,9 @@ function createManualLlm(config) {
         '## system', system,
         '## user', [shared, user].filter(Boolean).join('\n\n'),
         '## 输出结构（JSON Schema）', '```json', JSON.stringify(z.toJSONSchema(schema), null, 2), '```',
-        `把结果写到同目录的 ${step}.response.json，然后重新运行。`,
+        `把结果写到同目录的 ${name}.response.json，然后重新运行。`,
       ].join('\n\n');
-      fs.writeFileSync(reqFile, doc);
+      fs.writeFileSync(reqFile, doc, { mode: 0o600 });
       throw new LlmPending(`手动模式：等 ${step} 的结果`, { request: reqFile, response: resFile });
     },
   };
@@ -121,7 +123,9 @@ export function createSwitchableLlm(config, deps = {}) {
     const runtime = activeRuntime(config);
     const next = createLlm({ ...config, llm: { ...runtime } }, deps);
     // 每次调用捕获这套配置，进行中的请求不会读到后来切换的密钥。
-    current = { ...next, json: (req) => next.json({ ...req, model: req.step === 'sift' ? runtime.siftModel : runtime.translateModel }) };
+    const models = new Map([['sift', runtime.siftModel], ['learn', runtime.learnModel],
+      ['me-dialog', runtime.refineModel], ['refine', runtime.refineModel]]);
+    current = { ...next, json: req => next.json({ ...req, model: models.get(req.step) || runtime.translateModel }) };
     Object.assign(config.llm, runtime);
   };
   reload();

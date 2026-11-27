@@ -148,12 +148,67 @@ CREATE TABLE IF NOT EXISTS pushes (
 );
 `;
 
+const V22_SCHEMA = `
+CREATE TABLE IF NOT EXISTS shift_history (
+  shift_id TEXT NOT NULL, day TEXT NOT NULL, stage TEXT NOT NULL, snapshot TEXT NOT NULL,
+  PRIMARY KEY (shift_id, day)
+);
+CREATE INDEX IF NOT EXISTS shift_history_day ON shift_history(day);
+CREATE TABLE IF NOT EXISTS me_dimensions (
+  id TEXT PRIMARY KEY, lit INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '',
+  about TEXT NOT NULL DEFAULT '', goals_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS me_dimension_events (
+  id TEXT PRIMARY KEY, dim_id TEXT NOT NULL, date_label TEXT NOT NULL, kind TEXT NOT NULL,
+  title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', revocable INTEGER NOT NULL DEFAULT 0,
+  revoked INTEGER NOT NULL DEFAULT 0, added_about TEXT NOT NULL DEFAULT '', added_goal TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS me_dialog_sessions (
+  id TEXT PRIMARY KEY, mode TEXT NOT NULL, dim_id TEXT, round INTEGER NOT NULL DEFAULT 0,
+  saved_round INTEGER NOT NULL DEFAULT -1, messages_json TEXT NOT NULL DEFAULT '[]', draft_json TEXT, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS learned_proposals (
+  id TEXT PRIMARY KEY, target_type TEXT NOT NULL, dim_id TEXT, cond_key TEXT, add_text TEXT NOT NULL DEFAULT '',
+  append_about TEXT NOT NULL DEFAULT '', timeline_title TEXT NOT NULL DEFAULT '', timeline_desc TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL, evidence TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, resolved_at TEXT
+);
+CREATE TABLE IF NOT EXISTS feedback_events (
+  id TEXT PRIMARY KEY, event_type TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
+);
+`;
+
+const additions = {
+  shifts: { stage: "TEXT NOT NULL DEFAULT 'formed'", recipe_json: "TEXT NOT NULL DEFAULT '{}'",
+    missing_evidence: "TEXT NOT NULL DEFAULT ''", days_seen: 'INTEGER NOT NULL DEFAULT 1',
+    prioritized: 'INTEGER NOT NULL DEFAULT 0', sent_to_wait_id: 'TEXT', created_at: 'TEXT' },
+  drops: { rescue_item_id: 'TEXT' },
+  me_dimension_events: { added_goal: "TEXT NOT NULL DEFAULT ''", added_summary: "TEXT NOT NULL DEFAULT ''" },
+  waits: { origin: "TEXT NOT NULL DEFAULT 'card'", ready_items_json: "TEXT NOT NULL DEFAULT '[]'",
+    missing_items_json: "TEXT NOT NULL DEFAULT '[]'", last_checked_at: 'TEXT' },
+};
+
 export function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-  db.exec(SCHEMA);
-  return wrap(db);
+  const handle = wrap(db);
+  try {
+    handle.tx(() => {
+      db.exec(SCHEMA);
+      db.exec(V22_SCHEMA);
+      for (const [table, columns] of Object.entries(additions)) {
+        const existing = new Set(handle.all(`PRAGMA table_info(${table})`).map((c) => c.name));
+        for (const [name, type] of Object.entries(columns)) {
+          if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+        }
+      }
+    });
+    return handle;
+  } catch (err) {
+    db.close();
+    throw err;
+  }
 }
 
 function wrap(db) {
@@ -170,7 +225,7 @@ function wrap(db) {
     run: (sql, ...args) => stmt(sql).run(...args),
     exec: (sql) => db.exec(sql),
     tx(fn) {
-      db.exec('BEGIN');
+      db.exec('BEGIN IMMEDIATE');
       try {
         const out = fn();
         db.exec('COMMIT');
