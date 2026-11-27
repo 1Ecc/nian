@@ -32,6 +32,7 @@
 | **BE-06** | 统一设置接口与模型用途引用扩展 | R32, R41, R53 | `server/api.js`, `server/llm/connections.js`, `server/llm/settings.js`, `GET/PUT /api/settings` | 实现 `/api/settings` 读写通用外观、晨间推送时间、推送通道偏好与外部 Agent 默认导出槽位；`server/llm/` 支持在 `sift`/`translate` 基础上复用或独立指定 `refine`/`learn` 模型；现有 `/api/model-config/*` 与测试草稿隔离行为保持 100% 兼容 | `[ ]` |
 | **BE-07** | 真实模型凭据 + 微信推送 7 天实测闭环 | R1, R28, R29, R31, R41 | LaunchAgent（4180）、`server/scheduler.js`, `.secrets/` | **待 ecc 填入真实模型与推送密钥后实测**：连续跑满 7 天整点日批与晨间推送，无够格且无到期/觉醒时不推并记原因；验证质量达标（`V2-M1` 核心指标：≥5 天 2 分钟内拍完、≥60% 认为该出） | `[ ]` |
 | **BE-18** | **今日 v2.2 写卡分槽、叫醒卡、野卡与到期续期** | R10–R17, R22, R43, R44 | `server/pipeline/schemas.js`, `translate.js`, `translate.md`, `db.js`, `state.js`, `follow.js`, `api.js`, `push.js`, `signals.js`, `test/today-v2.test.js` | `CardDraft` 增 `slot`/`waitId`/`ambitionType`/`cheaper`；分槽截断（`main<=3`、`wild<=1`、`awaken<=2`）与 `recipe` 注入；`state.today`（兼容 v0.1 键）；叫醒卡 `decide`/`undo` 联动原 `wait`；`/api/trials/:id/result` 支持 `extend`；晨间推送按槽位计数；`GET /api/signals/cards` 含 `slot`；`npm test` 54 项全绿并已合入 `main` | `[x]` |
+| **BE-19** | **跟进 v2.2 状态聚合、原卡快照、随手记、种念头与统一导出** | R22–R27, R48–R52 | `server/db.js`, `server/follow.js`, `server/state.js`, `server/api.js`, `test/follow-v2.test.js` | `db.js` 幂等补列（`trials`/`ledger`）；新增 `GET /api/follow/items/:kind/:id`、`POST /api/trials/:id/note`、`POST /api/waits/wish`、`PUT /api/waits/:id`、`GET /api/follow/export/:kind/:id`；`setTrialResult` 分配作品编号与省时记录；`state.follow`（含 14 枚动态成就勋章、预留 `svgIcon` 的作品卡册与统一历史记录）兼容全部 v0.1 键；`npm test` 全绿 | `[~]` |
 
 ---
 
