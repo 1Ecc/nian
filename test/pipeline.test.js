@@ -77,7 +77,11 @@ test('日批端到端：每一条都有去向，最多 3 张卡，依据来自�
       skipped: [{ shiftKey: 'S4', reason: '和你的目标不沾边' }], waitChecks: [], emptyNote: '',
     },
   });
-  const run = await runDaily({ db, config, llm, day: DAY });
+  const options = { db, config, llm, day: DAY };
+  // A manual run started while the scheduled run is in flight must share its result.
+  const [run, manualRun] = await Promise.all([runDaily(options), runDaily(options)]);
+  assert.equal(manualRun, run);
+  assert.deepEqual(llm.calls.map(({ step }) => step), ['sift', 'translate']);
   assert.equal(run.stage, 'done', run.error || run.note);
 
   const f = funnel(db, DAY, DAY);

@@ -20,7 +20,6 @@ const DRAFT_PROMPT = fs.readFileSync(new URL('./pipeline/prompts/profile-draft.m
 export function createApi({ db, config, llm, ctx = {}, now = () => new Date() }) {
   const today = () => dayOf(now(), config.tz);
   const state = () => buildState({ db, config, llm, day: today() });
-  let running = null; // 同一时间只跑一个日批
 
   const range = (q) => {
     const to = /^\d{4}-\d{2}-\d{2}$/.test(q.day || '') ? q.day : today();
@@ -174,8 +173,7 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
 
     // 现在就刷一次（平时由定时器在推送时间前自动跑）
     ['POST', /^\/api\/run$/, async () => {
-      if (!running) running = runDaily({ db, config, llm, day: today(), ctx }).finally(() => { running = null; });
-      await running;
+      await runDaily({ db, config, llm, day: today(), ctx });
       return state();
     }],
 

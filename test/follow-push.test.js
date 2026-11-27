@@ -196,7 +196,10 @@ test('模型配置：密钥只写不读；OpenAI 兼容接口能解析并在不�
   const pub = publicSettings(cfg);
   assert.equal(pub.hasKey, true);
   assert.ok(!JSON.stringify(pub).includes('sk-secret-123'), '密钥不能回到页面');
-  assert.equal(fs.statSync(path.join(cfg.root, '.secrets', 'llm.json')).mode & 0o777, 0o600);
+  // Windows uses ACLs instead of POSIX owner/group permission bits.
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(cfg.root, '.secrets', 'llm.json')).mode & 0o777, 0o600);
+  }
   saveSettings(cfg, { provider: 'openai', baseUrl: 'https://api.example.com/v1/', translateModel: 'm2' });
   assert.equal(applySettings(cfg).llm.apiKey, 'sk-secret-123', '密钥留空表示不改');
   saveSettings(cfg, { provider: 'openai', baseUrl: 'https://other.example.com/v1', translateModel: 'm2' });
@@ -217,6 +220,7 @@ test('模型配置：密钥只写不读；OpenAI 兼容接口能解析并在不�
   assert.equal(sent[0].url, 'https://api.example.com/v1/chat/completions');
   assert.equal(sent[0].headers.Authorization, 'Bearer k');
   assert.match(sent[0].body.messages[0].content, /JSON Schema/);
+  assert.equal(sent[0].body.thinking, undefined, '不向通用接口发送 DeepSeek 专用参数');
 
   const cli = (reply) => createCliLlm(cfg, { runImpl: async (cmd, args, input) => { assert.ok(args.includes('--json-schema')); assert.equal(input, 'u'); return reply; } });
   const req = { step: 'sift', model: '', system: 's', user: 'u', schema: SiftOutput };
@@ -224,4 +228,20 @@ test('模型配置：密钥只写不读；OpenAI 兼容接口能解析并在不�
   assert.deepEqual((await cli({ code: 0, out: JSON.stringify({ is_error: false, result: JSON.stringify(good) }), err: '' }).json(req)).data, good);
   await assert.rejects(cli({ code: 1, out: JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }), err: '' }).json(req), /还没登录/);
   await assert.rejects(createCliLlm({ ...cfg, llm: { ...cfg.llm, cliCommand: 'paiban-no-such-command' } }).json(req), /找不到命令/);
+});
+
+test('DeepSeek 归并把输出额度留给 JSON，写卡保留默认思考模式', async () => {
+  const { createOpenAiLlm } = await import('../server/llm/openai.js');
+  const llm = createOpenAiLlm({ llm: { baseUrl: 'https://api.deepseek.com/v1' } }, {
+    fetchImpl: async (_url, { body }) => {
+      const thinking = JSON.parse(body).thinking;
+      const choice = thinking?.type === 'disabled'
+        ? { finish_reason: 'stop', message: { content: '{"shifts":[],"ignored":[]}' } }
+        : { finish_reason: 'length' };
+      return Response.json({ choices: [choice] });
+    },
+  });
+  const request = { model: 'deepseek-flash', system: 's', user: 'u', schema: SiftOutput };
+  assert.deepEqual((await llm.json({ ...request, step: 'sift' })).data, { shifts: [], ignored: [] });
+  await assert.rejects(llm.json({ ...request, step: 'translate' }), /输出被截断/);
 });

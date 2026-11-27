@@ -101,7 +101,22 @@ function settleDrops(db) {
  * 模型那两步如果暂时做不了（没接模型、手动模式在等结果），停在 awaiting-llm，不算失败；
  * 之后再调用一次会从停下的地方继续。
  */
-export async function runDaily({ db, config, llm, day, ctx = {}, force = false }) {
+export function runDaily(options) {
+  const { db } = options;
+  // The scheduler and "run now" share the same database in this process.
+  const current = running.get(db);
+  if (current) {
+    if (current.day === options.day && !options.force) return current.promise;
+    return current.promise.then(() => runDaily(options));
+  }
+  const promise = executeDaily(options).finally(() => running.delete(db));
+  running.set(db, { day: options.day, promise });
+  return promise;
+}
+
+const running = new WeakMap();
+
+async function executeDaily({ db, config, llm, day, ctx = {}, force = false }) {
   seedSources(db);
   let run = getRun(db, day);
   if (run?.stage === 'done' && !force) return run;

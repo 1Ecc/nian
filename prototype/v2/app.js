@@ -1,14 +1,19 @@
 import { COPY } from './copy.js';
 import { createSeedState } from './seed.js';
 import { buildLaunchArtifacts, downloadTextFile, renderBlueprintShareDataUrl } from './share-card.js';
-import { computeEnergySummary, esc, renderFollowView, renderMeView, renderSignalsView, renderTodayView } from './views.js';
+import { computeEnergySummary, esc, renderFollowView, renderMeChatPane, renderMeView, renderSignalsView, renderTodayView } from './views.js';
 
-const STORAGE_KEY = 'nian_v2_proto_state_v1';
+const STORAGE_KEY = 'nian_v2_proto_state_v3';
 
 function loadState() {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.me?.dimensions && parsed?.signals?.shifts?.[0]?.evidence && parsed?.signals?.items?.[0]?.excerpt) {
+        return parsed;
+      }
+    }
   } catch { /* ignore */ }
   const seed = createSeedState();
   seed.ui = {
@@ -18,7 +23,11 @@ function loadState() {
     shiftFilter: 'all',
     fateFilter: 'all',
     itemQuery: '',
+    openExcerpts: {},
+    jumpCardId: null,
     justForgedId: null,
+    justLitDimId: null,
+    meChat: null,
     modal: null,
     editingConnId: null,
     deleteArmedConnId: null,
@@ -71,7 +80,7 @@ function renderNav() {
   document.getElementById('mobile-nav').innerHTML = COPY.nav.map((n) => `
     <a class="mobile-tab ${route === n.id ? 'active' : ''}" href="${n.hash}">
       ${ICONS[n.id]}
-      <span>${esc(n.label.replace('（我）', ''))}</span>
+      <span>${esc(n.label)}</span>
     </a>
   `).join('');
 }
@@ -211,24 +220,98 @@ function renderModal() {
     return;
   }
 
-  if (m.type === 'goal-dialog') {
-    const dim = COPY.dimensions.find((d) => d.id === m.dim) || COPY.dimensions[0];
+  if (m.type === 'me-dim-detail') {
+    const meta = COPY.dimensions.find((d) => d.id === m.dimId);
+    const dim = (state.me.dimensions || []).find((d) => d.id === m.dimId);
+    if (!meta || !dim) { root.innerHTML = ''; return; }
+
+    // 按日期分组动态
+    const groups = [];
+    (dim.timeline || []).forEach((item) => {
+      let g = groups.find((x) => x.date === item.dateGroup);
+      if (!g) { g = { date: item.dateGroup, items: [] }; groups.push(g); }
+      g.items.push(item);
+    });
+
     root.innerHTML = `
-      <div class="backdrop" data-action="close-modal-backdrop">
-        <div class="modal" role="dialog" aria-modal="true" aria-label="对话建档">
-          <div class="modal-head"><strong>${esc(dim.name)} · 对话建档</strong><button class="btn ghost sm" type="button" data-action="close-modal">关闭</button></div>
-          <div class="modal-body">
-            <div class="refine-chat" style="max-height:240px;">
-              ${m.messages.map((msg) => `<div class="bubble ${msg.role}">${esc(msg.content)}</div>`).join('')}
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal me-detail-modal" role="dialog" aria-modal="true" aria-label="${esc(meta.name)}">
+          <div class="me-detail-head">
+            <div class="me-detail-title-wrap">
+              <svg class="me-dim-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${meta.icon}</svg>
+              <strong class="me-detail-title">${esc(meta.name)}</strong>
             </div>
-            <form class="refine-form" data-action="goal-dialog-send">
-              <input class="input" name="msg" placeholder="用人话回一句目标、每周小时和底线…" required>
-              <button class="btn primary sm" type="submit">回复</button>
-            </form>
+            <div class="me-detail-tools">
+              ${!m.editing ? `<button type="button" class="btn sm" data-action="continue-me-chat" data-dim="${esc(dim.id)}">继续聊聊</button>` : ''}
+              <div class="me-menu-wrap">
+                <button type="button" class="icon-circle-btn" data-action="toggle-dim-menu" aria-label="更多操作">···</button>
+                ${m.menuOpen ? `
+                  <div class="me-dropdown" role="menu">
+                    <button type="button" role="menuitem" data-action="edit-dim-manual">${m.editing ? '取消手动编辑' : '手动编辑内容'}</button>
+                    <button type="button" role="menuitem" class="danger-item" data-action="reset-dim" data-dim="${esc(dim.id)}">清空并重新聊</button>
+                  </div>
+                ` : ''}
+              </div>
+              <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+            </div>
           </div>
-          <div class="modal-foot">
-            <button class="btn ghost" type="button" data-action="close-modal">先取消</button>
-            <button class="btn primary" type="button" data-action="goal-dialog-commit">确认同步进轨道</button>
+
+          <div class="me-detail-body">
+            ${m.editing ? `
+              <form class="me-manual-form" data-action="save-dim-manual" data-dim="${esc(dim.id)}">
+                <div>
+                  <label class="me-detail-k" for="dim-edit-about">关于你</label>
+                  <textarea id="dim-edit-about" class="input" name="about" rows="3" required>${esc(dim.about)}</textarea>
+                </div>
+                <div>
+                  <label class="me-detail-k" for="dim-edit-goals">目标（每行一条，可留空）</label>
+                  <textarea id="dim-edit-goals" class="input" name="goals" rows="3" placeholder="暂未设定具体目标可留空">${esc((dim.goals || []).join('\n'))}</textarea>
+                </div>
+                <div>
+                  <label class="me-detail-k" for="dim-edit-summary">列表 1 行摘要</label>
+                  <input id="dim-edit-summary" class="input" name="summary" value="${esc(dim.summary)}" required>
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:8px;">
+                  <button type="button" class="btn ghost sm" data-action="cancel-dim-manual">取消</button>
+                  <button type="submit" class="btn primary sm">保存修改</button>
+                </div>
+              </form>
+            ` : `
+              <section class="me-detail-sec">
+                <h3 class="me-detail-k">关于你</h3>
+                <p class="me-detail-text">${esc(dim.about || '聊过之后，这里会记录小念对你的了解。')}</p>
+              </section>
+
+              <section class="me-detail-sec">
+                <h3 class="me-detail-k">目标</h3>
+                ${dim.goals?.length ? `
+                  <ul class="me-detail-goals">
+                    ${dim.goals.map((g) => `<li>${esc(g)}</li>`).join('')}
+                  </ul>
+                ` : '<p class="me-detail-empty">暂未设定具体目标，小念会先按上面对你的了解替你留心机会。</p>'}
+              </section>
+
+              <section class="me-detail-sec">
+                <h3 class="me-detail-k">动态</h3>
+                ${groups.length ? groups.map((g) => `
+                  <div class="me-tl-group">
+                    <div class="me-tl-date">${esc(g.date)}</div>
+                    ${g.items.map((it) => `
+                      <div class="me-tl-row">
+                        <span class="me-tl-mark ${it.kind === 'auto' ? 'is-auto' : ''}" aria-hidden="true">${it.kind === 'auto' ? '○' : '✓'}</span>
+                        <div class="me-tl-content">
+                          <div class="me-tl-title">
+                            <span>${esc(it.title)}</span>
+                            ${it.revocable ? `<button type="button" class="me-revoke-btn" data-action="revoke-dim-timeline" data-dim="${esc(dim.id)}" data-tid="${esc(it.id)}">不对</button>` : ''}
+                          </div>
+                          ${it.detail ? `<div class="me-tl-desc">${esc(it.detail)}</div>` : ''}
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                `).join('') : '<p class="me-detail-empty">暂无记录</p>'}
+              </section>
+            `}
           </div>
         </div>
       </div>
@@ -236,20 +319,212 @@ function renderModal() {
     return;
   }
 
-  if (m.type === 'bio-draft') {
+  if (m.type === 'me-cond-edit') {
+    const key = m.condKey;
+    const meta = COPY.conditionMeta.find((c) => c.key === key) || COPY.conditionMeta[0];
+    const cond = state.me.conditions;
     root.innerHTML = `
-      <div class="backdrop" data-action="close-modal-backdrop">
-        <div class="modal narrow" role="dialog" aria-modal="true" aria-label="自我介绍起草">
-          <div class="modal-head"><strong>贴一段自我介绍起草</strong><button class="btn ghost sm" type="button" data-action="close-modal">关闭</button></div>
-          <form data-action="submit-bio-draft">
-            <div class="modal-body">
-              <textarea class="input" name="bio" rows="4" placeholder="说说你最近想做成的事、手里有什么技能、每周能挤出几小时、讨厌什么方向…" required></textarea>
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal narrow me-cond-modal" role="dialog" aria-modal="true" aria-label="${esc(meta.label)}">
+          <div class="me-detail-head">
+            <div>
+              <strong class="me-detail-title">${esc(meta.label)}</strong>
+              <div class="faint" style="font-size:12px;margin-top:2px;">${esc(meta.hint)}</div>
             </div>
-            <div class="modal-foot">
-              <button class="btn ghost" type="button" data-action="close-modal">取消</button>
-              <button class="btn primary" type="submit">生成轨道草案</button>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="me-detail-body">
+            ${key === 'invest' ? `
+              <form class="me-manual-form" data-action="save-cond-invest">
+                <div>
+                  <label class="me-detail-k" for="cond-hours">每周能腾出的时间（小时）</label>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <input id="cond-hours" class="input" type="number" min="1" max="80" step="0.5" name="hours" value="${Number(cond.invest.hoursPerWeek)}" required>
+                    <button type="button" class="capsule" data-action="preset-invest" data-hours="4">4h</button>
+                    <button type="button" class="capsule" data-action="preset-invest" data-hours="8">8h</button>
+                    <button type="button" class="capsule" data-action="preset-invest" data-hours="14">14h</button>
+                  </div>
+                </div>
+                <div>
+                  <label class="me-detail-k" for="cond-budget">每月愿意投入的预算（¥）</label>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <input id="cond-budget" class="input" type="number" min="0" step="50" name="budget" value="${Number(cond.invest.budgetPerMonth)}" required>
+                    <button type="button" class="capsule" data-action="preset-invest" data-budget="200">¥200</button>
+                    <button type="button" class="capsule" data-action="preset-invest" data-budget="500">¥500</button>
+                    <button type="button" class="capsule" data-action="preset-invest" data-budget="1200">¥1200</button>
+                  </div>
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+                  <button type="button" class="btn ghost sm" data-action="close-modal">取消</button>
+                  <button type="submit" class="btn primary sm">保存</button>
+                </div>
+              </form>
+            ` : `
+              <div class="me-cond-items">
+                ${(cond[key] || []).length ? (cond[key] || []).map((item, idx) => `
+                  <div class="me-cond-item-row">
+                    <div>
+                      <span>${esc(item.text)}</span>
+                      ${item.fromAuto ? '<span class="me-auto-tag">小念归纳</span>' : ''}
+                    </div>
+                    <button type="button" class="me-rm-btn" data-action="rm-cond-item" data-key="${esc(key)}" data-idx="${idx}" aria-label="移除">×</button>
+                  </div>
+                `).join('') : '<p class="me-detail-empty">还没有写条目，在下面加一条就行。</p>'}
+              </div>
+              <form class="refine-form" data-action="add-cond-item" data-key="${esc(key)}">
+                <input class="input" name="val" placeholder="${key === 'have' ? '例如：熟悉 Python、有 500 个行业群友…' : key === 'wont' ? '例如：不露脸拍口播、不做纯套壳…' : '例如：工作日晚上没整块时间…'}" required>
+                <button type="submit" class="btn primary sm">加上</button>
+              </form>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (m.type === 'sig-shift-detail') {
+    const s = state.signals.shifts.find((x) => x.id === m.shiftId);
+    if (!s) { root.innerHTML = ''; return; }
+    const kindMeta = COPY.signalKinds.find((k) => k.id === s.kind);
+    const isCard = s.fate === 'card' && s.cardId;
+    root.innerHTML = `
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal sig-detail-modal" role="dialog" aria-modal="true" aria-label="${esc(s.title)}">
+          <div class="me-detail-head">
+            <div class="sig-modal-k">
+              <span class="sig-modal-kind">${esc(s.kind)}</span>
+              ${kindMeta?.sub ? `<span class="faint">· ${esc(kindMeta.sub)}</span>` : ''}
             </div>
-          </form>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="me-detail-body">
+            <h2 class="sig-modal-title">${esc(s.title)}</h2>
+
+            <section class="me-detail-sec">
+              <h3 class="me-detail-k">什么变得可能了</h3>
+              <p class="me-detail-text">${esc(s.contrast)}</p>
+            </section>
+
+            ${s.recipe?.tools?.length ? `
+              <section class="me-detail-sec">
+                <div class="sig-modal-sec-head">
+                  <h3 class="me-detail-k">客观造物配方</h3>
+                  <span class="faint mono" style="font-size:12px;">${esc(s.recipe.effort)} · ${esc(s.recipe.cost)}</span>
+                </div>
+                <div class="sig-recipe-list">
+                  ${s.recipe.tools.map((t) => `
+                    <div class="sig-recipe-row">
+                      <span class="sig-recipe-name">${esc(t.name)}</span>
+                      <span class="sig-recipe-role">${esc(t.role)}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </section>
+            ` : ''}
+
+            <section class="me-detail-sec">
+              <h3 class="me-detail-k">原始依据（${(s.evidence || []).length} 条）</h3>
+              <div class="sig-ev-list">
+                ${(s.evidence || []).map((ev) => `
+                  <a class="sig-ev-row" href="${esc(safeUrl(ev.url))}" target="_blank" rel="noopener noreferrer">
+                    <span class="sig-ev-src">${esc(ev.src)}</span>
+                    <span class="sig-ev-title">${esc(ev.title)}</span>
+                    <span class="sig-ev-when">${esc(ev.when)} ↗</span>
+                  </a>
+                `).join('')}
+              </div>
+            </section>
+
+            <div class="sig-modal-foot">
+              ${isCard ? `
+                <div class="sig-modal-fate">已写成今日卡：<strong>${esc(s.cardTitle)}</strong></div>
+                <button type="button" class="btn primary sm" data-action="open-card-from-signal" data-id="${esc(s.cardId)}" data-today="1">去今日看这张卡 →</button>
+              ` : `
+                <div class="sig-modal-fate faint">${esc(s.reason)}</div>
+                <button type="button" class="btn sm ${s.prioritized ? 'primary' : ''}" data-action="prioritize-shift" data-id="${esc(s.id)}">
+                  ${s.prioritized ? '已标记为明日优先 ✓' : '这条我想看，明天优先'}
+                </button>
+              `}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (m.type === 'sig-emerging-detail') {
+    const e = state.signals.emerging.find((x) => x.id === m.emergingId);
+    if (!e) { root.innerHTML = ''; return; }
+    root.innerHTML = `
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal sig-detail-modal" role="dialog" aria-modal="true" aria-label="${esc(e.title)}">
+          <div class="me-detail-head">
+            <div class="sig-modal-k">
+              <span class="sig-modal-kind">预告</span>
+              <span class="faint">· 观察第 ${e.daysSeen} 天</span>
+            </div>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="me-detail-body">
+            <h2 class="sig-modal-title">${esc(e.title)}</h2>
+            <p class="me-detail-text">${esc(e.summary)}</p>
+
+            <div class="sig-em-gap-box">
+              <div class="me-detail-k">还缺的关键拼图</div>
+              <p>${esc(e.missingEvidence)}</p>
+            </div>
+
+            <section class="me-detail-sec">
+              <h3 class="me-detail-k">已攒到的零星线索</h3>
+              <div class="sig-ev-list">
+                ${(e.clues || []).map((cl) => `
+                  <a class="sig-ev-row" href="${esc(safeUrl(cl.url))}" target="_blank" rel="noopener noreferrer">
+                    <span class="sig-ev-src">${esc(cl.src)}</span>
+                    <span class="sig-ev-title">${esc(cl.title)}</span>
+                    <span class="sig-ev-when">${esc(cl.when)} ↗</span>
+                  </a>
+                `).join('')}
+              </div>
+            </section>
+
+            <div class="sig-modal-foot">
+              <div class="sig-modal-fate faint">信号页只负责发现，长期盯守交给「跟进 · 在等」</div>
+              ${e.sentToWait ? `
+                <button type="button" class="btn sm" data-action="go-follow-waits">已放入「跟进 · 在等」→</button>
+              ` : `
+                <button type="button" class="btn primary sm" data-action="promote-emerging" data-id="${esc(e.id)}">替我盯着这个 → 放进「在等」</button>
+              `}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (m.type === 'sig-card-preview') {
+    const c = (state.signals.cardHistory || []).find((x) => x.id === m.cardId);
+    if (!c) { root.innerHTML = ''; return; }
+    root.innerHTML = `
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal narrow sig-detail-modal" role="dialog" aria-modal="true" aria-label="${esc(c.title)}">
+          <div class="me-detail-head">
+            <div class="sig-modal-k">
+              <span class="sig-modal-kind">${esc(c.day)}</span>
+              <span class="faint">· ${esc(c.goal)}</span>
+            </div>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="me-detail-body">
+            <h2 class="sig-modal-title">${esc(c.title)}</h2>
+            <p class="me-detail-text">小念当时建议：<strong>${esc(COPY.decisionLabel[c.suggest] || c.suggest)}</strong>（${esc(c.cost)}）— ${esc(c.suggestWhy)}</p>
+            <div class="sig-modal-foot">
+              <span class="sig-modal-fate">你的拍板：<strong>${esc(COPY.decisionLabel[c.decision] || c.decision)}</strong></span>
+              <button type="button" class="btn sm" data-action="go-follow-ledger">去「跟进」看记录 →</button>
+            </div>
+          </div>
         </div>
       </div>
     `;
@@ -267,6 +542,7 @@ function renderModal() {
             <div class="settings-menu">
               ${[
                 ['general', '通用与外观'],
+                ['sources', '信号源'],
                 ['models', '模型连接'],
                 ['push', '推送渠道'],
                 ['agents', '外部 Agent 连接器'],
@@ -305,6 +581,41 @@ function renderSettingsPane(tab) {
         <h3 style="margin-bottom:8px;">晨间主动开口时间</h3>
         <input type="time" class="input" style="width:160px;" value="${esc(s.pushTime)}" data-action="set-push-time">
         <p class="faint" style="font-size:12px;margin-top:6px;">日批将在推送前 40 分钟静默完成刷、筛与推演。</p>
+      </div>
+    `;
+  }
+
+  if (tab === 'sources') {
+    const sources = state.signals.sources || [];
+    return `
+      <div>
+        <div class="card-top" style="margin-bottom:8px;">
+          <h3>信号源管理</h3>
+          <span class="faint" style="font-size:12px;">每天日批从这里采集，单个源异常不影响其余</span>
+        </div>
+        <form class="refine-form" style="margin-bottom:12px;" data-action="add-source">
+          <input class="input" name="src" placeholder="添加 RSS 地址、关键词或 @X账号" required>
+          <button class="btn primary sm" type="submit">添加</button>
+        </form>
+        <div style="display:grid;gap:8px;">
+          ${sources.map((src) => {
+            const ratio = src.weekFetched ? `${((src.weekCards / src.weekFetched) * 100).toFixed(1)}%` : '—';
+            return `
+              <div class="row-item">
+                <div style="flex:1;min-width:220px;">
+                  <div class="card-badges">
+                    <span class="sig-health-dot ${src.status === 'ok' ? 'ok' : src.status === 'error' ? 'warn' : 'off'}" aria-hidden="true"></span>
+                    <strong>${esc(src.name)}</strong>
+                    <span class="faint" style="font-size:12px;">${esc(src.kind)}</span>
+                  </div>
+                  <div class="muted mono" style="font-size:12px;margin-top:3px;">近 7 天抓取 ${src.weekFetched} → 进卡 ${src.weekCards}（产出比 ${ratio}）</div>
+                  ${src.note ? `<div class="faint" style="font-size:12px;margin-top:2px;">${esc(src.note)}</div>` : ''}
+                </div>
+                <button class="btn sm" type="button" data-action="toggle-source" data-id="${esc(src.id)}">${src.enabled ? '停用' : '启用'}</button>
+              </div>
+            `;
+          }).join('')}
+        </div>
       </div>
     `;
   }
@@ -540,15 +851,254 @@ function ensureTrialFromCard(card, launchTarget = null) {
   return tr;
 }
 
+function openMeDimChat(dimId) {
+  const meta = COPY.dimensions.find((d) => d.id === dimId);
+  const dim = (state.me.dimensions || []).find((d) => d.id === dimId);
+  if (!meta) return;
+
+  const isLit = Boolean(dim?.lit);
+  const openingMsg = isLit
+    ? `我目前对你在「${meta.name}」上的理解是：${dim.summary}。这次想调整哪一块，或者聊聊最近有什么新变化？`
+    : meta.openingPrompt;
+  const options = isLit
+    ? [
+      '调整一下目前的目标方向，换个更顺手的切口',
+      '补充我最近的新变化或卡点',
+      '帮我再收敛聚焦一点，别太散',
+    ]
+    : [...meta.initialOptions];
+
+  state.ui.modal = null;
+  state.ui.meChat = {
+    mode: 'dimension',
+    dimId,
+    round: 0,
+    savedRound: -1,
+    messages: [{ role: 'assistant', content: openingMsg, options }],
+    draft: null,
+  };
+  save();
+  render();
+}
+
+function openConditionsChat() {
+  const c = state.me.conditions;
+  state.ui.modal = null;
+  state.ui.meChat = {
+    mode: 'conditions',
+    round: 0,
+    savedRound: -1,
+    messages: [
+      {
+        role: 'assistant',
+        content: `目前记着你每周约 ${c.invest.hoursPerWeek} 小时、每月 ¥${c.invest.budgetPerMonth} 预算，手头有 ${c.have.length} 项牌面。最近条件或边界有什么变化吗？`,
+        options: [
+          '最近时间变紧了，每周只能腾出 4 小时左右',
+          '我新掌握了一项工具或资源，想放进「你有的」',
+          '有一类事以后不想再碰了，想加进「不做的」',
+        ],
+      },
+    ],
+    draft: null,
+  };
+  save();
+  render();
+}
+
+function buildDimTurn(meta, currentDim, chat, userText) {
+  const nextRound = chat.round + 1;
+  const userEntries = chat.messages.filter((m) => m.role === 'user').map((m) => m.content);
+  const allUser = [...userEntries, userText];
+  const isVague = /还没想具体|先聊聊|随便聊聊/.test(userText);
+
+  let reply = '';
+  let options = [];
+
+  if (nextRound === 1) {
+    if (isVague) {
+      reply = `没关系，本来就不用一开始就定死目标。先跟我说说，在「${meta.name}」这件事上，你平时最羡慕别人做到什么样子，或者最烦现在哪个点？`;
+      options = [
+        '羡慕有人能靠 AI 一个人把想法做出真东西',
+        '最烦平时每天重复踩坑，想找更轻巧的破局方式',
+        '其实有点想试新方向，只是不确定适不适合我',
+      ];
+    } else {
+      reply = `收到，这个方向很实在。那你更偏爱哪种推进节奏——是“几天就能见真章的小原型”，还是“可以慢慢攒积木的长期线”？`;
+      options = [
+        '先做周末 4~8 小时能见真实反馈的小原型',
+        '一边做小样片试水，一边替长期大方向攒积木',
+        '先不急着定死节奏，主要看当下有没有值得出手的新变化',
+      ];
+    }
+  } else if (nextRound === 2) {
+    reply = `我已经差不多抓住你的感觉了，左边预览卡片给你理出了一版「关于你」和「目标」。你可以直接点下面写入，或者继续告诉我：有哪些做法是你特别排斥、想让我顺手避开的？`;
+    options = [
+      '我不喜欢纯追热点、没差异化的重运营套路',
+      '太耗时间、一两个月才见反馈的重工程别推给我',
+      '大概就是这样了，先记下来跑一周看看',
+    ];
+  } else {
+    const roundMod = nextRound % 3;
+    if (roundMod === 0) {
+      reply = `明白，我把「${userText.slice(0, 22)}」揉进了最新一版理解里。你觉得现在的目标粒度够聚焦了吗，还要不要再往下砍一刀，或者换个更野的切口？`;
+      options = [
+        '再往小了收一收，优先能 1 晚跑通的切口',
+        '可以更大胆一点，多给我推些跨界新玩法',
+        '这版刚刚好，不用再改了',
+      ];
+    } else if (roundMod === 1) {
+      reply = `记下了！这会直接影响我明天怎么替你挑信号。在「${meta.name}」里，你希望我更偏向帮你在“既有优势上放大”，还是“补一块原本不会的新能力”？`;
+      options = [
+        '优先放大我手里已有的产品与技术判断力',
+        '借 AI 跨过以前卡住我的新门槛（比如视觉/代码/音频）',
+        '两边都可以，只要事实和配方够硬核',
+      ];
+    } else {
+      reply = `好，已同步微调草案。随时可以点下方「更新/写入」亮起左侧卡片，或者想继续聊透任意细节我都接着。`;
+      options = [
+        '把刚才说的补充进目标里，语气更具体一点',
+        '我其实暂时不想定死具体目标，先留着「关于你」就行',
+        '聊透了，现在就写进我的档案',
+      ];
+    }
+  }
+
+  // 根据全部历史用户表达动态合成简洁可信的草案
+  const focusHint = allUser.find((t) => !/还没想具体|先聊聊|聊透了|这版刚刚好/.test(t)) || userText;
+  const avoidHint = allUser.find((t) => /不喜欢|别推|避开|重运营|重工程/.test(t));
+  const noGoalYet = /暂时不想定死具体目标/.test(userText) || (isVague && allUser.length === 1);
+
+  const prevAbout = currentDim?.lit && currentDim.about ? `${currentDim.about} ` : '';
+  const about = `${prevAbout}在「${meta.name}」上，你最看重「${focusHint.slice(0, 26)}」；${avoidHint ? `明确避开${avoidHint.slice(0, 20)}，` : ''}偏好能亲手验证、事实依据扎实的切口。`.trim();
+
+  const goals = noGoalYet
+    ? []
+    : (currentDim?.lit && currentDim.goals?.length && nextRound === 1
+      ? [...currentDim.goals]
+      : [`围绕「${focusHint.slice(0, 24)}」找到低成本可验证的突破切口`]);
+  if (!noGoalYet && allUser.some((t) => /长期|攒积木|跨界/.test(t)) && goals.length < 2) {
+    goals.push('同步沉淀可复用的方法与作品积木');
+  }
+
+  const summary = goals.length
+    ? `${focusHint.slice(0, 26)} · 偏轻快可验证切口`
+    : `暂未定死目标，先围绕「${focusHint.slice(0, 20)}」留意机会`;
+
+  return {
+    nextRound,
+    reply,
+    options,
+    draft: nextRound >= 2 ? { about, goals, summary } : null,
+  };
+}
+
+function buildCondTurn(cond, chat, userText) {
+  const nextRound = chat.round + 1;
+  const changes = { ...(chat.draft?.changes || {}) };
+  const items = [];
+
+  const hourMatch = userText.match(/(\d+(?:\.\d+)?)\s*(?:小时|h)/i);
+  const budgetMatch = userText.match(/(?:¥|￥|预算)\s*(\d+)/);
+
+  if (hourMatch || /时间变紧|周末/.test(userText)) {
+    const h = hourMatch ? Number(hourMatch[1]) : 4;
+    changes.hoursPerWeek = h;
+  }
+  if (budgetMatch) {
+    changes.budgetPerMonth = Number(budgetMatch[1]);
+  }
+  if (/掌握|新技能|学会|放进「你有的」|工具|资源/.test(userText)) {
+    const clean = userText.replace(/我新掌握了一项工具或资源，想放进「你有的」/, '熟练用 AI 工具流做快速原型验证');
+    changes.addHave = [...(changes.addHave || []), clean.slice(0, 32)];
+  }
+  if (/不想|不碰|底线|放进「不做的」|拒绝/.test(userText)) {
+    const clean = userText.replace(/有一类事以后不想再碰了，想加进「不做的」/, '高消耗纯手工重复搬运与无壁垒杂活');
+    changes.addWont = [...(changes.addWont || []), clean.slice(0, 32)];
+  }
+  if (/限制|工作日|线下|带娃|加班/.test(userText) || (!hourMatch && !budgetMatch && !changes.addHave && !changes.addWont)) {
+    changes.addLimit = [...(changes.addLimit || []), userText.slice(0, 34)];
+  }
+
+  if (changes.hoursPerWeek != null) items.push({ label: '能投入的', text: `每周时间调整为约 ${changes.hoursPerWeek} 小时` });
+  if (changes.budgetPerMonth != null) items.push({ label: '能投入的', text: `每月预算调整为 ¥${changes.budgetPerMonth}` });
+  (changes.addHave || []).forEach((t) => items.push({ label: '新增「你有的」', text: t }));
+  (changes.addWont || []).forEach((t) => items.push({ label: '新增「不做的」', text: t }));
+  (changes.addLimit || []).forEach((t) => items.push({ label: '新增「限制的」', text: t }));
+
+  return {
+    nextRound,
+    reply: '收到，我已经把你刚才说的边界变化理出来了。还要顺手补一条其它条件，还是直接确认更新？',
+    options: [
+      '顺便把每月尝试预算调到 ¥300 以内',
+      '再补一条：工作日没整块时间，主要靠周末',
+      '就这些，按下面的预览帮我更新吧',
+    ],
+    draft: items.length ? { changes, items } : null,
+  };
+}
+
+function advanceMeChat(userText) {
+  const chat = state.ui.meChat;
+  if (!chat || !userText) return;
+  chat.messages.push({ role: 'user', content: userText });
+
+  if (chat.mode === 'conditions') {
+    const out = buildCondTurn(state.me.conditions, chat, userText);
+    chat.round = out.nextRound;
+    chat.messages.push({ role: 'assistant', content: out.reply, options: out.options });
+    if (out.draft) chat.draft = out.draft;
+  } else {
+    const meta = COPY.dimensions.find((d) => d.id === chat.dimId) || COPY.dimensions[0];
+    const currentDim = (state.me.dimensions || []).find((d) => d.id === chat.dimId);
+    const out = buildDimTurn(meta, currentDim, chat, userText);
+    chat.round = out.nextRound;
+    chat.messages.push({ role: 'assistant', content: out.reply, options: out.options });
+    if (out.draft) chat.draft = out.draft;
+  }
+
+  save();
+  render();
+}
+
 function render() {
   applyTheme();
   renderNav();
   const route = state.ui.route || 'today';
+  const shell = document.getElementById('shell');
   const view = document.getElementById('view');
+  const chatPane = document.getElementById('chat-pane');
+
+  const isMe = route === 'me';
+  const isSig = route === 'signals';
+  const chatOpen = isMe && Boolean(state.ui.meChat);
+  shell.classList.toggle('is-me-route', isMe);
+  shell.classList.toggle('is-sig-route', isSig);
+  shell.classList.toggle('chat-open', chatOpen);
+  view.classList.toggle('me-stage', isMe);
+  view.classList.toggle('sig-stage', isSig);
+
   if (route === 'today') view.innerHTML = renderTodayView(state);
   else if (route === 'follow') view.innerHTML = renderFollowView(state);
   else if (route === 'signals') view.innerHTML = renderSignalsView(state);
   else view.innerHTML = renderMeView(state);
+
+  chatPane.innerHTML = chatOpen ? renderMeChatPane(state) : '';
+  if (chatOpen) {
+    const sc = document.getElementById('chat-scroll');
+    if (sc) sc.scrollTop = sc.scrollHeight;
+  }
+
+  if (route === 'today' && state.ui.jumpCardId) {
+    const targetId = state.ui.jumpCardId;
+    state.ui.jumpCardId = null;
+    const cardEl = view.querySelector(`[data-card-id="${CSS.escape(targetId)}"]`);
+    if (cardEl) {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      cardEl.classList.add('card-jump-flash');
+      setTimeout(() => cardEl.classList.remove('card-jump-flash'), 1400);
+    }
+  }
+
   renderModal();
 }
 
@@ -560,6 +1110,7 @@ function syncRouteFromHash() {
 }
 
 document.addEventListener('click', (e) => {
+  if (e.target.closest('a[href]') && !e.target.closest('[data-action]')?.matches('a')) return;
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const act = el.dataset.action;
@@ -746,6 +1297,82 @@ document.addEventListener('click', (e) => {
   if (act === 'signal-tab') { state.ui.signalTab = el.dataset.tab; save(); render(); return; }
   if (act === 'funnel-range') { state.signals.funnelRange = el.dataset.range; save(); render(); return; }
   if (act === 'shift-filter') { state.ui.shiftFilter = el.dataset.kind; save(); render(); return; }
+  if (act === 'sig-fate-filter') { state.ui.fateFilter = el.dataset.fate; save(); render(); return; }
+  if (act === 'open-settings-sources') {
+    state.settings.activeTab = 'sources';
+    state.ui.modal = { type: 'settings' };
+    renderModal();
+    return;
+  }
+  if (act === 'toggle-item-excerpt') {
+    state.ui.openExcerpts = state.ui.openExcerpts || {};
+    state.ui.openExcerpts[id] = !state.ui.openExcerpts[id];
+    save();
+    render();
+    return;
+  }
+  if (act === 'open-shift-detail') {
+    state.ui.modal = { type: 'sig-shift-detail', shiftId: id };
+    renderModal();
+    return;
+  }
+  if (act === 'open-emerging-detail') {
+    state.ui.modal = { type: 'sig-emerging-detail', emergingId: id };
+    renderModal();
+    return;
+  }
+  if (act === 'open-card-from-signal') {
+    const isToday = el.dataset.today === '1';
+    if (isToday) {
+      state.ui.modal = null;
+      state.ui.jumpCardId = id;
+      save();
+      location.hash = '#/today';
+      syncRouteFromHash();
+    } else {
+      state.ui.modal = { type: 'sig-card-preview', cardId: id };
+      renderModal();
+    }
+    return;
+  }
+  if (act === 'prioritize-shift') {
+    const s = state.signals.shifts.find((x) => x.id === id);
+    if (s) {
+      s.prioritized = !s.prioritized;
+      save();
+      render();
+      toast(s.prioritized ? '已记下：明天日批优先为你评估这条变化' : '已取消明日优先标记');
+    }
+    return;
+  }
+  if (act === 'promote-emerging') {
+    const e = state.signals.emerging.find((x) => x.id === id);
+    if (e && !e.sentToWait) {
+      e.sentToWait = true;
+      state.follow.waits.unshift({
+        id: `wait-${e.id}`,
+        origin: 'wish',
+        title: e.title,
+        waitFor: e.missingEvidence,
+        sinceDays: e.daysSeen || 1,
+        lastChecked: '刚刚从预告转入',
+        readyItems: [`已观察 ${e.daysSeen} 天，攒到 ${e.evidenceCount} 条线索`],
+        missingItems: [e.missingEvidence],
+      });
+      save();
+      render();
+      toast('已放进「跟进 → 在等」，条件齐备叫醒你');
+    }
+    return;
+  }
+  if (act === 'go-follow-waits' || act === 'go-follow-ledger') {
+    state.ui.modal = null;
+    state.ui.followTab = act === 'go-follow-waits' ? 'waits' : 'ledger';
+    save();
+    location.hash = '#/follow';
+    syncRouteFromHash();
+    return;
+  }
 
   if (act === 'settle-trial') {
     const tr = state.follow.trials.find((x) => x.id === id);
@@ -754,8 +1381,8 @@ document.addEventListener('click', (e) => {
     if (el.dataset.r === 'win') {
       state.follow.ledger.wins.unshift({ id: `win-${Date.now()}`, serial: tr.serial || '#NIAN-WIN', title: tr.title, date: '今天', badge: '刚通关作品', impact: tr.pass });
       state.follow.ledger.stats.forgedWins += 1;
-      if (!state.me.have.some((h) => h.includes(tr.title.slice(0, 6)))) {
-        state.me.have.push(`${tr.title.slice(0, 12)}经验（作品同步）`);
+      if (!state.me.conditions.have.some((h) => h.text.includes(tr.title.slice(0, 6)))) {
+        state.me.conditions.have.push({ text: `${tr.title.slice(0, 12)}经验`, fromAuto: true });
       }
       toast(COPY.winCongrats);
     } else {
@@ -823,11 +1450,15 @@ document.addEventListener('click', (e) => {
   if (act === 'rescue-item') {
     const it = state.signals.items.find((x) => x.id === id);
     if (it) {
-      it.rescued = true;
-      state.signals.drops.unshift({ id: `dr-${Date.now()}`, text: `【捞回】${it.title}`, when: '刚刚', status: '下次日批优先处理并记录纠偏' });
+      it.rescued = !it.rescued;
+      if (it.rescued) {
+        state.signals.drops.unshift({ id: `dr-${Date.now()}`, text: `【捞回】${it.title}`, when: '刚刚', status: '下次日批优先处理并记录纠偏' });
+        toast('已捞回，下次日批优先看');
+      } else {
+        toast('已取消捞回');
+      }
       save();
       render();
-      toast('已捞回，下次优先进推演');
     }
     return;
   }
@@ -844,55 +1475,224 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  if (act === 'open-goal-dialog') {
-    const dim = COPY.dimensions.find((d) => d.id === el.dataset.dim) || COPY.dimensions[0];
-    state.ui.modal = {
-      type: 'goal-dialog',
-      dim: dim.id,
-      messages: [
-        { role: 'assistant', content: `聊聊「${dim.name}」：我们聊 3 句就行——你想做成一件什么具体的事？每周能真实挤出几小时？有哪类做法是你绝对不碰的？` },
-      ],
-    };
+  if (act === 'open-me-dim') {
+    const dimId = el.dataset.dim;
+    const dim = (state.me.dimensions || []).find((d) => d.id === dimId);
+    if (dim?.lit) {
+      state.ui.modal = { type: 'me-dim-detail', dimId, menuOpen: false, editing: false };
+      renderModal();
+    } else {
+      openMeDimChat(dimId);
+    }
+    return;
+  }
+
+  if (act === 'continue-me-chat') {
+    openMeDimChat(el.dataset.dim);
+    return;
+  }
+
+  if (act === 'open-cond-chat') {
+    openConditionsChat();
+    return;
+  }
+
+  if (act === 'close-me-chat') {
+    state.ui.meChat = null;
+    save();
+    render();
+    return;
+  }
+
+  if (act === 'me-chat-option') {
+    const chat = state.ui.meChat;
+    const lastAssist = [...(chat?.messages || [])].reverse().find((m) => m.role === 'assistant');
+    const opt = lastAssist?.options?.[Number(el.dataset.idx)];
+    if (opt) advanceMeChat(opt);
+    return;
+  }
+
+  if (act === 'commit-me-chat') {
+    const chat = state.ui.meChat;
+    if (!chat?.draft) return;
+
+    if (chat.mode === 'conditions') {
+      const ch = chat.draft.changes || {};
+      const cond = state.me.conditions;
+      if (ch.hoursPerWeek != null) {
+        cond.invest.hoursPerWeek = ch.hoursPerWeek;
+        state.follow.slots.weeklyBudgetHours = ch.hoursPerWeek;
+      }
+      if (ch.budgetPerMonth != null) cond.invest.budgetPerMonth = ch.budgetPerMonth;
+      (ch.addHave || []).forEach((t) => { if (!cond.have.some((x) => x.text === t)) cond.have.push({ text: t }); });
+      (ch.addWont || []).forEach((t) => { if (!cond.wont.some((x) => x.text === t)) cond.wont.push({ text: t }); });
+      (ch.addLimit || []).forEach((t) => { if (!cond.limits.some((x) => x.text === t)) cond.limits.push({ text: t }); });
+      chat.savedRound = chat.round;
+      save();
+      render();
+      toast('已同步更新「我的条件」');
+      return;
+    }
+
+    const dim = (state.me.dimensions || []).find((d) => d.id === chat.dimId);
+    const meta = COPY.dimensions.find((d) => d.id === chat.dimId);
+    if (dim && meta) {
+      const wasLit = dim.lit;
+      dim.lit = true;
+      dim.updatedAt = Date.now();
+      dim.summary = chat.draft.summary;
+      dim.about = chat.draft.about;
+      dim.goals = [...(chat.draft.goals || [])];
+      dim.timeline = dim.timeline || [];
+      dim.timeline.unshift({
+        id: `tl-${Date.now()}`,
+        dateGroup: '今天',
+        kind: 'chat',
+        revocable: false,
+        title: wasLit ? `和小念更新了「${meta.name}」` : `初次和小念聊了「${meta.name}」`,
+        detail: dim.summary,
+      });
+      chat.savedRound = chat.round;
+      state.ui.justLitDimId = dim.id;
+      setTimeout(() => {
+        if (state.ui.justLitDimId === dim.id) {
+          state.ui.justLitDimId = null;
+          save();
+        }
+      }, 900);
+      save();
+      render();
+      toast(wasLit ? `已更新「${meta.name}」` : `已点亮「${meta.name}」并置顶`);
+    }
+    return;
+  }
+
+  if (act === 'toggle-dim-menu') {
+    if (state.ui.modal?.type === 'me-dim-detail') {
+      state.ui.modal.menuOpen = !state.ui.modal.menuOpen;
+      renderModal();
+    }
+    return;
+  }
+
+  if (act === 'edit-dim-manual') {
+    if (state.ui.modal?.type === 'me-dim-detail') {
+      state.ui.modal.editing = !state.ui.modal.editing;
+      state.ui.modal.menuOpen = false;
+      renderModal();
+    }
+    return;
+  }
+
+  if (act === 'cancel-dim-manual') {
+    if (state.ui.modal?.type === 'me-dim-detail') {
+      state.ui.modal.editing = false;
+      renderModal();
+    }
+    return;
+  }
+
+  if (act === 'reset-dim') {
+    const dim = (state.me.dimensions || []).find((d) => d.id === el.dataset.dim);
+    if (dim) {
+      dim.lit = false;
+      dim.updatedAt = 0;
+      dim.summary = '';
+      dim.about = '';
+      dim.goals = [];
+      dim.timeline = [];
+      state.ui.modal = null;
+      save();
+      openMeDimChat(dim.id);
+      toast('已清空该维度，重新开始聊吧');
+    }
+    return;
+  }
+
+  if (act === 'revoke-dim-timeline') {
+    const dim = (state.me.dimensions || []).find((d) => d.id === el.dataset.dim);
+    if (dim) {
+      const target = (dim.timeline || []).find((x) => x.id === el.dataset.tid);
+      if (target?.addedAbout && dim.about.includes(target.addedAbout)) {
+        dim.about = dim.about.replace(target.addedAbout, '').trim();
+      }
+      dim.timeline = (dim.timeline || []).filter((x) => x.id !== el.dataset.tid);
+      save();
+      renderModal();
+      toast('已撤回这条推断，小念会记下你的纠正');
+    }
+    return;
+  }
+
+  if (act === 'open-cond-edit') {
+    state.ui.modal = { type: 'me-cond-edit', condKey: el.dataset.key };
     renderModal();
     return;
   }
 
-  if (act === 'goal-dialog-commit') {
-    const dim = COPY.dimensions.find((d) => d.id === state.ui.modal.dim) || COPY.dimensions[0];
-    const lastUser = [...state.ui.modal.messages].reverse().find((x) => x.role === 'user')?.content || `${dim.name}新目标探索`;
-    state.me.goals.push({
-      id: `g-${Date.now()}`,
-      dimension: dim.id,
-      dimensionLabel: dim.name,
-      title: lastUser.slice(0, 34),
-      priority: `轨道 ${state.me.goals.length + 1}`,
-      hoursPerWeek: 2.5,
-      usedHours: 0,
-      budgetPerMonth: '¥100',
-      ladderTo: '',
-      ladderNote: '',
-      dialogSummary: '刚通过对话建档确认，将在下次日批匹配对应配方。',
-    });
-    state.ui.modal = null;
-    save();
-    render();
-    toast('目标轨道已更新');
+  if (act === 'preset-invest') {
+    const form = el.closest('form');
+    if (form && el.dataset.hours) form.querySelector('[name="hours"]').value = el.dataset.hours;
+    if (form && el.dataset.budget) form.querySelector('[name="budget"]').value = el.dataset.budget;
     return;
   }
 
-  if (act === 'open-bio-draft') { state.ui.modal = { type: 'bio-draft' }; renderModal(); return; }
-
-  if (act === 'rm-have') { state.me.have.splice(Number(el.dataset.idx), 1); save(); render(); return; }
-  if (act === 'rm-wont') { state.me.wont.splice(Number(el.dataset.idx), 1); save(); render(); return; }
-  if (act === 'rm-learned') { state.me.confirmedLearned.splice(Number(el.dataset.idx), 1); save(); render(); toast('已撤回该偏好记忆'); return; }
-  if (act === 'confirm-learned') {
-    const p = state.me.learnedProposals.find((x) => x.id === id);
-    if (p) { p.status = 'confirmed'; state.me.confirmedLearned.unshift(p.text); save(); render(); toast('已正式写入小念的记忆'); }
+  if (act === 'rm-cond-item') {
+    const key = el.dataset.key;
+    const idx = Number(el.dataset.idx);
+    if (Array.isArray(state.me.conditions[key])) {
+      state.me.conditions[key].splice(idx, 1);
+      save();
+      render();
+    }
     return;
   }
-  if (act === 'dismiss-learned') {
-    const p = state.me.learnedProposals.find((x) => x.id === id);
-    if (p) { p.status = 'dismissed'; save(); render(); toast('已撤回，之后不会再提'); }
+
+  if (act === 'confirm-discovery') {
+    const d = (state.me.pendingDiscoveries || []).find((x) => x.id === id);
+    if (d) {
+      d.status = 'confirmed';
+      if (d.targetType === 'condition') {
+        const list = state.me.conditions[d.condKey];
+        if (Array.isArray(list) && !list.some((x) => x.text === d.addText)) {
+          list.push({ text: d.addText, fromAuto: true });
+        }
+        toast('已记入「我的条件」');
+      } else if (d.targetType === 'dimension') {
+        const dim = (state.me.dimensions || []).find((x) => x.id === d.dimId);
+        if (dim) {
+          dim.lit = true;
+          dim.updatedAt = Date.now();
+          if (d.appendAbout && !dim.about.includes(d.appendAbout)) {
+            dim.about = `${dim.about} ${d.appendAbout}`.trim();
+          }
+          dim.timeline = dim.timeline || [];
+          dim.timeline.unshift({
+            id: `tl-${Date.now()}`,
+            dateGroup: '今天',
+            kind: 'auto',
+            revocable: true,
+            title: d.timelineTitle || '小念补充了一点对你的理解',
+            detail: d.timelineDesc || d.evidence,
+            addedAbout: d.appendAbout || '',
+          });
+          toast('已记入对应维度卡片与动态');
+        }
+      }
+      save();
+      render();
+    }
+    return;
+  }
+
+  if (act === 'dismiss-discovery') {
+    const d = (state.me.pendingDiscoveries || []).find((x) => x.id === id);
+    if (d) {
+      d.status = 'dismissed';
+      save();
+      render();
+      toast('好，这条先不记');
+    }
     return;
   }
 
@@ -959,9 +1759,15 @@ document.addEventListener('change', (e) => {
 
 document.addEventListener('input', (e) => {
   if (e.target.dataset.action === 'item-search') {
+    const pos = e.target.selectionStart ?? e.target.value.length;
     state.ui.itemQuery = e.target.value;
     save();
     render();
+    const nextInput = document.getElementById('sig-item-search');
+    if (nextInput) {
+      nextInput.focus();
+      nextInput.setSelectionRange(pos, pos);
+    }
   }
 });
 
@@ -1052,35 +1858,59 @@ document.addEventListener('submit', (e) => {
     return;
   }
 
-  if (act === 'add-have') {
-    state.me.have.push(String(fd.get('val') || '').trim());
-    save();
-    render();
-    return;
-  }
-
-  if (act === 'add-wont') {
-    state.me.wont.push(String(fd.get('val') || '').trim());
-    save();
-    render();
-    return;
-  }
-
-  if (act === 'goal-dialog-send') {
+  if (act === 'me-chat-send') {
     const msg = String(fd.get('msg') || '').trim();
-    state.ui.modal.messages.push({ role: 'user', content: msg });
-    state.ui.modal.messages.push({ role: 'assistant', content: `收到，我记下「${msg.slice(0, 28)}」。按这个方向，以后推卡我会优先匹配一周内能出最小结果的配方。点击右下角即可确认同步进轨道。` });
-    renderModal();
+    if (msg) advanceMeChat(msg);
     return;
   }
 
-  if (act === 'submit-bio-draft') {
-    const bio = String(fd.get('bio') || '').trim();
-    state.me.have.push(`自我介绍抽取：${bio.slice(0, 18)}…`);
+  if (act === 'save-dim-manual') {
+    const dim = (state.me.dimensions || []).find((d) => d.id === form.dataset.dim);
+    if (dim) {
+      dim.about = String(fd.get('about') || '').trim();
+      dim.goals = String(fd.get('goals') || '')
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      dim.summary = String(fd.get('summary') || '').trim();
+      dim.updatedAt = Date.now();
+      dim.timeline = dim.timeline || [];
+      dim.timeline.unshift({
+        id: `tl-${Date.now()}`,
+        dateGroup: '今天',
+        kind: 'chat',
+        revocable: false,
+        title: '手动微调了内容',
+        detail: dim.summary,
+      });
+      state.ui.modal.editing = false;
+      save();
+      render();
+      toast('已保存修改');
+    }
+    return;
+  }
+
+  if (act === 'save-cond-invest') {
+    const hours = Math.max(1, Number(fd.get('hours') || 8));
+    const budget = Math.max(0, Number(fd.get('budget') || 0));
+    state.me.conditions.invest = { hoursPerWeek: hours, budgetPerMonth: budget };
+    state.follow.slots.weeklyBudgetHours = hours;
     state.ui.modal = null;
     save();
     render();
-    toast('已根据介绍整理出新条目并写入档案');
+    toast('投入预算已更新');
+    return;
+  }
+
+  if (act === 'add-cond-item') {
+    const key = form.dataset.key;
+    const val = String(fd.get('val') || '').trim();
+    if (val && Array.isArray(state.me.conditions[key])) {
+      state.me.conditions[key].push({ text: val });
+      save();
+      render();
+    }
     return;
   }
 

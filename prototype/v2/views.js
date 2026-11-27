@@ -458,6 +458,23 @@ export function renderFollowView(state) {
         <button class="btn primary sm" type="button" data-action="open-wish">+ 种一个念头</button>
       </div>
 
+      ${state.signals.drops?.length ? `
+        <section class="panel" style="padding:14px 16px;gap:8px;" aria-label="你丢给小念的线索">
+          <div class="card-top">
+            <strong style="font-size:13.5px;">你丢给小念 · 待评估线索（${state.signals.drops.length}）</strong>
+            <button class="btn ghost sm" type="button" data-action="open-drop">+ 再丢一条</button>
+          </div>
+          ${state.signals.drops.map((d) => `
+            <div class="row-item" style="padding:8px 0;">
+              <div style="flex:1;min-width:200px;">
+                <div style="font-size:13.5px;font-weight:500;">${esc(d.text)}</div>
+                <div class="faint" style="font-size:12px;margin-top:2px;">${esc(d.when)} · ${esc(d.status)}</div>
+              </div>
+            </div>
+          `).join('')}
+        </section>
+      ` : ''}
+
       ${waits.map((w) => `
         <article class="wait-card">
           <div class="card-top">
@@ -562,254 +579,482 @@ export function renderFollowView(state) {
 export function renderSignalsView(state) {
   const sig = state.signals;
   const range = sig.funnelRange || 'today';
-  const f = sig.funnel[range];
+  const f = sig.funnel[range] || sig.funnel.today;
   const tab = state.ui.signalTab || 'shifts';
   const kindFilter = state.ui.shiftFilter || 'all';
-  const itemQuery = (state.ui.itemQuery || '').toLowerCase();
   const fateFilter = state.ui.fateFilter || 'all';
+  const itemQuery = (state.ui.itemQuery || '').trim().toLowerCase();
+  const openExcerpts = state.ui.openExcerpts || {};
 
-  const filteredShifts = sig.shifts.filter((s) => kindFilter === 'all' || s.kind === kindFilter);
-  const filteredItems = sig.items.filter((it) => {
-    const okFate = fateFilter === 'all' || it.fate === fateFilter;
-    const okQ = !itemQuery || it.title.toLowerCase().includes(itemQuery) || it.source.toLowerCase().includes(itemQuery);
-    return okFate && okQ;
-  });
+  const enabledSources = sig.sources.filter((s) => s.enabled);
+  const errorSources = enabledSources.filter((s) => s.status === 'error');
+  const todayDay = state.today.day;
+
+  const visibleShifts = sig.shifts
+    .filter((s) => (range === 'week' || s.day === todayDay))
+    .filter((s) => kindFilter === 'all' || s.kind === kindFilter);
+
+  const visibleItems = sig.items
+    .filter((it) => (range === 'week' || it.day === todayDay))
+    .filter((it) => fateFilter === 'all' || it.fate === fateFilter)
+    .filter((it) => !itemQuery
+      || it.title.toLowerCase().includes(itemQuery)
+      || (it.origTitle || '').toLowerCase().includes(itemQuery)
+      || it.source.toLowerCase().includes(itemQuery)
+      || (it.author || '').toLowerCase().includes(itemQuery));
+
+  const visibleEmerging = sig.emerging
+    .filter((e) => (range === 'week' || e.day === todayDay));
+
+  const cardRows = range === 'week'
+    ? [...state.today.cards.map((c) => ({ ...c, day: todayDay, isToday: true })), ...(sig.cardHistory || []).map((c) => ({ ...c, isToday: false }))]
+    : state.today.cards.map((c) => ({ ...c, day: todayDay, isToday: true }));
+
+  const decisionStateText = (card) => {
+    if (!card.decision) return '待拍板 →';
+    return `已拍：${COPY.decisionLabel[card.decision] || card.decision} →`;
+  };
 
   return `
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">信号</h1>
-        <p class="page-sub">每条信号去了哪、拆出了什么造物配方、为什么没出卡，全部透明可捞回</p>
-      </div>
-      <div class="tabs">
-        <button class="tab ${range === 'today' ? 'active' : ''}" type="button" data-action="funnel-range" data-range="today">今天</button>
-        <button class="tab ${range === 'week' ? 'active' : ''}" type="button" data-action="funnel-range" data-range="week">近 7 天</button>
-      </div>
-    </div>
-
-    <div class="funnel-4">
-      <div class="funnel-step"><span class="faint" style="font-size:12px;">1. 看了多少条（公共池）</span><strong>${f.items}</strong></div>
-      <div class="funnel-step"><span class="faint" style="font-size:12px;">2. 归并变化</span><strong>${f.shifts}</strong></div>
-      <div class="funnel-step"><span class="faint" style="font-size:12px;">3. 拆出造物配方</span><strong>${f.recipes}</strong></div>
-      <div class="funnel-step"><span class="faint" style="font-size:12px;">4. 写成个人卡</span><strong>${f.cards}</strong></div>
-    </div>
-    <p class="faint" style="font-size:12px;margin-top:-12px;">口径说明：${esc(f.scopeNote)}</p>
-
-    <div class="tabs" style="align-self:start;flex-wrap:wrap;">
-      <button class="tab ${tab === 'shifts' ? 'active' : ''}" type="button" data-action="signal-tab" data-tab="shifts">变化与配方</button>
-      <button class="tab ${tab === 'emerging' ? 'active' : ''}" type="button" data-action="signal-tab" data-tab="emerging">正在成形（预告 ${sig.emerging.length}）</button>
-      <button class="tab ${tab === 'items' ? 'active' : ''}" type="button" data-action="signal-tab" data-tab="items">全部与略过（可捞回）</button>
-      <button class="tab ${tab === 'sources' ? 'active' : ''}" type="button" data-action="signal-tab" data-tab="sources">信号源 (${sig.sources.length})</button>
-      <button class="tab ${tab === 'drops' ? 'active' : ''}" type="button" data-action="signal-tab" data-tab="drops">你丢进来的 (${sig.drops.length})</button>
-    </div>
-
-    ${tab === 'shifts' ? `
-      <div class="panel">
-        <div class="card-top">
-          <strong>归并变化与造物配方</strong>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${['all', '能力', '作品', '工具'].map((k) => `
-              <button class="capsule ${kindFilter === k ? 'pill accent' : ''}" type="button" data-action="shift-filter" data-kind="${k}">${k === 'all' ? '全部类型' : k}</button>
-            `).join('')}
+    <div class="sig-page">
+      <header class="sig-head">
+        <div class="sig-head-main">
+          <div>
+            <h1 class="sig-lead">信号</h1>
+            <p class="sig-sub">它替你刷的地方，和它筛的过程。每一条去了哪，都能查。</p>
+          </div>
+          <div class="sig-head-tools">
+            <div class="sig-seg" role="group" aria-label="时间范围">
+              <button type="button" class="${range === 'today' ? 'active' : ''}" data-action="funnel-range" data-range="today">今天</button>
+              <button type="button" class="${range === 'week' ? 'active' : ''}" data-action="funnel-range" data-range="week">近 7 天</button>
+            </div>
+            <button type="button" class="sig-source-entry ${errorSources.length ? 'has-warn' : ''}" data-action="open-settings-sources" title="在设置中管理信号源">
+              <span class="sig-health-dot ${errorSources.length ? 'warn' : 'ok'}" aria-hidden="true"></span>
+              <span>信号源 ${enabledSources.length}/${sig.sources.length}${errorSources.length ? ' · 含异常' : ''}</span>
+              <span class="sig-chevron" aria-hidden="true">›</span>
+            </button>
           </div>
         </div>
-        ${filteredShifts.map((s) => `
-          <div class="row-item">
-            <div style="flex:1;min-width:240px;">
-              <div class="card-badges">
-                <span class="pill">${esc(s.kind)}</span>
-                <span class="pill ${s.fate === 'card' ? 'accent' : ''}">${s.fate === 'card' ? `已出卡：${esc(s.cardTitle)}` : '未出卡'}</span>
-                <span class="faint mono" style="font-size:11.5px;">${s.count} 条依据</span>
-              </div>
-              <div style="font-weight:600;margin-top:6px;">${esc(s.title)}</div>
-              <div class="muted" style="font-size:12.5px;margin-top:3px;">理由：${esc(s.reason)}</div>
-              <div class="faint mono" style="font-size:12px;margin-top:4px;">配方：${s.recipe.tools.map(esc).join(' + ')} · ${esc(s.recipe.effort)} · ${esc(s.recipe.cost)}</div>
+      </header>
+
+      <div class="sig-funnel-tabs" role="tablist" aria-label="信号漏斗阶段">
+        <button type="button" role="tab" aria-selected="${tab === 'items'}"
+          class="sig-funnel-tab ${tab === 'items' ? 'active' : ''}" data-action="signal-tab" data-tab="items">
+          <span class="sig-funnel-num mono">${f.scanned.toLocaleString('en-US')}</span>
+          <span class="sig-funnel-lbl">${range === 'today' ? '今天它刷了' : '近 7 天它刷了'}</span>
+        </button>
+        <button type="button" role="tab" aria-selected="${tab === 'shifts'}"
+          class="sig-funnel-tab ${tab === 'shifts' ? 'active' : ''}" data-action="signal-tab" data-tab="shifts">
+          <span class="sig-funnel-num mono">${f.shifts}</span>
+          <span class="sig-funnel-lbl">筛出的变化</span>
+        </button>
+        <button type="button" role="tab" aria-selected="${tab === 'cards'}"
+          class="sig-funnel-tab ${tab === 'cards' ? 'active' : ''}" data-action="signal-tab" data-tab="cards">
+          <span class="sig-funnel-num mono">${f.cards}</span>
+          <span class="sig-funnel-lbl">写成卡交给你</span>
+        </button>
+        <button type="button" role="tab" aria-selected="${tab === 'emerging'}"
+          class="sig-funnel-tab ${tab === 'emerging' ? 'active' : ''}" data-action="signal-tab" data-tab="emerging">
+          <span class="sig-funnel-num mono">${f.emerging}</span>
+          <span class="sig-funnel-lbl">预告</span>
+        </button>
+      </div>
+
+      ${tab === 'items' ? `
+        <section class="sig-tab-body" aria-label="刷到的原始条目">
+          <div class="sig-filter-bar">
+            <div class="sig-filter-links" role="group" aria-label="按去向筛选">
+              ${[
+                ['all', '全部', f.scanned],
+                ['shift', '入了变化', f.byFate?.shift],
+                ['offtopic', '无关', f.byFate?.offtopic],
+                ['weak', '低分', f.byFate?.weak],
+                ['dup', '重复', f.byFate?.dup],
+              ].map(([key, label, count]) => `
+                <button type="button" class="sig-filter-btn ${fateFilter === key ? 'active' : ''}" data-action="sig-fate-filter" data-fate="${key}">
+                  <span>${label}</span>
+                  ${count != null ? `<span class="sig-filter-count mono">${count}</span>` : ''}
+                </button>
+              `).join('')}
+            </div>
+            <input id="sig-item-search" class="sig-search-input" type="search" placeholder="搜标题或来源…" value="${esc(state.ui.itemQuery || '')}" data-action="item-search">
+          </div>
+
+          <div class="sig-list">
+            ${visibleItems.length ? visibleItems.map((it) => {
+              const fateInfo = COPY.fateMeta[it.fate] || { label: it.fate };
+              const canRescue = it.fate !== 'shift';
+              const isOpen = Boolean(openExcerpts[it.id]);
+              return `
+                <article class="sig-item-card">
+                  <div class="sig-item-top">
+                    <div class="sig-item-meta">
+                      <span class="sig-src-dot" aria-hidden="true"></span>
+                      <span class="sig-src-name">${esc(it.source)}</span>
+                      ${it.author ? `<span class="sig-sep">·</span><span>${esc(it.author)}</span>` : ''}
+                      <span class="sig-sep">·</span>
+                      <span>${esc(it.when)}</span>
+                    </div>
+                    <div class="sig-item-right">
+                      <span class="sig-fate-label ${it.fate === 'shift' ? 'is-in' : ''}">${esc(fateInfo.label)}</span>
+                      ${canRescue ? `
+                        <button type="button" class="sig-rescue-btn ${it.rescued ? 'is-rescued' : ''}" data-action="rescue-item" data-id="${esc(it.id)}" title="${it.rescued ? '已记为下次优先' : '捞回来，下次优先看'}">
+                          <svg viewBox="0 0 24 24" fill="${it.rescued ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1Z"/></svg>
+                          <span>${it.rescued ? '已捞回' : '捞'}</span>
+                        </button>
+                      ` : ''}
+                    </div>
+                  </div>
+
+                  <div class="sig-item-title-row">
+                    <a class="sig-item-title" href="${esc(safeUrl(it.url))}" target="_blank" rel="noopener noreferrer">
+                      <span>${esc(it.title)}</span>
+                      <span class="sig-ext-arrow" aria-hidden="true">↗</span>
+                    </a>
+                  </div>
+
+                  <div class="sig-item-foot">
+                    ${it.fate === 'shift' && it.shiftId ? `
+                      <button type="button" class="sig-why-link" data-action="open-shift-detail" data-id="${esc(it.shiftId)}">
+                        <span>↳ 归入变化：${esc(it.shiftTitle)}</span>
+                        <span aria-hidden="true">›</span>
+                      </button>
+                    ` : `
+                      <span class="sig-why-text">↳ 略过：${esc(it.reason)}</span>
+                    `}
+                    <button type="button" class="sig-excerpt-toggle" data-action="toggle-item-excerpt" data-id="${esc(it.id)}" aria-expanded="${isOpen}">
+                      ${isOpen ? '收起摘要 ▴' : '摘要 ▾'}
+                    </button>
+                  </div>
+
+                  ${isOpen ? `
+                    <div class="sig-item-excerpt">
+                      ${it.origTitle ? `<div class="sig-orig-title">${esc(it.origTitle)}</div>` : ''}
+                      <p>${esc(it.excerpt)}</p>
+                    </div>
+                  ` : ''}
+                </article>
+              `;
+            }).join('') : '<div class="sig-empty">没有符合当前条件的条目。</div>'}
+          </div>
+        </section>
+      ` : ''}
+
+      ${tab === 'shifts' ? `
+        <section class="sig-tab-body" aria-label="筛出的变化与造物配方">
+          <div class="sig-filter-bar">
+            <div class="sig-filter-links" role="group" aria-label="按行动杠杆分类">
+              <button type="button" class="sig-filter-btn ${kindFilter === 'all' ? 'active' : ''}" data-action="shift-filter" data-kind="all">全部</button>
+              ${COPY.signalKinds.map((k) => `
+                <span class="sig-tip-wrap">
+                  <button type="button" class="sig-filter-btn ${kindFilter === k.id ? 'active' : ''}" data-action="shift-filter" data-kind="${esc(k.id)}">${esc(k.label)}</button>
+                  <span class="sig-tooltip" role="tooltip">${esc(k.tooltip)}</span>
+                </span>
+              `).join('')}
             </div>
           </div>
-        `).join('')}
-      </div>
-    ` : ''}
 
-    ${tab === 'emerging' ? `
-      <div class="panel">
-        <strong>正在成形的变化（早期苗头预告）</strong>
-        <p class="muted" style="font-size:12.5px;">这几件事连续几天在攒弱证据，还不够格出卡，小念先替你盯着缺的那块拼图。</p>
-        ${sig.emerging.map((e) => `
-          <div class="row-item">
-            <div>
-              <strong>${esc(e.title)}</strong>
-              <div class="muted" style="font-size:12.5px;margin-top:4px;">已观察 ${e.daysSeen} 天（${e.evidenceCount} 条信号）· <span style="color:var(--warn);">${esc(e.missingEvidence)}</span></div>
-            </div>
+          <div class="sig-list">
+            ${visibleShifts.length ? visibleShifts.map((s) => {
+              const toolsLine = (s.recipe?.tools || []).map((t) => t.name).join(' + ');
+              const isCard = s.fate === 'card';
+              const statusLabel = isCard ? '已写进今日卡 ›' : (s.prioritized ? '已标明日优先 ›' : '未成卡 ›');
+              return `
+                <article class="sig-card sig-shift-card" role="button" tabindex="0" data-action="open-shift-detail" data-id="${esc(s.id)}">
+                  <div class="sig-card-top">
+                    <div class="sig-card-k">
+                      ${isCard ? '<span class="sig-live-dot" aria-hidden="true"></span>' : ''}
+                      <span>${esc(s.kind)}</span>
+                      <span class="sig-sep">·</span>
+                      <span>${s.count} 条依据</span>
+                    </div>
+                    <span class="sig-card-status ${isCard ? 'is-card' : (s.prioritized ? 'is-prio' : '')}">${esc(statusLabel)}</span>
+                  </div>
+                  <h2 class="sig-card-title">${esc(s.title)}</h2>
+                  <p class="sig-card-desc">${esc(isCard ? s.contrast : s.reason)}</p>
+                  ${toolsLine ? `
+                    <div class="sig-card-recipe mono">配方：${esc(toolsLine)} · ${esc(s.recipe.effort)} · ${esc(s.recipe.cost)}</div>
+                  ` : ''}
+                </article>
+              `;
+            }).join('') : '<div class="sig-empty">该分类下暂时没有归并出的变化。</div>'}
           </div>
-        `).join('')}
-      </div>
-    ` : ''}
+        </section>
+      ` : ''}
 
-    ${tab === 'items' ? `
-      <div class="panel">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <input class="input" style="flex:1;min-width:180px;" placeholder="按标题或来源关键词检索…" value="${esc(state.ui.itemQuery || '')}" data-action="item-search">
-          <select class="input" style="width:auto;" data-action="fate-filter">
-            <option value="all" ${fateFilter === 'all' ? 'selected' : ''}>全部去向</option>
-            <option value="shift" ${fateFilter === 'shift' ? 'selected' : ''}>进变化</option>
-            <option value="offtopic" ${fateFilter === 'offtopic' ? 'selected' : ''}>不对齐轨道</option>
-            <option value="weak" ${fateFilter === 'weak' ? 'selected' : ''}>弱信号</option>
-            <option value="dup" ${fateFilter === 'dup' ? 'selected' : ''}>重复折叠</option>
-          </select>
-        </div>
-        ${filteredItems.map((it) => `
-          <div class="row-item">
-            <div style="flex:1;min-width:220px;">
-              <span class="pill" style="margin-right:6px;">${esc(it.source)}</span>
-              <span class="pill" style="margin-right:6px;">${esc(it.fate)}</span>
-              <strong>${esc(it.title)}</strong>
-              <div class="muted" style="font-size:12.5px;margin-top:3px;">${esc(it.reason)}</div>
-            </div>
-            ${it.fate !== 'shift' ? (it.rescued
-              ? '<span class="pill accent">已捞回至下轮优先</span>'
-              : `<button class="btn sm" type="button" data-action="rescue-item" data-id="${esc(it.id)}">捞回来</button>`) : ''}
-          </div>
-        `).join('')}
-      </div>
-    ` : ''}
-
-    ${tab === 'sources' ? `
-      <div class="panel">
-        <form class="refine-form" data-action="add-source">
-          <input class="input" name="src" placeholder="添加 RSS 订阅地址、关键词或 @X账号" required>
-          <button class="btn primary sm" type="submit">添加信源</button>
-        </form>
-        ${sig.sources.map((src) => {
-          const ratio = src.weekFetched ? `${((src.weekCards / src.weekFetched) * 100).toFixed(1)}%` : '—';
-          return `
-            <div class="row-item">
-              <div style="flex:1;min-width:220px;">
-                <div class="card-badges">
-                  ${src.status === 'ok' ? '<span class="pill live"><span class="live-dot"></span>正常</span>' : src.status === 'error' ? '<span class="pill danger">抓取受限</span>' : '<span class="pill">未开启</span>'}
-                  <strong>${esc(src.name)}</strong>
-                  <span class="faint" style="font-size:12px;">${esc(src.kind)}</span>
+      ${tab === 'cards' ? `
+        <section class="sig-tab-body" aria-label="写成卡交给你的结果">
+          <div class="sig-list">
+            ${cardRows.length ? cardRows.map((c) => `
+              <article class="sig-card sig-card-row" role="button" tabindex="0" data-action="open-card-from-signal" data-id="${esc(c.id)}" data-today="${c.isToday ? '1' : '0'}">
+                <div class="sig-card-top">
+                  <div class="sig-card-k">
+                    <span>${esc(c.goal)}</span>
+                    ${!c.isToday && c.day ? `<span class="sig-sep">·</span><span>${esc(c.day.slice(5))}</span>` : ''}
+                  </div>
+                  <span class="sig-card-status ${!c.decision ? 'is-card' : ''}">${esc(decisionStateText(c))}</span>
                 </div>
-                <div class="muted mono" style="font-size:12px;margin-top:4px;">近 7 天抓取 ${src.weekFetched} → 进卡 ${src.weekCards}（产出比 ${ratio}）</div>
-                ${src.note ? `<div class="faint" style="font-size:12px;margin-top:2px;">${esc(src.note)}</div>` : ''}
-              </div>
-              <button class="btn sm" type="button" data-action="toggle-source" data-id="${esc(src.id)}">${src.enabled ? '停用' : '启用'}</button>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    ` : ''}
-
-    ${tab === 'drops' ? `
-      <div class="panel">
-        <div class="card-top">
-          <strong>你丢给小念的线索</strong>
-          <button class="btn primary sm" type="button" data-action="open-drop">+ 再丢一条</button>
-        </div>
-        ${sig.drops.map((d) => `
-          <div class="row-item">
-            <div>
-              <strong>${esc(d.text)}</strong>
-              <div class="muted" style="font-size:12.5px;margin-top:3px;">${esc(d.when)} · <span class="pill accent">${esc(d.status)}</span></div>
-            </div>
+                <h2 class="sig-card-title">${esc(c.title)}</h2>
+                ${c.shiftId ? `
+                  <div>
+                    <button type="button" class="sig-why-link" data-action="open-shift-detail" data-id="${esc(c.shiftId)}">
+                      <span>↳ 译自变化：${esc(c.shiftTitle)}</span>
+                    </button>
+                  </div>
+                ` : ''}
+                <div class="sig-card-desc">小念建议：${esc(COPY.decisionLabel[c.suggest] || c.suggest)} · ${esc(c.cost)} — ${esc(c.suggestWhy)}</div>
+              </article>
+            `).join('') : '<div class="sig-empty">这段时间没有写出新卡。</div>'}
           </div>
-        `).join('')}
-      </div>
-    ` : ''}
+        </section>
+      ` : ''}
+
+      ${tab === 'emerging' ? `
+        <section class="sig-tab-body" aria-label="正在成形的早期预告">
+          <div class="sig-list">
+            ${visibleEmerging.length ? visibleEmerging.map((e) => `
+              <article class="sig-card sig-em-card" role="button" tabindex="0" data-action="open-emerging-detail" data-id="${esc(e.id)}">
+                <div class="sig-card-top">
+                  <div class="sig-card-k">
+                    <span>观察第 ${e.daysSeen} 天</span>
+                    <span class="sig-sep">·</span>
+                    <span>已攒 ${e.evidenceCount} 条线索</span>
+                  </div>
+                  <span class="sig-card-status ${e.sentToWait ? 'is-prio' : 'is-warn'}">${e.sentToWait ? '已转入在等 ›' : '还缺证据 ›'}</span>
+                </div>
+                <h2 class="sig-card-title">${esc(e.title)}</h2>
+                <p class="sig-em-missing">还差：${esc(e.missingEvidence)}</p>
+              </article>
+            `).join('') : '<div class="sig-empty">暂时没有需要提前留意的弱苗头。</div>'}
+          </div>
+        </section>
+      ` : ''}
+    </div>
   `;
 }
 
 export function renderMeView(state) {
   const me = state.me;
-  const energy = computeEnergySummary(state);
+  const cond = me.conditions;
+  const chat = state.ui.meChat;
+  const pendingList = (me.pendingDiscoveries || []).filter((p) => p.status === 'pending');
+  const activeDisc = pendingList[0];
+
+  const dimRows = COPY.dimensions.map((meta, idx) => {
+    const data = (me.dimensions || []).find((d) => d.id === meta.id) || {
+      id: meta.id, lit: false, updatedAt: 0, summary: '', about: '', goals: [], timeline: [],
+    };
+    return { meta, data, idx };
+  });
+
+  const litDims = dimRows
+    .filter((x) => x.data.lit)
+    .sort((a, b) => (b.data.updatedAt || 0) - (a.data.updatedAt || 0));
+  const unlitDims = dimRows
+    .filter((x) => !x.data.lit)
+    .sort((a, b) => a.idx - b.idx);
+
+  const renderDimRow = ({ meta, data }) => {
+    const isChatting = chat?.mode === 'dimension' && chat.dimId === meta.id;
+    const isJustLit = state.ui.justLitDimId === meta.id;
+    return `
+      <button type="button"
+        class="me-dim-row ${data.lit ? 'is-lit' : 'is-unlit'} ${isChatting ? 'is-chatting' : ''} ${isJustLit ? 'just-lit' : ''}"
+        data-action="open-me-dim" data-dim="${esc(meta.id)}">
+        <div class="me-dim-top">
+          <span class="me-dim-left">
+            ${data.lit ? '<span class="me-lit-dot" aria-hidden="true"></span>' : ''}
+            <svg class="me-dim-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${meta.icon}</svg>
+            <span class="me-dim-name">${esc(meta.name)}</span>
+            ${isChatting ? '<span class="me-chatting-tag">正在聊</span>' : ''}
+          </span>
+          <span class="me-chevron" aria-hidden="true">›</span>
+        </div>
+        ${data.lit && data.summary ? `<div class="me-dim-summary">${esc(data.summary)}</div>` : ''}
+      </button>
+    `;
+  };
+
+  const condRows = [
+    {
+      key: 'invest',
+      label: '能投入的',
+      text: `每周约 ${cond.invest.hoursPerWeek} 小时 · 每月 ¥${cond.invest.budgetPerMonth} 以内`,
+      empty: false,
+    },
+    {
+      key: 'have',
+      label: '你有的',
+      text: cond.have.length ? cond.have.map((x) => x.text).join('、') : '未填写 · 点此补充你手里的牌',
+      empty: !cond.have.length,
+    },
+    {
+      key: 'wont',
+      label: '不做的',
+      text: cond.wont.length ? cond.wont.map((x) => x.text).join('、') : '未填写 · 点此写下不想碰的底线',
+      empty: !cond.wont.length,
+    },
+    {
+      key: 'limits',
+      label: '限制的',
+      text: cond.limits.length ? cond.limits.map((x) => x.text).join('、') : '未填写 · 点此写下现实节奏约束',
+      empty: !cond.limits.length,
+    },
+  ];
 
   return `
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">目标（我）</h1>
-        <p class="page-sub">对话式建档与活记忆：你的多身份轨道、筹码底线，以及小念从你这里学到的偏好</p>
-      </div>
-      <span class="pill accent">本周总预算 <span class="mono">${energy.budget}h</span> · 已占 <span class="mono">${energy.usedHours}h</span></span>
-    </div>
+    <div class="me-page">
+      <header class="me-head">
+        <p class="me-eyebrow">我</p>
+        <h1 class="me-lead">让它更懂你。</h1>
+        <p class="me-sub">你聊过的话和定下的边界，都会直接改变明天给你的卡。</p>
+      </header>
 
-    <section class="panel">
-      <div class="card-top">
-        <strong>按创造维度新建或更新轨道（Muse 式对话建档）</strong>
-        <button class="btn ghost sm" type="button" data-action="open-bio-draft">贴一段自我介绍起草</button>
-      </div>
-      <div class="dim-grid">
-        ${COPY.dimensions.map((d) => `
-          <button class="dim-btn" type="button" data-action="open-goal-dialog" data-dim="${esc(d.id)}">
-            <strong style="font-size:13.5px;">+ ${esc(d.name)}</strong>
-            <span class="faint" style="font-size:12px;">${esc(d.hint)}</span>
-          </button>
-        `).join('')}
-      </div>
-    </section>
-
-    <section class="panel">
-      <strong>当前目标轨道与梦想阶梯</strong>
-      ${me.goals.map((g) => `
-        <div class="row-item">
-          <div style="flex:1;min-width:240px;">
-            <div class="card-badges">
-              <span class="pill accent">${esc(g.priority)}</span>
-              <span class="pill">${esc(g.dimensionLabel)}</span>
-              <span class="mono faint" style="font-size:12px;">${g.hoursPerWeek}h/周（已占 ${g.usedHours}h）· 预算 ${esc(g.budgetPerMonth)}</span>
+      ${activeDisc ? `
+        <div class="me-confirm-bar" role="region" aria-label="小念的新发现">
+          <div class="me-confirm-body">
+            <span class="me-confirm-dot" aria-hidden="true"></span>
+            <div>
+              <div class="me-confirm-text">
+                ${esc(activeDisc.text)}
+                ${pendingList.length > 1 ? `<span class="me-confirm-count">1/${pendingList.length}</span>` : ''}
+              </div>
+              <div class="me-confirm-ev">${esc(activeDisc.evidence)}</div>
             </div>
-            <div style="font-weight:600;margin-top:6px;">${esc(g.title)}</div>
-            <div class="muted" style="font-size:12.5px;margin-top:3px;">${esc(g.dialogSummary)}</div>
-            ${g.ladderNote ? `<div class="ladder-box" style="margin-top:8px;font-size:12.5px;"><span class="pill gold">梦想阶梯</span><span>${esc(g.ladderNote)}</span></div>` : ''}
           </div>
-          <button class="btn sm" type="button" data-action="open-goal-dialog" data-dim="${esc(g.dimension)}" data-gid="${esc(g.id)}">对话更新</button>
+          <div class="me-confirm-actions">
+            <button type="button" class="btn primary sm" data-action="confirm-discovery" data-id="${esc(activeDisc.id)}">记下</button>
+            <button type="button" class="btn ghost sm" data-action="dismiss-discovery" data-id="${esc(activeDisc.id)}">不用</button>
+          </div>
         </div>
-      `).join('')}
-    </section>
+      ` : ''}
 
-    <section class="panel">
-      <strong>你的牌面：筹码与明确不做的底线</strong>
-      <div>
-        <div class="faint" style="font-size:12px;margin-bottom:6px;">已有筹码与资源（试成作品会自动提议同步进来）</div>
-        <div class="chip-list">
-          ${me.have.map((h, i) => `<span class="chip">${esc(h)} <button type="button" aria-label="移除" data-action="rm-have" data-idx="${i}">×</button></span>`).join('')}
+      <section class="me-section" aria-label="认识你与方向维度">
+        <div class="me-dim-list">
+          ${litDims.map(renderDimRow).join('')}
+          ${litDims.length && unlitDims.length ? '<div class="me-group-divider" aria-hidden="true"></div>' : ''}
+          ${unlitDims.map(renderDimRow).join('')}
         </div>
-        <form class="refine-form" style="margin-top:8px;" data-action="add-have">
-          <input class="input" name="val" placeholder="补一条新筹码或工具能力…" required>
-          <button class="btn sm" type="submit">加上</button>
+      </section>
+
+      <section class="me-section" aria-label="我的条件">
+        <div class="me-sec-head">
+          <h2 class="me-sec-title">我的条件</h2>
+          <button type="button" class="me-text-btn ${chat?.mode === 'conditions' ? 'active' : ''}" data-action="open-cond-chat">聊聊更新</button>
+        </div>
+        <div class="me-cond-list">
+          ${condRows.map((row) => `
+            <button type="button" class="me-cond-row" data-action="open-cond-edit" data-key="${esc(row.key)}">
+              <span class="me-cond-label">${esc(row.label)}</span>
+              <span class="me-cond-val ${row.empty ? 'is-empty' : ''}">${esc(row.text)}</span>
+              <span class="me-chevron" aria-hidden="true">›</span>
+            </button>
+          `).join('')}
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+export function renderMeChatPane(state) {
+  if (state.ui.route !== 'me' || !state.ui.meChat) return '';
+  const chat = state.ui.meChat;
+  const isCond = chat.mode === 'conditions';
+  const dimMeta = !isCond ? COPY.dimensions.find((d) => d.id === chat.dimId) : null;
+  const currentDim = !isCond ? (state.me.dimensions || []).find((d) => d.id === chat.dimId) : null;
+  const title = isCond ? '小念 · 更新我的条件' : `小念 · 聊聊「${dimMeta?.name || ''}」`;
+  const sub = isCond ? '说说最近的时间、手头条件或新限制' : '不限轮次，聊透再记下来';
+
+  let lastAssistantIdx = -1;
+  chat.messages.forEach((m, i) => {
+    if (m.role === 'assistant') lastAssistantIdx = i;
+  });
+
+  return `
+    <div class="chat-inner">
+      <div class="chat-head">
+        <button type="button" class="chat-back-btn" data-action="close-me-chat" aria-label="返回">← 返回</button>
+        <div class="chat-title-group">
+          <span class="chat-avatar" aria-hidden="true">念</span>
+          <div>
+            <strong class="chat-title">${esc(title)}</strong>
+            <div class="chat-subtitle">${esc(sub)}</div>
+          </div>
+        </div>
+        <button type="button" class="chat-close-btn" data-action="close-me-chat" aria-label="关闭对话栏">×</button>
+      </div>
+
+      <div class="chat-body" id="chat-scroll">
+        ${chat.messages.map((m, idx) => {
+          if (m.role === 'user') {
+            return `<div class="chat-row user"><div class="chat-bubble user">${esc(m.content)}</div></div>`;
+          }
+          const showOptions = idx === lastAssistantIdx && Array.isArray(m.options) && m.options.length > 0;
+          return `
+            <div class="chat-row assistant">
+              <div class="chat-bubble assistant">${esc(m.content)}</div>
+              ${showOptions ? `
+                <div class="chat-options" role="group" aria-label="快捷回答选项">
+                  ${m.options.map((opt, oi) => `
+                    <button type="button" class="chat-opt-btn" data-action="me-chat-option" data-idx="${oi}">${esc(opt)}</button>
+                  `).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('')}
+
+        ${chat.draft ? `
+          <div class="chat-preview-card">
+            <div class="chat-preview-head">
+              <strong>${isCond ? '整理好的条件调整' : `「${esc(dimMeta?.name || '')}」小念理解预览`}</strong>
+              ${chat.savedRound === chat.round ? '<span class="chat-saved-tag">已同步左侧 ✓</span>' : ''}
+            </div>
+
+            ${isCond ? `
+              <div class="chat-preview-list">
+                ${(chat.draft.items || []).map((it) => `
+                  <div class="chat-preview-item"><span class="faint">${esc(it.label)}：</span><span>${esc(it.text)}</span></div>
+                `).join('')}
+              </div>
+              <div class="chat-preview-foot">
+                <button type="button" class="btn primary sm" data-action="commit-me-chat" ${chat.savedRound === chat.round ? 'disabled' : ''}>
+                  ${chat.savedRound === chat.round ? '已更新到「我的条件」' : '确认更新条件'}
+                </button>
+                <span class="faint" style="font-size:12px;">还可继续补充</span>
+              </div>
+            ` : `
+              <div class="chat-preview-block">
+                <div class="chat-preview-k">关于你</div>
+                <div class="chat-preview-v">${esc(chat.draft.about)}</div>
+              </div>
+              <div class="chat-preview-block">
+                <div class="chat-preview-k">目标</div>
+                ${chat.draft.goals?.length
+                  ? `<ul class="chat-preview-ul">${chat.draft.goals.map((g) => `<li>${esc(g)}</li>`).join('')}</ul>`
+                  : '<div class="chat-preview-v faint">暂未定具体目标，先按对你的了解留心机会</div>'}
+              </div>
+              <div class="chat-preview-block">
+                <div class="chat-preview-k">列表摘要</div>
+                <div class="chat-preview-v">${esc(chat.draft.summary)}</div>
+              </div>
+              <div class="chat-preview-foot">
+                <button type="button" class="btn primary sm" data-action="commit-me-chat" ${chat.savedRound === chat.round ? 'disabled' : ''}>
+                  ${chat.savedRound === chat.round ? '已点亮并同步左侧 ✓' : (currentDim?.lit ? '更新这张卡' : '写入并点亮')}
+                </button>
+                <span class="faint" style="font-size:12px;">还可继续往下聊微调</span>
+              </div>
+            `}
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="chat-foot">
+        <form class="chat-input-wrap" data-action="me-chat-send">
+          <input class="chat-input" name="msg" placeholder="或者直接说说你的想法…" autocomplete="off" required>
+          <button class="chat-send-btn" type="submit" aria-label="发送">↑</button>
         </form>
       </div>
-      <div style="padding-top:8px;border-top:1px solid var(--line);">
-        <div class="faint" style="font-size:12px;margin-bottom:6px;">明确不做的底线（推卡时硬过滤）</div>
-        <div class="chip-list">
-          ${me.wont.map((w, i) => `<span class="chip">${esc(w)} <button type="button" aria-label="移除" data-action="rm-wont" data-idx="${i}">×</button></span>`).join('')}
-        </div>
-        <form class="refine-form" style="margin-top:8px;" data-action="add-wont">
-          <input class="input" name="val" placeholder="补一条明确不做的事…" required>
-          <button class="btn sm" type="submit">加上</button>
-        </form>
-      </div>
-    </section>
-
-    <section class="panel">
-      <strong>小念从你这里学到的（全行为教学飞轮 · 透明可撤）</strong>
-      ${me.learnedProposals.filter((p) => p.status === 'pending').map((p) => `
-        <div class="row-item">
-          <div style="flex:1;min-width:240px;">
-            <span class="pill accent" style="margin-bottom:4px;">本周新归纳提议</span>
-            <div style="font-weight:500;">${esc(p.text)}</div>
-            <div class="faint" style="font-size:12px;margin-top:3px;">依据：${esc(p.evidence)}</div>
-          </div>
-          <div style="display:flex;gap:6px;">
-            <button class="btn primary sm" type="button" data-action="confirm-learned" data-id="${esc(p.id)}">记住</button>
-            <button class="btn ghost sm" type="button" data-action="dismiss-learned" data-id="${esc(p.id)}">不对，撤掉</button>
-          </div>
-        </div>
-      `).join('')}
-      ${me.confirmedLearned.map((item, idx) => `
-        <div class="row-item">
-          <span class="muted">${esc(item)}</span>
-          <button class="btn ghost sm" type="button" data-action="rm-learned" data-idx="${idx}">撤掉</button>
-        </div>
-      `).join('')}
-    </section>
+    </div>
   `;
 }

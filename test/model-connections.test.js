@@ -29,7 +29,9 @@ test('连接独立持久化：保存不启用，暂停不回退，删除清理�
   assert.equal(activeRuntime(config).provider, 'none');
   assert.equal(state.models.length, 2);
   assert.equal(state.connections[0].modelIds.translate, state.models[1].id);
-  assert.equal(fs.statSync(path.join(config.root, '.secrets', 'llm-connections.json')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(config.root, '.secrets', 'llm-connections.json')).mode & 0o777, 0o600);
+  }
   assert.ok(!JSON.stringify(publicConnections(config)).includes('secret-user-key'));
   activateConnection(config, id);
   assert.equal(activeRuntime(config).apiKey, 'secret-user-key');

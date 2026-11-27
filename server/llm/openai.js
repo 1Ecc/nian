@@ -29,6 +29,12 @@ export function createOpenAiLlm(config, { fetchImpl = fetch } = {}) {
         response_format: { type: 'json_object' },
         messages: [{ role: 'system', content: system + rules }, { role: 'user', content: [shared, user].filter(Boolean).join('\n\n') }],
       };
+      // DeepSeek enables thinking by default, which shares max_tokens with the JSON result.
+      // Sift needs that budget to return a classification for the whole batch.
+      if (step === 'sift' && /^https:\/\/api\.deepseek\.com(?:\/v1)?$/i.test(base)
+        && ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'].includes(model)) {
+        body.thinking = { type: 'disabled' };
+      }
       let lastErr;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         let res;
