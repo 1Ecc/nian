@@ -38,325 +38,475 @@ export function formatDuration(ms) {
   return `${m} 分 ${s} 秒`;
 }
 
-function renderRecipeBox(recipe) {
+function formatTodayDate(dayStr) {
+  if (!dayStr) return '';
+  const d = new Date(`${dayStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dayStr;
+  const weekDays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 · ${weekDays[d.getDay()]}`;
+}
+
+export function getTodayDeck(state) {
+  const rawCards = Array.isArray(state.today?.cards) ? state.today.cards : [];
+  const order = { awaken: 0, main: 1, wild: 2 };
+  const ordered = rawCards
+    .map((card, idx) => ({ card, idx }))
+    .sort((a, b) => (order[a.card.slot || 'main'] ?? 1) - (order[b.card.slot || 'main'] ?? 1) || a.idx - b.idx)
+    .map((x) => x.card);
+
+  const awakenCards = ordered.filter((c) => c.slot === 'awaken');
+  const mainCards = ordered.filter((c) => (c.slot || 'main') === 'main');
+  const wildCards = ordered.filter((c) => c.slot === 'wild');
+  const coreCards = [...awakenCards, ...mainCards];
+  const coreAllDecided = coreCards.length > 0 && coreCards.every((c) => Boolean(c.decision));
+  const wildUnlocked = wildCards.length > 0 && (coreAllDecided || Boolean(state.ui?.wildForceOpen));
+
+  const slides = coreCards.map((c) => ({ type: 'card', card: c }));
+  if (wildUnlocked) {
+    wildCards.forEach((c) => slides.push({ type: 'card', card: c }));
+  }
+  if (coreAllDecided) {
+    slides.push({ type: 'closing' });
+  }
+
+  return { ordered, awakenCards, mainCards, wildCards, coreCards, coreAllDecided, wildUnlocked, slides };
+}
+
+function cardMetaLabel(card) {
+  if (card.slot === 'awaken') {
+    const days = card.waitedDays || card.fromWait?.sinceDays || 1;
+    return `你等了 ${days} 天的事有动静了`;
+  }
+  if (card.slot === 'wild') return '多给你一张，不算数';
+  return card.goal || '';
+}
+
+function afterDecisionText(card) {
+  if (card.decision === 'try') return `已放进跟进，${card.test?.days || 7} 天后来问你结果。`;
+  if (card.decision === 'wait') {
+    if (card.slot === 'awaken') return '好，继续替你盯着，有新动静再叫你。';
+    return `等到“${card.waitFor || '条件更成熟'}”再叫你。`;
+  }
+  return '一个月后告诉你后来怎样了。';
+}
+
+function renderHowHeDidIt(recipe) {
   if (!recipe) return '';
   return `
-    <div class="recipe-box">
-      <div class="recipe-head">
-        <strong>客观造物配方</strong>
-        <span class="mono muted">${esc(recipe.effort)} · ${esc(recipe.cost)}</span>
-      </div>
-      <div class="recipe-tools">
+    <div class="today-recipe">
+      <ul class="today-recipe-tools">
         ${(recipe.tools || []).map((t) => `
-          <div class="tool-chip">
-            <b>${esc(t.name)}</b>
-            <span>${esc(t.role)}</span>
-          </div>
+          <li><strong>${esc(t.name)}</strong><span class="faint"> — </span><span>${esc(t.role)}</span></li>
         `).join('')}
+      </ul>
+      <div class="today-recipe-meta">
+        <span>投入与花费：${esc(recipe.effort || '—')} · ${esc(recipe.cost || '—')}</span>
       </div>
       ${recipe.references?.length ? `
-        <div class="muted" style="font-size:12px;">
-          参考出处：${recipe.references.map((r) => `<a class="sig-link" href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">${esc(r.title)} ↗</a>`).join(' · ')}
+        <div class="today-recipe-refs">
+          参考：${recipe.references.map((r) => `<a class="today-sig-link" href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener noreferrer">${esc(r.title)} ↗</a>`).join(' · ')}
         </div>
       ` : ''}
     </div>
   `;
 }
 
-function renderRefinePanel(card) {
-  const patch = card.draftPatch;
-  const previewYours = patch?.yours || card.yours;
-  const previewCost = patch?.cost || card.cost;
-  const previewSteps = patch?.test?.steps || card.test.steps;
-  return `
-    <div class="refine-panel">
-      <div class="refine-lock">
-        <div class="card-top">
-          <strong style="font-size:12.5px;">卡内过两招 · 受控共创预览</strong>
-          <span class="pill accent">第 ${Math.min(4, (card.refineMessages?.length ? Math.ceil(card.refineMessages.length / 2) : 0))} / 4 轮</span>
-        </div>
-        <div><span class="faint">你的版本：</span><span class="${patch?.yours ? 'diff-mark' : ''}">${esc(previewYours)}</span></div>
-        <div><span class="faint">预算投入：</span><span class="mono ${patch?.cost ? 'diff-mark' : ''}">${esc(previewCost)}</span></div>
-        <div><span class="faint">验证步数：</span><span class="${patch?.test?.steps ? 'diff-mark' : ''}">${previewSteps.length} 步（${esc(previewSteps[0] || '')} …）</span></div>
-      </div>
-
-      ${card.refineMessages?.length ? `
-        <div class="refine-chat">
-          ${card.refineMessages.map((m) => `<div class="bubble ${m.role === 'user' ? 'user' : 'assistant'}">${esc(m.content)}</div>`).join('')}
-        </div>
-      ` : '<p class="muted" style="font-size:12.5px;">点一个快捷切口或直接说你的约束，我帮你当场压实成可开工蓝图。</p>'}
-
-      <div class="capsule-row">
-        ${COPY.refineCapsules.map((c) => `
-          <button type="button" class="capsule" data-action="refine-capsule" data-id="${esc(card.id)}" data-key="${esc(c.key)}">${esc(c.label)}</button>
-        `).join('')}
-      </div>
-
-      <form class="refine-form" data-action="refine-submit" data-id="${esc(card.id)}">
-        <input class="input" name="msg" placeholder="例如：去掉后端，只留纯前端和 1 个真样本" required>
-        <button class="btn primary sm" type="submit">过一招</button>
-      </form>
-
-      <div class="card-top">
-        <button type="button" class="btn ghost sm" data-action="toggle-refine" data-id="${esc(card.id)}">先收起</button>
-        <button type="button" class="btn gold sm" data-action="forge-blueprint" data-id="${esc(card.id)}">定稿 · 锻造蓝图金卡</button>
-      </div>
-    </div>
-  `;
-}
-
-function renderCard(card, state) {
-  const isBlueprint = card.tier === 'blueprint';
+function renderDeckCard(card, state, deck) {
+  const isFixed = card.tier === 'blueprint';
   const patch = card.draftPatch;
   const effectiveYours = card.blueprint?.coreBet || patch?.yours || card.yours;
   const effectiveCost = patch?.cost || card.cost;
-  const effectiveSteps = card.blueprint?.steps || patch?.test?.steps || card.test.steps;
-  const effectivePass = card.blueprint?.passLine || patch?.test?.pass || card.test.pass;
-  const effectiveStop = card.blueprint?.stopLine || patch?.test?.stop || card.test.stop;
-
-  const isJustForged = state.ui?.justForgedId === card.id;
+  const effectiveSteps = card.blueprint?.steps || patch?.test?.steps || card.test?.steps || [];
+  const effectivePass = card.blueprint?.passLine || patch?.test?.pass || card.test?.pass || '';
+  const effectiveStop = card.blueprint?.stopLine || patch?.test?.stop || card.test?.stop || '';
   const energy = computeEnergySummary(state);
+  const launchTargetId = state.settings?.defaultLaunchTarget || 'claude-code';
+  const launchTargetName = COPY.launchTargets.find((x) => x.id === launchTargetId)?.name || 'Claude Code';
+  const isRefining = state.ui?.todayRefineId === card.id;
+
+  const wildBanner = card.slot === 'wild' ? `
+    <div class="wild-intro">
+      <span>${deck.coreAllDecided ? '三张拍完了。还有一张野的，不算数，看看就好。' : '多给你一张野的，不算在每天 3 张里，看看就好。'}</span>
+      <button type="button" class="wild-skip-btn" data-action="skip-wild">${deck.coreAllDecided ? '不看了' : '回到前面'}</button>
+    </div>
+  ` : '';
+
+  if (card.decision) {
+    const reasons = COPY.decisionReasons[card.decision] || COPY.passReasons;
+    return `
+      ${wildBanner}
+      <article class="today-card is-decided" data-card-id="${esc(card.id)}">
+        <div class="stamp ${state.ui?.freshStampId === card.id ? 'stamp-in' : ''}" role="img" aria-label="已拍板：${esc(COPY.decisionLabel[card.decision])}">
+          ${esc(COPY.decisionMark[card.decision] || '')}
+        </div>
+        <div class="today-card-meta">
+          <span>${esc(cardMetaLabel(card))}</span>
+          <span class="meta-sep">·</span>
+          <span>已拍板：${esc(COPY.decisionLabel[card.decision])}</span>
+        </div>
+        <h2 class="today-card-title">${esc(card.title)}</h2>
+        <p class="today-after">${esc(afterDecisionText(card))}</p>
+        ${card.reason ? `
+          <p class="today-reason-saved">你的理由：${esc(card.reason)}</p>
+        ` : `
+          <div class="today-reasons">
+            <span class="today-reasons-label">留一句理由（可以跳过）</span>
+            <div class="today-reason-chips">
+              ${reasons.map((r) => `
+                <button type="button" class="reason-chip" data-action="set-reason" data-id="${esc(card.id)}" data-reason="${esc(r)}">${esc(r)}</button>
+              `).join('')}
+            </div>
+          </div>
+        `}
+        <div class="today-decided-foot">
+          <button type="button" class="today-link-btn" data-action="undo-decide" data-id="${esc(card.id)}">改主意</button>
+        </div>
+      </article>
+    `;
+  }
 
   return `
-    <article class="op-card ${isBlueprint ? 'is-blueprint' : ''} ${isJustForged ? 'just-forged' : ''} ${card.decision ? 'is-decided' : ''}" data-card-id="${esc(card.id)}">
-      <div class="card-top">
-        <div class="card-badges">
-          <span class="pill">${esc(card.goal)}</span>
-          <span class="pill ${card.ambitionType === 'avoid' ? 'warn' : card.ambitionType === 'wildcard' ? 'accent' : ''}">${esc(COPY.ambitionLabel[card.ambitionType] || card.ambitionType)}</span>
-          ${card.flag ? `<span class="pill">${esc(card.flag)}</span>` : ''}
-        </div>
-        ${isBlueprint ? `<span class="bp-serial">BLUEPRINT ${esc(card.serial)}</span>` : `<span class="faint mono" style="font-size:12px;">${esc(effectiveCost)}</span>`}
+    ${wildBanner}
+    <article class="today-card ${isFixed ? 'is-fixed' : ''} ${isRefining ? 'is-refining' : ''}" data-card-id="${esc(card.id)}">
+      <div class="today-card-meta">
+        <span>${esc(cardMetaLabel(card))}</span>
+        ${isFixed ? '<span class="meta-sep">·</span><span class="meta-fixed">已定稿</span>' : ''}
       </div>
 
-      <h3 class="card-title">${esc(card.title)}</h3>
-      <p class="card-hook">${esc(card.hook)}</p>
+      <h2 class="today-card-title">${esc(card.title)}</h2>
+      <p class="today-card-hook"><span class="today-hook-pre">因为</span> ${esc(card.hook)}</p>
 
-      <div class="card-quick-strip">
-        <div><span class="faint">造物配方：</span>${(card.recipe?.tools || []).map((t) => esc(t.name)).join(' + ')}</div>
-        <div><span class="faint">你的版本：</span><span class="${patch?.yours ? 'diff-mark' : ''}">${esc(effectiveYours)}</span></div>
-      </div>
-
-      ${isBlueprint && card.blueprint ? `
-        <div class="blueprint-spec">
-          <div class="card-top">
-            <strong style="color:var(--bp-gold);font-size:13px;">已定稿行动蓝图（锁定 Spec）</strong>
-            <span class="mono faint" style="font-size:11.5px;">MVP 边界已锁定 · 可直接装填发射</span>
-          </div>
-          <div class="bp-grid">
-            <div class="bp-cell">
-              <h5>核心赌注 & MVP 边界</h5>
-              <div>${esc(card.blueprint.coreBet)}</div>
-              <div class="faint" style="margin-top:4px;">边界：${(card.blueprint.mvpScope || []).map(esc).join('；')}</div>
-            </div>
-            <div class="bp-cell">
-              <h5>赢与停红线</h5>
-              <div><strong>成立：</strong>${esc(effectivePass)}</div>
-              <div class="muted" style="margin-top:4px;"><strong>止损：</strong>${esc(effectiveStop)}</div>
-            </div>
-          </div>
+      <dl class="today-facts">
+        <div class="today-fact-row">
+          <dt>要投入</dt>
+          <dd class="${patch?.cost ? 'diff-mark' : ''}">${esc(effectiveCost)}</dd>
         </div>
-      ` : ''}
-
-      <div class="suggest-line">
-        <div class="suggest-text">
-          小念建议：<strong>${esc(COPY.decisionLabel[card.suggest])}</strong>
-          ${energy.isFull && card.suggest === 'try' ? '（当前主力槽位已满，可先在跟进结算）' : ''}
-          — ${esc(card.suggestWhy)}
+        <div class="today-fact-row">
+          <dt>怎么算成</dt>
+          <dd class="${patch?.test?.pass ? 'diff-mark' : ''}">${esc(effectivePass)}</dd>
         </div>
-        <button type="button" class="btn ghost sm" data-action="toggle-expand" data-id="${esc(card.id)}">
-          ${card.expanded ? '收起依据' : '看 6 段依据与配方'}
+        <div class="today-fact-row">
+          <dt>它的建议</dt>
+          <dd>
+            <strong>${esc(COPY.decisionLabel[card.suggest])}</strong>
+            <span class="faint"> — </span>${esc(card.suggestWhy)}${energy.isFull && card.suggest === 'try' ? '（这周在试的已经满了）' : ''}
+          </dd>
+        </div>
+      </dl>
+
+      <div class="today-layer-toggles">
+        <button type="button" class="layer-toggle ${card.openSection === 'how' ? 'active' : ''}"
+          data-action="toggle-how" data-id="${esc(card.id)}" aria-expanded="${card.openSection === 'how'}">
+          怎么做 ${card.openSection === 'how' ? '▴' : '▾'}
+        </button>
+        <button type="button" class="layer-toggle ${card.openSection === 'why' ? 'active' : ''}"
+          data-action="toggle-why" data-id="${esc(card.id)}" aria-expanded="${card.openSection === 'why'}">
+          为什么这么说 ${card.openSection === 'why' ? '▴' : '▾'}
         </button>
       </div>
 
-      ${card.expanded ? `
-        <div class="card-detail">
-          <div class="detail-sec">
-            <h4>1. 发生了什么（可核对出处）</h4>
-            ${card.signals.map((s) => `
-              <div class="sig-row">
-                <span><span class="pill" style="margin-right:6px;">${esc(s.src)}</span>${esc(s.title)} <span class="faint">(${esc(s.when)})</span></span>
-                <a class="sig-link" href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer">原文 ↗</a>
+      ${card.openSection === 'how' ? `
+        <div class="today-detail">
+          <section class="today-detail-sec">
+            <h4>你可以这样做</h4>
+            <p class="${patch?.yours ? 'diff-mark' : ''}">${esc(effectiveYours)}</p>
+          </section>
+          <section class="today-detail-sec">
+            <h4>步骤</h4>
+            <ol class="today-steps">${effectiveSteps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+            <div class="today-lines">
+              <div><strong>算成立：</strong>${esc(effectivePass)}</div>
+              <div class="muted"><strong>止损线：</strong>${esc(effectiveStop)}</div>
+            </div>
+          </section>
+          ${card.cheaper ? `
+            <section class="today-detail-sec">
+              <h4>更省的做法</h4>
+              <p>${esc(card.cheaper)}</p>
+            </section>
+          ` : ''}
+          ${card.recipe ? `
+            <section class="today-detail-sec">
+              <h4>他是怎么做到的</h4>
+              ${renderHowHeDidIt(card.recipe)}
+            </section>
+          ` : ''}
+        </div>
+      ` : ''}
+
+      ${card.openSection === 'why' ? `
+        <div class="today-detail">
+          <section class="today-detail-sec">
+            <h4>发生了什么</h4>
+            <ul class="today-signals">
+              ${(card.signals || []).map((s) => `
+                <li>
+                  <span class="today-sig-src">${esc(s.src)}</span>
+                  ${safeUrl(s.url) !== '#'
+                    ? `<a class="today-sig-link" href="${esc(safeUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title)} ↗</a>`
+                    : `<span>${esc(s.title)}</span>`}
+                  <span class="faint">${esc(s.when)}</span>
+                </li>
+              `).join('')}
+            </ul>
+          </section>
+          <section class="today-detail-sec">
+            <h4>什么变得可能了</h4>
+            <p>${esc(card.shift)}</p>
+          </section>
+          <section class="today-detail-sec">
+            <h4>为什么是你</h4>
+            <ul class="today-bullets">${(card.fit || []).map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
+          </section>
+          <section class="today-detail-sec">
+            <h4>反方意见</h4>
+            <ul class="today-bullets">${(card.against || []).map((a) => `<li>${esc(a)}</li>`).join('')}</ul>
+          </section>
+        </div>
+      ` : ''}
+
+      <div class="today-card-foot">
+        <div class="today-verdicts" role="group" aria-label="拍板">
+          ${['try', 'wait', 'pass'].map((v) => `
+            <button type="button" class="btn ${card.suggest === v ? 'primary' : ''}" data-action="decide" data-id="${esc(card.id)}" data-v="${v}">
+              ${esc(COPY.decisionLabel[v])}
+            </button>
+          `).join('')}
+        </div>
+        ${!isFixed ? `
+          <button type="button" class="today-link-btn" data-action="open-today-refine" data-id="${esc(card.id)}">改一改</button>
+        ` : `
+          <button type="button" class="today-link-btn is-accent" data-action="open-launch" data-id="${esc(card.id)}">交给 ${esc(launchTargetName)} 开工</button>
+        `}
+      </div>
+    </article>
+  `;
+}
+
+function renderClosingSlide(state, deck) {
+  const t = state.today;
+  const elapsedText = formatDuration((t.finishedAt || Date.now()) - t.seenAt);
+  const pendingBacklog = (t.backlogCards || []).filter((b) => !b.decision).length;
+  return `
+    <article class="today-card today-closing-card">
+      <div class="today-card-meta">今日拍板完成</div>
+      <h2 class="today-card-title">${esc(COPY.closingBanner(deck.coreCards.length, elapsedText))}</h2>
+      <p class="today-card-hook">所有决定已同步进「跟进」，点上方圆点可以随时回去改主意。</p>
+      <div class="today-closing-actions">
+        <a class="btn primary" href="#/follow">去看跟进 →</a>
+      </div>
+
+      ${(t.backlogCards || []).length ? `
+        <div class="today-backlog">
+          <div class="today-backlog-head">
+            <strong>前几天没拍的（${pendingBacklog} 件）</strong>
+            <span class="faint">过了三天就不再拿出来</span>
+          </div>
+          <div class="today-backlog-list">
+            ${t.backlogCards.map((b) => `
+              <div class="today-backlog-row">
+                <div class="today-backlog-info">
+                  <div class="today-backlog-meta">${esc(b.day)} · ${esc(b.goal)}</div>
+                  <div class="today-backlog-title">${esc(b.title)}</div>
+                  <div class="today-backlog-hook">${esc(b.hook)}</div>
+                </div>
+                <div class="today-backlog-actions">
+                  ${b.decision ? `<span class="today-backlog-done">已选：${esc(COPY.decisionLabel[b.decision])}</span>` : `
+                    <button class="btn sm" type="button" data-action="backlog-decide" data-id="${esc(b.id)}" data-v="try">试一下</button>
+                    <button class="btn sm" type="button" data-action="backlog-decide" data-id="${esc(b.id)}" data-v="wait">再等等</button>
+                    <button class="btn ghost sm" type="button" data-action="backlog-decide" data-id="${esc(b.id)}" data-v="pass">不做</button>
+                  `}
+                </div>
               </div>
             `).join('')}
           </div>
-
-          <div class="detail-sec">
-            <h4>2. 客观造物配方</h4>
-            ${renderRecipeBox(card.recipe)}
-          </div>
-
-          <div class="detail-sec">
-            <h4>3. 什么变得可能了</h4>
-            <p class="muted">${esc(card.shift)}</p>
-          </div>
-
-          <div class="detail-sec">
-            <h4>4. ${esc(card.yoursTitle)} & ${esc(card.fitTitle)}</h4>
-            <p class="${patch?.yours ? 'diff-mark' : ''}" style="margin-bottom:8px;">${esc(effectiveYours)}</p>
-            <ul class="detail-list">${card.fit.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
-          </div>
-
-          <div class="detail-sec">
-            <h4>5. 最便宜的验证（${card.test.days} 天窗口）</h4>
-            <ol class="detail-list">${effectiveSteps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
-            <p style="margin-top:8px;font-size:13px;"><strong>成立标准：</strong>${esc(effectivePass)}</p>
-            <p class="muted" style="font-size:13px;"><strong>止损线：</strong>${esc(effectiveStop)}</p>
-          </div>
-
-          <div class="detail-sec">
-            <h4>6. 反方意见与边界</h4>
-            <ul class="detail-list">${card.against.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>
-          </div>
         </div>
       ` : ''}
+    </article>
+  `;
+}
 
-      <div class="card-actions">
-        <div class="decision-group">
-          ${['try', 'wait', 'pass'].map((v) => {
-            const active = card.decision === v;
-            const isSuggest = !card.decision && card.suggest === v;
-            return `
-              <button type="button" class="btn sm ${active || isSuggest ? 'primary' : ''}"
-                data-action="decide" data-id="${esc(card.id)}" data-v="${v}">
-                ${active ? '✓ ' : ''}${esc(COPY.decisionLabel[v])}
-              </button>
-            `;
-          }).join('')}
-          ${card.decision ? `<button type="button" class="btn ghost sm" data-action="undo-decide" data-id="${esc(card.id)}">改主意</button>` : ''}
+export function renderDueModal(due) {
+  if (!due) return '';
+  return `
+    <div class="backdrop light" data-action="close-modal-backdrop">
+      <div class="modal me-cond-modal" role="dialog" aria-modal="true" aria-label="试做到期确认">
+        <div class="me-detail-head">
+          <strong class="me-detail-title">试了 ${due.day} 天，结果怎样？</strong>
+          <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+        </div>
+        <div class="me-detail-body">
+          <div class="due-modal-title">《${esc(due.title)}》</div>
+          <dl class="today-facts">
+            <div class="today-fact-row"><dt>成立标准</dt><dd>${esc(due.pass)}</dd></div>
+            <div class="today-fact-row"><dt>止损线</dt><dd>${esc(due.stop)}</dd></div>
+          </dl>
+          <div class="due-modal-actions">
+            <button class="btn primary sm" type="button" data-action="resolve-due" data-id="${esc(due.id)}" data-r="win">成了，继续做</button>
+            <button class="btn sm" type="button" data-action="resolve-due" data-id="${esc(due.id)}" data-r="pivot">再试几天</button>
+            <button class="btn ghost sm" type="button" data-action="resolve-due" data-id="${esc(due.id)}" data-r="stop">没成，停掉</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderTodayRefinePane(state) {
+  if (state.ui?.route !== 'today' || !state.ui?.todayRefineId) return '';
+  const card = (state.today?.cards || []).find((c) => c.id === state.ui.todayRefineId);
+  if (!card) return '';
+  const patch = card.draftPatch;
+  const previewYours = patch?.yours || card.yours;
+  const previewCost = patch?.cost || card.cost;
+  const previewSteps = patch?.test?.steps || card.test?.steps || [];
+
+  return `
+    <div class="chat-inner">
+      <div class="chat-head">
+        <button type="button" class="chat-back-btn" data-action="close-today-refine" aria-label="返回">← 返回</button>
+        <div class="chat-title-group">
+          <span class="chat-avatar" aria-hidden="true">念</span>
+          <div style="min-width:0;">
+            <strong class="chat-title">改一改</strong>
+            <div class="chat-subtitle today-refine-sub">${esc(card.title)}</div>
+          </div>
+        </div>
+        <button type="button" class="chat-close-btn" data-action="close-today-refine" aria-label="关闭分栏">×</button>
+      </div>
+
+      <div class="chat-body" id="chat-scroll">
+        <div class="chat-preview-card">
+          <div class="chat-preview-head">
+            <strong>改完的样子</strong>
+            ${card.tier === 'blueprint' ? '<span class="chat-saved-tag">已定稿 ✓</span>' : ''}
+          </div>
+          <div class="chat-preview-block">
+            <div class="chat-preview-k">版本</div>
+            <div class="chat-preview-v ${patch?.yours ? 'diff-mark' : ''}">${esc(previewYours)}</div>
+          </div>
+          <div class="chat-preview-block">
+            <div class="chat-preview-k">投入</div>
+            <div class="chat-preview-v ${patch?.cost ? 'diff-mark' : ''}">${esc(previewCost)}</div>
+          </div>
+          <div class="chat-preview-block">
+            <div class="chat-preview-k">步骤</div>
+            <div class="chat-preview-v ${patch?.test?.steps ? 'diff-mark' : ''}">${previewSteps.length} 步（${esc(previewSteps[0] || '')} …）</div>
+          </div>
         </div>
 
-        <div class="craft-group">
-          ${!isBlueprint ? `
-            <button type="button" class="btn sm" data-action="toggle-refine" data-id="${esc(card.id)}">
-              ${card.refineOpen ? '收起过两招' : '过两招 / 打磨蓝图'}
-            </button>
-          ` : `
-            <button type="button" class="btn gold sm" data-action="open-launch" data-id="${esc(card.id)}">
-              装填发射给外部 Agent
-            </button>
-          `}
+        ${card.refineMessages?.length ? card.refineMessages.map((m) => `
+          <div class="chat-row ${m.role === 'user' ? 'user' : 'assistant'}">
+            <div class="chat-bubble ${m.role === 'user' ? 'user' : 'assistant'}">${esc(m.content)}</div>
+          </div>
+        `).join('') : `
+          <div class="chat-row assistant">
+            <div class="chat-bubble assistant">点一个快捷切口，或者直接告诉我想怎么调，我帮你压实成能动手的样子。</div>
+          </div>
+        `}
+
+        <div class="today-refine-capsules">
+          ${COPY.refineCapsules.map((c) => `
+            <button type="button" class="chat-opt-btn" data-action="refine-capsule" data-id="${esc(card.id)}" data-key="${esc(c.key)}">${esc(c.label)}</button>
+          `).join('')}
         </div>
       </div>
 
-      ${card.decision === 'pass' ? `
-        <div class="reason-bar">
-          <div>
-            <span>${esc(COPY.passComfort)}</span>
-            ${card.reason ? `<span class="pill accent" style="margin-left:6px;">理由：${esc(card.reason)}</span>` : ''}
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${COPY.passReasons.map((r) => `
-              <button type="button" class="capsule" data-action="set-reason" data-id="${esc(card.id)}" data-reason="${esc(r)}">${esc(r)}</button>
-            `).join('')}
-          </div>
+      <div class="chat-foot today-refine-foot">
+        <form class="chat-input-wrap" data-action="refine-submit" data-id="${esc(card.id)}">
+          <input class="chat-input" name="msg" placeholder="例如：去掉后端，只留纯前端和 1 个样本" autocomplete="off" required>
+          <button class="btn primary sm" type="submit" style="border-radius:99px;">发送</button>
+        </form>
+        <div class="today-refine-actions">
+          <button type="button" class="btn primary sm" data-action="forge-blueprint" data-id="${esc(card.id)}">就这么定</button>
+          <button type="button" class="btn ghost sm" data-action="close-today-refine">收起</button>
         </div>
-      ` : ''}
-
-      ${card.refineOpen && !isBlueprint ? renderRefinePanel(card) : ''}
-    </article>
+      </div>
+    </div>
   `;
 }
 
 export function renderTodayView(state) {
   const t = state.today;
-  const energy = computeEnergySummary(state);
-  const activeCards = t.cards;
-  const decidedCount = activeCards.filter((c) => Boolean(c.decision)).length;
-  const allDone = activeCards.length > 0 && decidedCount === activeCards.length;
-  const dueList = t.dueTrials.filter((d) => !d.resolved);
-  const awakenedList = t.awakenedWaits.filter((a) => !a.resolved);
+  const deck = getTodayDeck(state);
+  const dueList = (t.dueTrials || []).filter((d) => !d.resolved);
+  const mainCount = deck.mainCards.length;
+  const awakenCount = deck.awakenCards.length;
+
+  let lead = '';
+  let sub = '';
+  if (!deck.ordered.length) {
+    lead = `今天替你看了 ${t.scannedCount} 条，还没写成卡。`;
+    sub = `${esc(COPY.emptyToday(t.scannedCount))} <a class="today-inline-link" href="#/signals">去看信号漏斗</a>`;
+  } else if (deck.coreAllDecided) {
+    lead = `今天的 ${deck.coreCards.length} 件事拍完了。`;
+    sub = `用时 ${formatDuration((t.finishedAt || Date.now()) - t.seenAt)}。${deck.wildCards.length ? '还有一张额外的野卡，看看就好。' : '<a class="today-inline-link" href="#/follow">去看跟进</a>'}`;
+  } else {
+    lead = mainCount > 0
+      ? `今天替你看了 ${t.scannedCount} 条，<br>值得你拍板的有 <span class="today-accent">${mainCount}</span> 件。`
+      : `今天替你看了 ${t.scannedCount} 条，没有新的主卡。`;
+    const awakenNote = awakenCount > 0
+      ? `<span class="today-sub-awaken">另外，你等的${awakenCount === 1 ? '一件事' : ` ${awakenCount} 件事`}有动静了。</span>`
+      : '';
+    sub = `其余的都替你略过了。<a class="today-inline-link" href="#/signals">看它是怎么筛的</a>${awakenNote}`;
+  }
+
+  const slides = deck.slides;
+  const idx = Math.max(0, Math.min(state.ui?.todayIndex || 0, Math.max(0, slides.length - 1)));
+  const currentSlide = slides[idx];
+  const dir = state.ui?.todayDir;
+  const slideAnimClass = dir === 'next' ? 'slide-in-right' : dir === 'prev' ? 'slide-in-left' : '';
 
   return `
-    <div class="page-head">
-      <div>
-        <h1 class="page-title">今日</h1>
-        <p class="page-sub">
-          ${esc(t.day)} · 替你看了 <span class="mono">${t.scannedCount}</span> 条信号，值得你出手的念头有 <span class="mono">${activeCards.length}</span> 个（每天最多 3 张）
-        </p>
-      </div>
-      <div style="display:flex;gap:8px;align-items:center;">
-        <span class="pill ${energy.isFull ? 'warn' : 'accent'}">
-          主力槽位 <span class="mono">${energy.usedSlots}/${energy.maxSlots}</span> · 本周余 <span class="mono">${energy.remainingHours}h</span>
-        </span>
-      </div>
-    </div>
+    <div class="today-page">
+      <header class="today-head">
+        <p class="today-eyebrow">${esc(formatTodayDate(t.day))}</p>
+        <h1 class="today-lead">${lead}</h1>
+        <p class="today-sub">${sub}</p>
+      </header>
 
-    ${(dueList.length || awakenedList.length) ? `
-      <section class="priority-stack" aria-label="到期验收与觉醒提醒">
-        ${dueList.map((d) => `
-          <div class="alert-card due">
-            <div>
-              <span class="pill warn">在试到期验收 · 第 ${d.day}/${d.total} 天</span>
-              <div class="alert-title">${esc(d.title)}</div>
-              <div class="alert-meta">成立标准：${esc(d.pass)} ｜ 止损线：${esc(d.stop)}</div>
-            </div>
-            <div class="alert-actions">
-              <button class="btn primary sm" type="button" data-action="resolve-due" data-id="${esc(d.id)}" data-r="win">成了，继续加注</button>
-              <button class="btn sm" type="button" data-action="resolve-due" data-id="${esc(d.id)}" data-r="pivot">转向调整</button>
-              <button class="btn ghost sm" type="button" data-action="resolve-due" data-id="${esc(d.id)}" data-r="stop">安全止损</button>
-            </div>
-          </div>
-        `).join('')}
-
-        ${awakenedList.map((a) => `
-          <div class="alert-card awakened">
-            <div>
-              <span class="pill live"><span class="live-dot"></span>蓄能条件补齐 · 念头觉醒</span>
-              <div class="alert-title">${esc(a.title)}（你已守候 ${a.sinceDays} 天）</div>
-              <div class="alert-meta">新补齐依据：${esc(a.triggerReason)}</div>
-            </div>
-            <div class="alert-actions">
-              <button class="btn primary sm" type="button" data-action="accept-awakened" data-id="${esc(a.id)}">接住，放入在试</button>
-              <button class="btn ghost sm" type="button" data-action="snooze-awakened" data-id="${esc(a.id)}">再养一周</button>
-            </div>
-          </div>
-        `).join('')}
-      </section>
-    ` : ''}
-
-    ${allDone ? `
-      <div class="closing-banner">
-        <div>
-          <strong>${esc(COPY.closingBanner(activeCards.length, formatDuration((t.finishedAt || Date.now()) - t.seenAt)))}</strong>
-          <p class="muted" style="font-size:12.5px;margin-top:3px;">所有决定已同步进「跟进」与教学事件记录，可随时改主意。</p>
+      ${dueList.length ? `
+        <div class="due-lines" aria-label="到期的在试">
+          ${dueList.map((d) => `
+            <button type="button" class="due-line" data-action="open-due" data-id="${esc(d.id)}">
+              <span class="due-line-dot" aria-hidden="true"></span>
+              <span class="due-line-text">《${esc(d.title)}》试了 ${d.day} 天，结果怎样？</span>
+              <span class="due-line-arrow" aria-hidden="true">→</span>
+            </button>
+          `).join('')}
         </div>
-        <a class="btn sm" href="#/follow">去跟进看看 →</a>
-      </div>
-    ` : ''}
+      ` : ''}
 
-    <section class="cards-stack" aria-label="今日机会卡">
-      ${activeCards.length ? activeCards.map((c) => renderCard(c, state)).join('') : `
-        <div class="panel">
+      ${slides.length ? `
+        <section class="today-deck" aria-label="今日卡片">
+          <div class="deck-dots" role="tablist" aria-label="卡片进度">
+            ${slides.map((s, i) => {
+              if (s.type === 'closing') {
+                return `<button type="button" class="deck-dot is-closing ${i === idx ? 'is-current' : ''}" data-action="today-goto" data-index="${i}" aria-label="收尾页" aria-selected="${i === idx}"></button>`;
+              }
+              const slotClass = s.card.slot === 'awaken' ? 'is-awaken' : s.card.slot === 'wild' ? 'is-wild' : 'is-main';
+              const decidedClass = s.card.decision ? 'is-decided' : '';
+              return `<button type="button" class="deck-dot ${slotClass} ${decidedClass} ${i === idx ? 'is-current' : ''}" data-action="today-goto" data-index="${i}" aria-label="第 ${i + 1} 张：${esc(s.card.title)}" aria-selected="${i === idx}"></button>`;
+            }).join('')}
+          </div>
+
+          <div class="deck-stage">
+            <button type="button" class="deck-nav prev" data-action="today-prev" ${idx <= 0 ? 'disabled' : ''} aria-label="上一张">‹</button>
+            <div class="deck-viewport ${slideAnimClass}">
+              ${currentSlide.type === 'closing' ? renderClosingSlide(state, deck) : renderDeckCard(currentSlide.card, state, deck)}
+            </div>
+            <button type="button" class="deck-nav next" data-action="today-next" ${idx >= slides.length - 1 ? 'disabled' : ''} aria-label="下一张">›</button>
+          </div>
+
+          ${slides.length > 1 ? '<p class="mobile-swipe-hint">左右滑动翻页 · 点击上方按钮拍板</p>' : ''}
+        </section>
+      ` : `
+        <div class="today-card">
           <p>${esc(COPY.emptyToday(t.scannedCount))}</p>
-          <div><a class="btn sm" href="#/signals">查看信号漏斗</a></div>
+          <div style="margin-top:12px;"><a class="btn sm" href="#/signals">查看信号漏斗</a></div>
         </div>
       `}
-    </section>
-
-    ${t.backlogCards.length ? `
-      <section class="panel" aria-label="3 天内未拍卡片">
-        <div class="card-top">
-          <strong>前几天还没拍的（保留 3 天）</strong>
-          <span class="faint" style="font-size:12px;">到期前随时可拍</span>
-        </div>
-        ${t.backlogCards.map((b) => `
-          <div class="row-item">
-            <div>
-              <span class="pill" style="margin-right:6px;">${esc(b.day)} · ${esc(b.goal)}</span>
-              <strong>${esc(b.title)}</strong>
-              <div class="muted" style="font-size:12.5px;margin-top:3px;">${esc(b.hook)}</div>
-            </div>
-            <div style="display:flex;gap:6px;">
-              ${b.decision ? `<span class="pill accent">已选：${esc(COPY.decisionLabel[b.decision])}</span>` : `
-                <button class="btn sm" type="button" data-action="backlog-decide" data-id="${esc(b.id)}" data-v="try">试一下</button>
-                <button class="btn sm" type="button" data-action="backlog-decide" data-id="${esc(b.id)}" data-v="wait">再等等</button>
-                <button class="btn ghost sm" type="button" data-action="backlog-decide" data-id="${esc(b.id)}" data-v="pass">不做</button>
-              `}
-            </div>
-          </div>
-        `).join('')}
-      </section>
-    ` : ''}
+    </div>
   `;
 }
 

@@ -1,16 +1,33 @@
 import { COPY } from './copy.js';
 import { createSeedState } from './seed.js';
 import { buildLaunchArtifacts, downloadTextFile, renderBlueprintShareDataUrl } from './share-card.js';
-import { computeEnergySummary, esc, renderFollowView, renderMeChatPane, renderMeView, renderSignalsView, renderTodayView, safeUrl } from './views.js';
+import {
+  computeEnergySummary,
+  esc,
+  getTodayDeck,
+  renderDueModal,
+  renderFollowView,
+  renderMeChatPane,
+  renderMeView,
+  renderSignalsView,
+  renderTodayRefinePane,
+  renderTodayView,
+  safeUrl,
+} from './views.js';
 
-const STORAGE_KEY = 'nian_v2_proto_state_v3';
+const STORAGE_KEY = 'nian_v2_proto_state_v4';
 
 function loadState() {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed?.me?.dimensions && parsed?.signals?.shifts?.[0]?.evidence && parsed?.signals?.items?.[0]?.excerpt) {
+      if (
+        parsed?.me?.dimensions
+        && parsed?.signals?.shifts?.[0]?.evidence
+        && parsed?.signals?.items?.[0]?.excerpt
+        && parsed?.today?.cards?.[0]?.slot
+      ) {
         return parsed;
       }
     }
@@ -18,6 +35,12 @@ function loadState() {
   const seed = createSeedState();
   seed.ui = {
     route: 'today',
+    todayIndex: 0,
+    todayRefineId: null,
+    todayDir: null,
+    wildSkipped: false,
+    wildForceOpen: false,
+    freshStampId: null,
     followTab: 'trials',
     signalTab: 'shifts',
     shiftFilter: 'all',
@@ -66,7 +89,9 @@ const ICONS = {
 
 function renderNav() {
   const route = state.ui.route || 'today';
-  const pendingCount = state.today.cards.filter((c) => !c.decision).length;
+  const deck = getTodayDeck(state);
+  const pendingCount = deck.coreCards.filter((c) => !c.decision).length
+    + (deck.coreAllDecided ? deck.wildCards.filter((c) => !c.decision).length : 0);
   const activeTrials = state.follow.trials.filter((t) => !t.result).length;
   const badges = { today: pendingCount || '', follow: activeTrials || '', signals: '', me: '' };
 
@@ -117,10 +142,18 @@ function renderModal() {
     return;
   }
 
+  if (m.type === 'due') {
+    const d = (state.today.dueTrials || []).find((x) => x.id === m.id);
+    if (!d) { root.innerHTML = ''; return; }
+    root.innerHTML = renderDueModal(d);
+    return;
+  }
+
   if (m.type === 'morning') {
     const due = state.today.dueTrials.filter((d) => !d.resolved).length;
-    const aw = state.today.awakenedWaits.filter((a) => !a.resolved).length;
-    const text = COPY.morningMessage(state.today.scannedCount, state.today.cards.length, due, aw);
+    const mainCount = state.today.cards.filter((c) => (c.slot || 'main') === 'main').length;
+    const aw = state.today.cards.filter((c) => c.slot === 'awaken').length;
+    const text = COPY.morningMessage(state.today.scannedCount, mainCount, due, aw);
     root.innerHTML = `
       <div class="backdrop" data-action="close-modal-backdrop">
         <div class="modal narrow" role="dialog" aria-modal="true" aria-label="晨间推送预览">
@@ -130,7 +163,7 @@ function renderModal() {
             <div class="morning-card">
               <div class="card-top"><strong>小念 Nian</strong><span class="faint" style="font-size:12px;">微信推送 · 刚刚</span></div>
               <p>${esc(text)}</p>
-              <span class="faint" style="font-size:12px;">无够格事项且无到期/觉醒时不推送、不打扰。</span>
+              <span class="faint" style="font-size:12px;">没有新主卡、叫醒或到期试做时不推送、不打扰。</span>
             </div>
           </div>
           <div class="modal-foot">
@@ -147,15 +180,15 @@ function renderModal() {
     const target = m.target || state.settings.defaultLaunchTarget || 'claude-code';
     const art = buildLaunchArtifacts(card, target);
     const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-    const shareUrl = target === 'bundle' ? renderBlueprintShareDataUrl(card, COPY.ambitionLabel[card.ambitionType], isDark) : '';
+    const shareUrl = target === 'bundle' ? renderBlueprintShareDataUrl(card, card.goal || '已定稿方案', isDark) : '';
 
     root.innerHTML = `
       <div class="backdrop" data-action="close-modal-backdrop">
-        <div class="modal wide" role="dialog" aria-modal="true" aria-label="装填发射">
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="交给外部工具开工">
           <div class="modal-head">
             <div>
-              <span class="bp-serial">${esc(card.serial || '#NIAN-DRAFT')}</span>
-              <strong style="margin-left:8px;">装填发射给外部 Agent</strong>
+              <strong>交给外部工具开工</strong>
+              <span class="faint" style="margin-left:8px;font-size:12.5px;">${esc(card.title)}</span>
             </div>
             <button class="btn ghost sm" type="button" data-action="close-modal">关闭</button>
           </div>
@@ -171,8 +204,8 @@ function renderModal() {
 
             ${target === 'bundle' ? `
               <div class="share-preview">
-                <img src="${shareUrl}" alt="蓝图金卡分享长图预览">
-                <a class="btn gold sm" href="${shareUrl}" download="${esc((card.serial || 'nian').replace('#', ''))}-blueprint.png">保存高清蓝图 PNG</a>
+                <img src="${shareUrl}" alt="分享长图预览">
+                <a class="btn gold sm" href="${shareUrl}" download="${esc((card.serial || 'nian').replace('#', ''))}-plan.png">保存分享长图 PNG</a>
               </div>
             ` : `
               <div>
@@ -188,8 +221,8 @@ function renderModal() {
             `}
           </div>
           <div class="modal-foot">
-            <button class="btn ghost" type="button" data-action="close-modal">先不发射</button>
-            <button class="btn gold" type="button" data-action="confirm-launch" data-id="${esc(card.id)}" data-target="${esc(target)}">确认发射 → 飞入「在试」槽位</button>
+            <button class="btn ghost" type="button" data-action="close-modal">先不开工</button>
+            <button class="btn primary" type="button" data-action="confirm-launch" data-id="${esc(card.id)}" data-target="${esc(target)}">确认，开始试</button>
           </div>
         </div>
       </div>
@@ -787,7 +820,7 @@ function applyRefineRound(card, key, customText) {
       yours: '做成一个开箱即用的单文件规则模板 + 2 分钟对照演示，既解决当下需求又沉淀公开作品。',
     };
   } else {
-    reply = `已按「${userText}」重配分工：用你手头最顺手的 Claude Code 做脚手架，删掉额外订阅成本，建议现在即可定稿锻造。`;
+    reply = `已按「${userText}」重配分工：用你手头最顺手的 Claude Code 做脚手架，删掉额外订阅成本，觉得差不多就可以点「就这么定」了。`;
     patch = { ...patch, cost: '2~4 小时 · 现有订阅 ¥0' };
   }
 
@@ -1060,6 +1093,29 @@ function advanceMeChat(userText) {
   render();
 }
 
+let todayAdvanceTimer = null;
+
+function clearTodayAutoAdvance() {
+  if (todayAdvanceTimer) {
+    clearTimeout(todayAdvanceTimer);
+    todayAdvanceTimer = null;
+  }
+}
+
+function stepTodaySlide(delta) {
+  clearTodayAutoAdvance();
+  const deck = getTodayDeck(state);
+  const maxIdx = Math.max(0, deck.slides.length - 1);
+  const cur = Math.max(0, Math.min(state.ui.todayIndex || 0, maxIdx));
+  const next = Math.max(0, Math.min(cur + delta, maxIdx));
+  if (next === cur) return;
+  state.ui.todayIndex = next;
+  state.ui.todayDir = delta > 0 ? 'next' : 'prev';
+  state.ui.freshStampId = null;
+  save();
+  render();
+}
+
 function render() {
   applyTheme();
   renderNav();
@@ -1068,30 +1124,50 @@ function render() {
   const view = document.getElementById('view');
   const chatPane = document.getElementById('chat-pane');
 
+  const isToday = route === 'today';
   const isMe = route === 'me';
   const isSig = route === 'signals';
-  const chatOpen = isMe && Boolean(state.ui.meChat);
+
+  let flashTargetId = null;
+  if (isToday && state.ui.jumpCardId) {
+    flashTargetId = state.ui.jumpCardId;
+    state.ui.jumpCardId = null;
+    const targetCard = state.today.cards.find((c) => c.id === flashTargetId);
+    if (targetCard?.slot === 'wild') {
+      state.ui.wildForceOpen = true;
+      state.ui.wildSkipped = false;
+    }
+    const deck = getTodayDeck(state);
+    const idx = deck.slides.findIndex((s) => s.type === 'card' && s.card.id === flashTargetId);
+    if (idx >= 0) {
+      state.ui.todayIndex = idx;
+      state.ui.todayDir = null;
+    }
+  }
+
+  const chatOpen = (isMe && Boolean(state.ui.meChat)) || (isToday && Boolean(state.ui.todayRefineId));
   shell.classList.toggle('is-me-route', isMe);
   shell.classList.toggle('is-sig-route', isSig);
   shell.classList.toggle('chat-open', chatOpen);
   view.classList.toggle('me-stage', isMe);
   view.classList.toggle('sig-stage', isSig);
 
-  if (route === 'today') view.innerHTML = renderTodayView(state);
+  if (isToday) view.innerHTML = renderTodayView(state);
   else if (route === 'follow') view.innerHTML = renderFollowView(state);
   else if (route === 'signals') view.innerHTML = renderSignalsView(state);
   else view.innerHTML = renderMeView(state);
 
-  chatPane.innerHTML = chatOpen ? renderMeChatPane(state) : '';
+  state.ui.todayDir = null;
+  state.ui.freshStampId = null;
+
+  chatPane.innerHTML = chatOpen ? (isToday ? renderTodayRefinePane(state) : renderMeChatPane(state)) : '';
   if (chatOpen) {
     const sc = document.getElementById('chat-scroll');
     if (sc) sc.scrollTop = sc.scrollHeight;
   }
 
-  if (route === 'today' && state.ui.jumpCardId) {
-    const targetId = state.ui.jumpCardId;
-    state.ui.jumpCardId = null;
-    const cardEl = view.querySelector(`[data-card-id="${CSS.escape(targetId)}"]`);
+  if (isToday && flashTargetId) {
+    const cardEl = view.querySelector(`[data-card-id="${CSS.escape(flashTargetId)}"]`);
     if (cardEl) {
       cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
       cardEl.classList.add('card-jump-flash');
@@ -1105,7 +1181,9 @@ function render() {
 function syncRouteFromHash() {
   const h = (location.hash || '#/today').replace(/^#\//, '');
   const valid = ['today', 'follow', 'signals', 'me'];
-  state.ui.route = valid.includes(h) ? h : 'today';
+  const nextRoute = valid.includes(h) ? h : 'today';
+  if (nextRoute !== 'today') clearTodayAutoAdvance();
+  state.ui.route = nextRoute;
   render();
 }
 
@@ -1136,15 +1214,69 @@ document.addEventListener('click', (e) => {
   if (act === 'open-settings') { state.ui.modal = { type: 'settings' }; renderModal(); return; }
   if (act === 'reset-demo') { sessionStorage.removeItem(STORAGE_KEY); state = loadState(); syncRouteFromHash(); toast('已恢复初始演示数据'); return; }
 
-  if (act === 'toggle-expand') {
-    const c = state.today.cards.find((x) => x.id === id);
-    if (c) { c.expanded = !c.expanded; save(); render(); }
+  if (act === 'today-prev') { stepTodaySlide(-1); return; }
+  if (act === 'today-next') { stepTodaySlide(1); return; }
+  if (act === 'today-goto') {
+    clearTodayAutoAdvance();
+    const target = Number(el.dataset.index);
+    const cur = state.ui.todayIndex || 0;
+    if (!Number.isNaN(target) && target !== cur) {
+      state.ui.todayDir = target > cur ? 'next' : 'prev';
+      state.ui.todayIndex = target;
+      save();
+      render();
+    }
     return;
   }
 
-  if (act === 'toggle-refine') {
+  if (act === 'toggle-how') {
     const c = state.today.cards.find((x) => x.id === id);
-    if (c) { c.refineOpen = !c.refineOpen; save(); render(); }
+    if (c) { c.openSection = c.openSection === 'how' ? null : 'how'; save(); render(); }
+    return;
+  }
+
+  if (act === 'toggle-why') {
+    const c = state.today.cards.find((x) => x.id === id);
+    if (c) { c.openSection = c.openSection === 'why' ? null : 'why'; save(); render(); }
+    return;
+  }
+
+  if (act === 'open-today-refine') {
+    clearTodayAutoAdvance();
+    state.ui.todayRefineId = id;
+    save();
+    render();
+    return;
+  }
+
+  if (act === 'close-today-refine') {
+    state.ui.todayRefineId = null;
+    save();
+    render();
+    return;
+  }
+
+  if (act === 'open-due') {
+    state.ui.modal = { type: 'due', id };
+    renderModal();
+    return;
+  }
+
+  if (act === 'skip-wild') {
+    clearTodayAutoAdvance();
+    const deck = getTodayDeck(state);
+    state.ui.wildForceOpen = false;
+    if (deck.coreAllDecided) {
+      state.ui.wildSkipped = true;
+      const closingIdx = deck.slides.findIndex((s) => s.type === 'closing');
+      state.ui.todayIndex = closingIdx >= 0 ? closingIdx : Math.max(0, deck.slides.length - 1);
+      state.ui.todayDir = 'next';
+    } else {
+      state.ui.todayIndex = 0;
+      state.ui.todayDir = 'prev';
+    }
+    save();
+    render();
     return;
   }
 
@@ -1158,9 +1290,10 @@ document.addEventListener('click', (e) => {
     const c = state.today.cards.find((x) => x.id === id);
     if (c) {
       forgeBlueprint(c);
+      state.ui.todayRefineId = null;
       save();
       render();
-      toast(`已锻造蓝图金卡 ${c.serial}`);
+      toast('已定稿，可以交给工具开工了');
     }
     return;
   }
@@ -1199,56 +1332,128 @@ document.addEventListener('click', (e) => {
     if (card) {
       card.decision = 'try';
       ensureTrialFromCard(card, el.dataset.target);
-      if (state.today.cards.every((x) => x.decision)) state.today.finishedAt = Date.now();
+      if (card.slot === 'awaken' && card.waitId) {
+        state.follow.waits = state.follow.waits.filter((w) => w.id !== card.waitId);
+      }
+      const coreCards = state.today.cards.filter((x) => x.slot !== 'wild');
+      if (coreCards.length && coreCards.every((x) => x.decision)) {
+        state.today.finishedAt = state.today.finishedAt || Date.now();
+      }
+      if (state.ui.todayRefineId === card.id) state.ui.todayRefineId = null;
       state.ui.modal = null;
       state.ui.followTab = 'trials';
       save();
       location.hash = '#/follow';
       syncRouteFromHash();
       const targetName = COPY.launchTargets.find((x) => x.id === el.dataset.target)?.name || el.dataset.target;
-      toast(`已装填发射至 ${targetName}，并入槽「在试」`);
+      toast(`已交给 ${targetName} 准备开工，并放进「在试」`);
     }
     return;
   }
 
   if (act === 'decide') {
+    clearTodayAutoAdvance();
     const c = state.today.cards.find((x) => x.id === id);
     const v = el.dataset.v;
     if (!c) return;
     c.decision = v;
+    if (state.ui.todayRefineId === c.id) state.ui.todayRefineId = null;
+
     if (v === 'try') {
       ensureTrialFromCard(c);
+      if (c.slot === 'awaken' && c.waitId) {
+        state.follow.waits = state.follow.waits.filter((w) => w.id !== c.waitId);
+      }
       toast('已加入「跟进 → 在试」');
     } else if (v === 'wait') {
-      state.follow.waits.unshift({
-        id: `wait-${c.id}`,
-        origin: 'card',
-        title: c.title,
-        waitFor: c.waitFor,
-        sinceDays: 1,
-        lastChecked: '刚刚加入',
-        readyItems: ['基础能力边界已出现'],
-        missingItems: [c.waitFor],
-      });
-      toast('已收入「跟进 → 在等」蓄能拼图');
+      if (c.slot === 'awaken') {
+        if (c.fromWait && !state.follow.waits.some((w) => w.id === c.fromWait.id)) {
+          state.follow.waits.unshift({ ...c.fromWait, lastChecked: '刚刚继续等待' });
+        }
+        toast('好，再等一阵');
+      } else {
+        if (!state.follow.waits.some((w) => w.id === `wait-${c.id}`)) {
+          state.follow.waits.unshift({
+            id: `wait-${c.id}`,
+            origin: 'card',
+            title: c.title,
+            waitFor: c.waitFor,
+            sinceDays: 1,
+            lastChecked: '刚刚加入',
+            readyItems: ['基础能力边界已出现'],
+            missingItems: [c.waitFor],
+          });
+        }
+        toast('已放入「跟进 → 在等」');
+      }
     } else {
-      toast('已记入对账，清醒取舍');
+      if (c.slot === 'awaken' && c.waitId) {
+        state.follow.waits = state.follow.waits.filter((w) => w.id !== c.waitId);
+      }
+      toast('已记入对账');
     }
-    if (state.today.cards.every((x) => x.decision)) state.today.finishedAt = Date.now();
+
+    const coreCards = state.today.cards.filter((x) => x.slot !== 'wild');
+    if (coreCards.length && coreCards.every((x) => x.decision)) {
+      state.today.finishedAt = state.today.finishedAt || Date.now();
+      if (c.slot !== 'wild') state.ui.wildSkipped = false;
+    }
+
+    state.ui.freshStampId = c.id;
     save();
     render();
+
+    const decidedId = c.id;
+    todayAdvanceTimer = setTimeout(() => {
+      todayAdvanceTimer = null;
+      if (state.ui.route !== 'today' || state.ui.modal || state.ui.todayRefineId) return;
+      const d = getTodayDeck(state);
+      const cur = Math.max(0, Math.min(state.ui.todayIndex || 0, Math.max(0, d.slides.length - 1)));
+      const curSlide = d.slides[cur];
+      if (!curSlide || curSlide.type !== 'card' || curSlide.card.id !== decidedId || !curSlide.card.decision) return;
+      let nextIdx = d.slides.findIndex((s, i) => i > cur && s.type === 'card' && !s.card.decision && !(s.card.slot === 'wild' && state.ui.wildSkipped));
+      if (nextIdx < 0) nextIdx = d.slides.findIndex((s, i) => i < cur && s.type === 'card' && !s.card.decision && !(s.card.slot === 'wild' && state.ui.wildSkipped));
+      if (nextIdx < 0) nextIdx = d.slides.findIndex((s) => s.type === 'closing');
+      if (nextIdx >= 0 && nextIdx !== cur) {
+        state.ui.todayDir = nextIdx > cur ? 'next' : 'prev';
+        state.ui.todayIndex = nextIdx;
+        save();
+        render();
+      }
+    }, 900);
     return;
   }
 
   if (act === 'undo-decide') {
+    clearTodayAutoAdvance();
     const c = state.today.cards.find((x) => x.id === id);
-    if (c) { c.decision = null; c.reason = ''; state.today.finishedAt = null; save(); render(); toast('已撤回，重新选吧'); }
+    if (c) {
+      const prevDecision = c.decision;
+      c.decision = null;
+      c.reason = '';
+      if (c.slot !== 'wild') {
+        state.today.finishedAt = null;
+        state.ui.wildSkipped = false;
+      }
+      state.follow.trials = state.follow.trials.filter((t) => !(t.id === `trial-${c.id}` && !t.result));
+      if (c.slot === 'awaken') {
+        if (prevDecision === 'wait' && c.waitId) {
+          state.follow.waits = state.follow.waits.filter((w) => w.id !== c.waitId);
+        }
+      } else {
+        state.follow.waits = state.follow.waits.filter((w) => w.id !== `wait-${c.id}`);
+      }
+      save();
+      render();
+      toast('已撤回，重新选吧');
+    }
     return;
   }
 
   if (act === 'set-reason') {
+    clearTodayAutoAdvance();
     const c = state.today.cards.find((x) => x.id === id);
-    if (c) { c.reason = el.dataset.reason; save(); render(); toast('理由已记入教学样本'); }
+    if (c) { c.reason = el.dataset.reason; save(); render(); toast('已记下理由'); }
     return;
   }
 
@@ -1266,39 +1471,15 @@ document.addEventListener('click', (e) => {
         state.follow.ledger.wins.unshift({ id: `win-${Date.now()}`, serial: '#NIAN-011', title: d.title, date: '今天', badge: '7 天验证通关', impact: '已按成立标准收口完成' });
         toast('太棒了！已记入作品陈列柜');
       } else if (el.dataset.r === 'stop') {
-        state.follow.ledger.stops.unshift({ id: `st-${Date.now()}`, title: d.title, when: '今天安全止损', saved: '按止损线果断撤退，释放精力槽位' });
-        toast(COPY.stopComfort);
+        state.follow.ledger.stops.unshift({ id: `st-${Date.now()}`, title: d.title, when: '今天安全止损', saved: '按止损线果断撤退，省下时间' });
+        toast('及时止损，省下的时间留给更值得的念头。');
       } else {
-        toast('已标记转向继续试');
+        d.total = Math.min(60, (d.total || 7) + 7);
+        const tr = state.follow.trials.find((x) => x.id === d.id);
+        if (tr) tr.total = Math.min(60, (tr.total || 7) + 7);
+        toast('已延长 7 天，继续在「跟进」里盯着');
       }
-      save();
-      render();
-    }
-    return;
-  }
-
-  if (act === 'accept-awakened' || act === 'snooze-awakened') {
-    const a = state.today.awakenedWaits.find((x) => x.id === id);
-    if (a) {
-      a.resolved = true;
-      if (act === 'accept-awakened') {
-        state.follow.trials.unshift({
-          id: `trial-${a.id}`,
-          goal: '远方梦想 · 觉醒接住',
-          title: a.title,
-          tier: 'raw',
-          weeklyHours: 2.5,
-          day: 1,
-          total: 7,
-          steps: [{ t: '拉通刚补齐的插件模板跑 1 个测试镜头', done: false }, { t: '输出 30 秒对比样片', done: false }],
-          pass: '1 个周末内出 30 秒可用样片',
-          stop: '角色连续崩溃超 2 次即停',
-          notes: [{ at: '今天', kind: 'progress', text: a.triggerReason }],
-        });
-        toast('已接住觉醒念头并占入「在试」');
-      } else {
-        toast('好，让它再多养一周');
-      }
+      state.ui.modal = null;
       save();
       render();
     }
@@ -1412,17 +1593,61 @@ document.addEventListener('click', (e) => {
     const w = state.follow.waits.find((x) => x.id === id);
     if (w) {
       state.follow.waits = state.follow.waits.filter((x) => x.id !== id);
-      state.today.awakenedWaits.unshift({
-        id: `aw-${Date.now()}`,
-        title: w.title,
-        sinceDays: w.sinceDays,
-        triggerReason: `缺失积木「${w.missingItems[0] || w.waitFor}」今日在最新信号中已补齐。`,
-        resolved: false,
+      const reasonText = `缺失条件「${w.missingItems?.[0] || w.waitFor}」今日在最新信号中已补齐。`;
+      state.today.cards.unshift({
+        id: `card-aw-${Date.now()}`,
+        slot: 'awaken',
+        waitId: w.id,
+        waitedDays: w.sinceDays || 1,
+        waitFor: w.waitFor,
+        fromWait: { ...w },
+        shiftId: '',
+        shiftTitle: '',
+        goal: '远方念头 · 等到时机',
+        flag: '',
+        ambitionType: 'depth',
+        tier: 'raw',
+        serial: null,
+        title: `趁条件补齐，周末先试最小一步：${w.title}`,
+        hook: reasonText,
+        cost: '1 个周末（约 3h）· ¥0',
+        weeklyHours: 3,
+        suggest: 'try',
+        suggestWhy: `你等了 ${w.sinceDays || 1} 天的关键条件刚出现，先用 1 个周末做最小验证。`,
+        signals: [{ src: 'GitHub', title: reasonText, when: '今天', url: 'https://github.com/trending' }],
+        recipe: {
+          tools: [{ name: '刚补齐的新工具', role: '打通之前卡住的关键环节' }],
+          effort: '1 人 · 1 个周末',
+          cost: '¥0',
+          references: [{ title: '最新条件补齐线索', url: 'https://github.com/trending' }],
+        },
+        shift: reasonText,
+        yoursTitle: '你的版本',
+        yours: `沿用你之前准备好的基础（${(w.readyItems || []).join('、') || '已有想法'}），只花一个周末跑出 1 个可看结果的最小样本。`,
+        fitTitle: '为什么是你',
+        fit: [`这是你等了 ${w.sinceDays || 1} 天的念头，前置积木早已准备妥当`],
+        test: {
+          days: 7,
+          steps: ['接入今天刚补齐的新条件跑通 1 个样本', '记录实际效果并与预期对比'],
+          pass: '1 个周末内出 1 个能看能用的最小样本',
+          stop: '连续调校 2 小时仍卡死在旧问题即停手',
+        },
+        cheaper: '先用现成公开样例跑通一次流程，暂不接自己的完整内容。',
+        against: ['新工具刚发布可能存在早期兼容问题，先小步试水'],
+        decision: null,
+        reason: '',
+        openSection: null,
+        refineMessages: [],
+        draftPatch: null,
+        blueprint: null,
       });
+      state.ui.todayIndex = 0;
+      state.ui.todayDir = null;
+      state.today.finishedAt = null;
       save();
       if (location.hash === '#/today') syncRouteFromHash();
       else location.hash = '#/today';
-      toast('条件齐备！已推送觉醒提醒回「今日」');
+      toast('条件齐备！已生成叫醒卡放回「今日」');
     }
     return;
   }
@@ -1966,14 +2191,48 @@ document.addEventListener('keydown', (e) => {
       state.ui.meChat = null;
       save();
       render();
+      return;
+    }
+    if (state.ui.route === 'today' && state.ui.todayRefineId) {
+      state.ui.todayRefineId = null;
+      save();
+      render();
     }
     return;
+  }
+  if (state.ui.route === 'today' && !state.ui.modal && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    const activeEl = document.activeElement;
+    const isTyping = activeEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName) || activeEl.isContentEditable);
+    if (!isTyping && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      stepTodaySlide(e.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
   }
   if ((e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('[role="button"][data-action]')) {
     if (e.key === ' ') e.preventDefault();
     e.target.click();
   }
 });
+
+let touchStartX = 0;
+let touchStartY = 0;
+const viewStage = document.getElementById('view');
+if (viewStage) {
+  viewStage.addEventListener('touchstart', (e) => {
+    if (state.ui.route !== 'today' || state.ui.modal || e.touches.length !== 1) return;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+  }, { passive: true });
+  viewStage.addEventListener('touchend', (e) => {
+    if (state.ui.route !== 'today' || state.ui.modal || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - touchStartX;
+    const dy = e.changedTouches[0].clientY - touchStartY;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+      stepTodaySlide(dx < 0 ? 1 : -1);
+    }
+  }, { passive: true });
+}
 
 window.addEventListener('hashchange', syncRouteFromHash);
 syncRouteFromHash();

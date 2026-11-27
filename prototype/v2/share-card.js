@@ -1,4 +1,4 @@
-// 纯前端「装填发射」规格生成、本地文件下载与 Canvas 2x 蓝图金卡分享长图绘制
+// 纯前端开工规格生成、本地文件下载与 Canvas 2x 分享长图绘制
 
 export function buildLaunchArtifacts(card, target) {
   const bp = card.blueprint || {
@@ -19,7 +19,7 @@ export function buildLaunchArtifacts(card, target) {
     `## 核心赌注\n${bp.coreBet}\n\n` +
     `## 严格 MVP 边界\n${(bp.mvpScope || []).map((s) => `- ${s}`).join('\n')}\n\n` +
     `## 明确不做\n${(bp.nonGoals || []).map((s) => `- ${s}`).join('\n')}\n\n` +
-    `## 造物配方分工\n${recipeMd}\n\n` +
+    `## 用到的东西与分工\n${recipeMd}\n\n` +
     `## 分步执行清单\n${stepsMd}\n\n` +
     `## 赢与停标准\n- **成立标准**：${bp.passLine}\n- **止损线**：${bp.stopLine}\n`;
 
@@ -59,7 +59,7 @@ export function buildLaunchArtifacts(card, target) {
     return {
       filename: `${bp.serial.replace('#', '').toLowerCase()}-brief.txt`,
       previewLabel: '高密度单段开工简报（适配对话型 Agent）',
-      command: `请作为我的执行搭档，严格按这份【小念蓝图 ${bp.serial}】帮我完成「${card.title}」：\n1) 核心目标：${bp.coreBet}\n2) 造物配方：${(bp.recipe || []).map((t) => `${t.name}(${t.role})`).join(' + ')}\n3) 前两步立刻要做的事：${(bp.steps || []).slice(0, 2).join(' → ')}\n4) 成立标准：${bp.passLine}；超过止损线（${bp.stopLine}）立即提醒我收手。先给我第 1 步的可执行产出。`,
+      command: `请作为我的执行搭档，严格按这份【小念方案 ${bp.serial}】帮我完成「${card.title}」：\n1) 核心目标：${bp.coreBet}\n2) 用到的东西：${(bp.recipe || []).map((t) => `${t.name}(${t.role})`).join(' + ')}\n3) 前两步立刻要做的事：${(bp.steps || []).slice(0, 2).join(' → ')}\n4) 成立标准：${bp.passLine}；超过止损线（${bp.stopLine}）立即提醒我收手。先给我第 1 步的可执行产出。`,
       files: { 'brief.txt': promptMd, 'blueprint.json': blueprintJson },
     };
   }
@@ -156,7 +156,7 @@ export function renderBlueprintShareDataUrl(card, ambitionText, isDark = false) 
   ctx.font = '600 15px "SF Mono", ui-monospace, monospace';
   ctx.fillText(`NIAN BLUEPRINT  ${bp.serial}`, pad, y);
   ctx.textAlign = 'right';
-  ctx.fillText(ambitionText || '高度 · 蓝图金卡', w - pad, y);
+  ctx.fillText(ambitionText || '已定稿方案', w - pad, y);
   ctx.textAlign = 'left';
 
   y += 42;
@@ -185,7 +185,7 @@ export function renderBlueprintShareDataUrl(card, ambitionText, isDark = false) 
 
   ctx.fillStyle = gold;
   ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText('造物配方', pad, y);
+  ctx.fillText('用到的东西', pad, y);
   y += 24;
   ctx.font = '400 16px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   for (const tool of bp.recipe || []) {

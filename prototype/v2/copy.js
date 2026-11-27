@@ -22,15 +22,25 @@ export const COPY = {
     wait: '再等等',
     pass: '不做',
   },
+  decisionMark: {
+    try: '试',
+    wait: '等',
+    pass: '放',
+  },
+  decisionReasons: {
+    try: ['投入小，试了再说', '和我的方向对得上', '正好现在想做'],
+    wait: ['证据还不够', '这周时间紧', '想看别人先跑通'],
+    pass: ['本周精力顾不上', '方向不对路', '门槛还是太高'],
+  },
   passReasons: ['本周精力顾不上', '方向不对路', '门槛还是太高'],
   passComfort: '记下了，清醒的拒绝也是资产。一个月后回头看这步放得对不对。',
   stopComfort: '及时止损，省下的时间留给更值得的念头。这次踩坑已写入战绩簿。',
-  winCongrats: '成了！这张蓝图金卡已收入作品陈列柜。要不要顺手把新能力写入「你的筹码」？',
+  winCongrats: '成了！已收入作品陈列柜。要不要顺手把新能力写入「你的筹码」？',
   refineCapsules: [
-    { key: 'cut_4h', label: '砍到周末 4 小时能做完' },
-    { key: 'shift_angle', label: '换个更刁钻的切口' },
-    { key: 'critique', label: '模拟挑剔用户泼冷水' },
-    { key: 'retool', label: '按我手头的工具重配配方' },
+    { key: 'cut_4h', label: '砍到周末 4 小时' },
+    { key: 'shift_angle', label: '换个切口' },
+    { key: 'critique', label: '泼泼冷水' },
+    { key: 'retool', label: '按我手头的工具重配' },
   ],
   dimensions: [
     {
@@ -132,16 +142,20 @@ export const COPY = {
     dup: { label: '重复 · 略过', short: '重复' },
   },
   emptyToday: (scanned) => `今天替你看了 ${scanned} 条，没有够格打扰你的事，所以早上没叫你。去信号页看看过程？`,
-  closingBanner: (count, durationText) => `今天的 ${count} 个念头都落定了，用时 ${durationText}。今天不用再刷了，去创造吧。`,
-  morningMessage: (scanned, count, due, awakened) => {
-    if (count > 0) return `早，今天替你看了 ${scanned} 条，值得你出手的念头有 ${count} 个。`;
-    return `今天没有新的机会卡，但有 ${due} 件试做到期、${awakened} 个念头等到了契机。`;
+  closingBanner: (count, durationText) => `今天的 ${count} 件事拍完了，用时 ${durationText}。`,
+  morningMessage: (scanned, mainCount, due, awakened) => {
+    const parts = [];
+    if (mainCount > 0) parts.push(`早，替你看了 ${scanned} 条，值得你拍板的有 ${mainCount} 件。`);
+    else parts.push('早，今天没有新的主卡。');
+    if (awakened > 0) parts.push(`另外，你等的 ${awakened} 件事有动静了。`);
+    if (due > 0) parts.push(`另有 ${due} 件试做到期了，等你说结果。`);
+    return parts.join('');
   },
   launchTargets: [
-    { id: 'claude-code', name: 'Claude Code', tag: 'CLI · CLAUDE.md + prompt.md' },
-    { id: 'codex', name: 'Codex', tag: 'CLI · AGENTS 规格包' },
+    { id: 'claude-code', name: 'Claude Code', tag: 'CLAUDE.md + prompt.md' },
+    { id: 'codex', name: 'Codex', tag: 'AGENTS.md + 任务说明' },
     { id: 'cursor', name: 'Cursor', tag: 'Rules + 分步任务指令' },
-    { id: 'muse', name: 'Muse / 豆包 / 通用', tag: '高密度单段开工简报' },
-    { id: 'bundle', name: '蓝图分享长图', tag: 'Canvas 高清长图导出' },
+    { id: 'muse', name: 'Muse / 豆包 / 通用', tag: '单段开工简报' },
+    { id: 'bundle', name: '分享长图', tag: '生成可保存的分享长图' },
   ],
 };
