@@ -1,3 +1,15 @@
+---
+id: SPEC-01-DESIGN
+title: 「今日」板块交互与视觉设计
+type: design
+status: review
+version: v2.2
+updated: 2026-11-28
+related_adrs:
+  - ADR-0002
+  - ADR-0004
+---
+
 # 「今日」板块交互与视觉设计 Spec
 
 > 版本：`v2.2` · 更新日期：**2026-11-27** · 对应 PRD：[prd.md](prd.md)

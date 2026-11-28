@@ -10,8 +10,8 @@
 ## 现状
 
 - **v0.1 现行运行底座（优化前）**（2026-11-13~14）：真实信号抓取（AIHOT / HN / GitHub / PH）、去重归并、决策卡流转、信号透明漏斗、微信推送代码、定时器、多模型连接（订阅 CLI + BYOK，22 项测试通过）已落地，默认运行在端口 `4180`。**尚未接通真实模型凭据与推送密钥进行连续 7 天实测**。
-- **v2.0 大刀阔斧改版已对齐**（2026-11-26）：正式更名为 **「小念（Nian）」**，确立“一期核心形态大改造 → 二期 Personal Agent 化”的演进路线，完成 `docs/` 项目管理文档体系与 `docs/06-任务与验收/` 双端分工台账落盘。
-- **任务 2（V2-M0）高保真原型已交付，待对比验收**：`FE-01` ~ `FE-03` 已落盘至 [docs/02-设计与交互/视觉与文案规范.md](docs/02-设计与交互/视觉与文案规范.md) 与 `prototype/v2/`（端口 `4181`）。当前进入 **ecc 对比评估（v0.1 vs v2.0 原型）与意见收敛阶段**，确认后推进正式 `web/` 改造（`FE-04` ~ `FE-18`）与 Codex 后端实现（`BE-01` ~ `BE-17`）。详尽现状见 [handoff.md](handoff.md)。
+- **v2.0 大刀阔斧改版已对齐**（2026-11-26）：正式更名为 **「小念（Nian）」**，确立“一期核心形态大改造 → 二期 Personal Agent 化”的演进路线，并启用 [docs/spec/](docs/spec/README.md) 分板块 SDD 管理。
+- **v2.2 原型与后端持续交付中**：`prototype/v2/`（端口 `4181`）已落地「我」「信号」「今日」「跟进」四主空间并合入对应后端；详尽进展见 [handoff.md](handoff.md) 与 [docs/spec/INDEX.md](docs/spec/INDEX.md)。
 
 ---
 
@@ -59,7 +59,7 @@ scripts/service.sh logs
 
 ## 接上模型与推送
 
-- **接上模型**：没接模型时只做抓取与规则去重，不能归并和写卡。打开界面配置入口（v0.1 在 **我 → 配置**，v2.0 迁入独立 **设置 → 模型连接**），支持 **本机订阅连接**（Claude Code / Codex CLI，不复制 token）与 **自带密钥（BYOK）**（OpenAI / Anthropic / DeepSeek / 通义千问 / Kimi / 智谱 / OpenRouter / 自定义兼容接口）。平台不提供模型，也不承担用户模型调用费用。凭据保存在 `.secrets/llm-connections.json`（仅本人可读，不进 Git）。详见 [docs/04-架构与调研/模型与Agent连接.md](docs/04-架构与调研/模型与Agent连接.md)。
+- **接上模型**：没接模型时只做抓取与规则去重，不能归并和写卡。打开界面配置入口（v0.1 在 **我 → 配置**，v2.0 迁入独立 **设置 → 模型连接**），支持 **本机订阅连接**（Claude Code / Codex CLI，不复制 token）与 **自带密钥（BYOK）**（OpenAI / Anthropic / DeepSeek / 通义千问 / Kimi / 智谱 / OpenRouter / 自定义兼容接口）。平台不提供模型，也不承担用户模型调用费用。凭据保存在 `.secrets/llm-connections.json`（仅本人可读，不进 Git）。详见 [docs/global/architecture/模型与Agent连接.md](docs/global/architecture/模型与Agent连接.md)。
 - **接上推送**：在 `.secrets/push.env` 中配置 `PAIBAN_SERVERCHAN_KEY`（Server酱 SendKey）或 `PAIBAN_WECOM_WEBHOOK`（企业微信群机器人地址），重启服务后发测试消息。外网部署时在 `.env` 配置 `PAIBAN_PUBLIC_URL`。
 - **安全提醒**：当前没有登录或访问口令，服务默认只监听 `127.0.0.1`，**开放局域网或公网前必须先加访问控制（R40）**。
 
@@ -67,31 +67,16 @@ scripts/service.sh logs
 
 ## 文档导航（`docs/`）
 
-完整索引见 [docs/README.md](docs/README.md)：
+遵循渐进式披露，完整入口见 [docs/README.md](docs/README.md) 与规则 [docs/AGENTS.md](docs/AGENTS.md)：
 
-- **01-产品与定位/**
-  - [产品定义.md](docs/01-产品与定位/产品定义.md)：灵魂、愿景故事（含数字核对）、定位、框架与原则
-  - [形态与定位决策.md](docs/01-产品与定位/形态与定位决策.md)：v0.1→v2.0 决策脉络、命名与未决事项
-  - [产品认知手册.md](docs/01-产品与定位/产品认知手册.md)：对内/对外四层十项底座、2026 Personal Agent 竞品对比与 TODO
-- **02-设计与交互/**
-  - [信息架构与页面.md](docs/02-设计与交互/信息架构与页面.md)：4 大主空间 + 独立设置弹窗 + 数据模型
-  - [玩法与交互设计.md](docs/02-设计与交互/玩法与交互设计.md)：双轨拍板、蓝图金卡锻造、装填发射、游戏化跟进与 Muse 式对话建档
-  - [视觉与文案规范.md](docs/02-设计与交互/视觉与文案规范.md)：Design Token、素卡/金卡视觉反差与全场景微文案字典（`FE-01`/`FE-02` 已落盘，待验收终确认）
-- **03-规划与需求/**
-  - [迭代规划.md](docs/03-规划与需求/迭代规划.md)：一期（v2.0）→ 二期（Personal Agent）里程碑
-  - [需求清单.md](docs/03-规划与需求/需求清单.md)：R1–R41 基线 + R42–R61 v2.0 与二期需求全量跟踪
-  - [提示词与推演设计.md](docs/03-规划与需求/提示词与推演设计.md)：造物配方拆解、Felix 四种野心跨界推演与轻量化教学飞轮
-- **04-架构与调研/**
-  - [系统架构.md](docs/04-架构与调研/系统架构.md)：现行架构 + v2.0 表与接口规划 + 安全与测试
-  - [模型与Agent连接.md](docs/04-架构与调研/模型与Agent连接.md)：模型连接架构 + 一期导出/二期外部 Agent 接入
-  - [调研-信号源与推送.md](docs/04-架构与调研/调研-信号源与推送.md)：信号源、推送通道与 2026 Personal Agent 调研
-- **05-记录与归档/**
-  - [验证记录.md](docs/05-记录与归档/验证记录.md) · [v0.1-决策基线归档.md](docs/05-记录与归档/v0.1-决策基线归档.md)
-- **06-任务与验收/**
-  - [README.md](docs/06-任务与验收/README.md)：前端（Antigravity）与后端（Codex）分工边界及里程碑总验收表
-  - [前端与体验任务清单.md](docs/06-任务与验收/前端与体验任务清单.md) · [后端任务清单-Codex.md](docs/06-任务与验收/后端任务清单-Codex.md) · [前后端接口契约.md](docs/06-任务与验收/前后端接口契约.md)
-- **spec/**（**分板块 PRD 与设计中心**）
-  - [README.md](docs/spec/README.md)：按板块独立管理 PRD、设计与多需求拆分（`00-全局与视觉` / `01-今日` / `02-跟进` / `03-信号` / `04-我` / `05-设置与连接`）
+- **spec/**（**当前生效 SDD 中心**）：
+  - [README.md](docs/spec/README.md)（人读地图 + 流程图） · [INDEX.md](docs/spec/INDEX.md)（模型索引 + 状态表） · `ADR/`（全局永久决策）
+  - 分板块：`00-全局与视觉` / `01-今日` / `02-跟进` / `03-信号` / `04-我` / `05-设置与连接`
+- **global/**（**全局共识与跨板块资产**，完整索引见 [docs/global/README.md](docs/global/README.md)）：
+  - `product/`：[产品定义.md](docs/global/product/产品定义.md) · [形态与定位决策.md](docs/global/product/形态与定位决策.md) · [产品认知手册.md](docs/global/product/产品认知手册.md)
+  - `architecture/`：[系统架构.md](docs/global/architecture/系统架构.md) · [后端架构-信号与我.md](docs/global/architecture/后端架构-信号与我.md) · [模型与Agent连接.md](docs/global/architecture/模型与Agent连接.md) · [提示词与推演设计.md](docs/global/architecture/提示词与推演设计.md) · [调研-信号源与推送.md](docs/global/architecture/调研-信号源与推送.md)
+  - `delivery/`：[README.md](docs/global/delivery/README.md) · [前后端接口契约.md](docs/global/delivery/前后端接口契约.md) · [前端与体验任务清单.md](docs/global/delivery/前端与体验任务清单.md) · [后端任务清单-Codex.md](docs/global/delivery/后端任务清单-Codex.md) · [迭代规划.md](docs/global/delivery/迭代规划.md) · [需求清单.md](docs/global/delivery/需求清单.md)
+- **archive/**（**只读历史归档**）：[README.md](docs/archive/README.md)
 - **原始资料**：[reference/沟通记录.md](reference/沟通记录.md) · [reference/muse/](reference/muse/)
 
 ---

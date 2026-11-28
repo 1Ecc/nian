@@ -1,3 +1,14 @@
+---
+id: SPEC-03-PRD
+title: 「信号」板块 PRD
+type: prd
+status: review
+version: v2.2
+updated: 2026-11-28
+related_adrs:
+  - ADR-0004
+---
+
 # 「信号」板块 PRD（产品需求文档）
 
 > 版本：`v2.2` · 更新日期：**2026-11-27** · 关联板块：`docs/spec/03-信号/`

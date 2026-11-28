@@ -7,7 +7,7 @@
 
 下一步待 ecc 验收 `http://127.0.0.1:4181/#/today`、`#/follow` 与 `#/signals`，并推进 **「设置与连接」** 与正式端 `web/` 统一接入。
 
-接手前请按顺序先读本文，再读 [docs/README.md](docs/README.md)、[docs/01-产品与定位/产品定义.md](docs/01-产品与定位/产品定义.md)、[docs/01-产品与定位/形态与定位决策.md](docs/01-产品与定位/形态与定位决策.md) 与 [docs/spec/README.md](docs/spec/README.md)。
+接手前请按顺序先读本文，再读 [docs/AGENTS.md](docs/AGENTS.md)、[docs/spec/INDEX.md](docs/spec/INDEX.md)、[docs/global/product/产品定义.md](docs/global/product/产品定义.md) 与 [docs/global/product/形态与定位决策.md](docs/global/product/形态与定位决策.md)。
 
 ---
 
@@ -45,24 +45,22 @@
 
 ```text
 paiban/
-├── AGENTS.md                        项目规则（必读）
+├── AGENTS.md                        项目规则（GEMINI.md 软链接同步）
 ├── README.md                        对比预览指南与文档入口
 ├── handoff.md                       本文
-├── docs/                            项目管理文档中心
-│   ├── README.md                    文档总索引与阅读顺序
-│   ├── spec/                        【当前核心】分板块 Spec 迭代中心（PRD / 设计 / 多需求拆分）
+├── docs/                            分层文档中心（L0 规则 / L1 索引 / L2 详情）
+│   ├── AGENTS.md                    文档治理与渐进式披露规则（GEMINI.md 软链接同步）
+│   ├── README.md                    文档导航总入口
+│   ├── spec/                        【当前核心】SDD 中心（README 人读地图 / INDEX 模型索引）
+│   │   ├── ADR/                     全局/横切永久决策（0001~0004）
 │   │   ├── 00-全局与视觉/           全局极简红线（对标 Muse 留白与渐进披露）
 │   │   ├── 01-今日/                 今日板块 Spec（v2.2 原型与 BE-18 已合入，待验收）
 │   │   ├── 02-跟进/                 跟进板块 Spec（v2.2 原型与 BE-19 已合入，待验收）
 │   │   ├── 03-信号/                 信号板块 Spec（v2.2 PRD & 设计已定稿，待验收）
 │   │   ├── 04-我/                   我板块 Spec（v2.2 原型已验收，待后端 & Prompt）
 │   │   └── 05-设置与连接/           设置弹窗 Spec（待评估拆解；已承接「信号源」完整管理）
-│   ├── 01-产品与定位/               产品定义、形态与定位决策、产品认知手册
-│   ├── 02-设计与交互/               v2.0 初始全量设计参考
-│   ├── 03-规划与需求/               迭代规划、需求清单（R1–R61）、提示词与推演设计
-│   ├── 04-架构与调研/               系统架构、模型与Agent连接、调研-信号源与推送
-│   ├── 05-记录与归档/               验证记录、v0.1-决策基线归档
-│   └── 06-任务与验收/               双端分工边界、前端/后端(Codex)任务清单与接口契约
+│   ├── global/                      全局共识与共享资产（product / architecture / delivery）
+│   └── archive/                     只读历史归档（v0.1 基线、v2.0 早期全量稿、首轮验证）
 ├── reference/
 │   ├── 沟通记录.md                  立项原点沟通记录（含 Nenly / 4 个案例 / Felix 四种野心）
 │   └── muse/                        Muse 界面参考截图（目标/动态/点子/聊天）
@@ -110,7 +108,7 @@ paiban/
 > **明确协作边界**：
 > - **前端、视觉、文案、交互、可视化**（`docs/spec/` 细化、浏览器原型、正式 `web/` 纯前端改造与 API/Mock 适配）由 **Antigravity** 负责；
 > - **后端与智能底座**（`server/` 接口与业务逻辑、SQLite v2.0 迁移、日批与 Prompt 链路、导包与鉴权、`npm test`）后期交由 **Codex** 按契约实现；
-> - 跨板块总台账见 [docs/06-任务与验收/README.md](docs/06-任务与验收/README.md)。
+> - 跨板块总台账见 [docs/global/delivery/README.md](docs/global/delivery/README.md)。
 
 1. **【当前待验收】「跟进」板块 `v2.2` 原型与后端**：
    - 请 ecc 走查 `http://127.0.0.1:4181/#/follow`（`在试 / 在等 / 战绩` 3 Tab、统一白底、项目详情浮层与原卡依据、左总览+右双卡册翻页、`xxx.md` 统一开工指令与 4 类分享长图）；后端 `BE-19` 已合入 `main`（`npm test` 62 项全绿），`web/` 正式端待后续统一接入。
@@ -125,7 +123,7 @@ paiban/
 4. **【其余后端里程碑】**：
    - 后续按「跟进 / 设置与连接」收敛顺序推进 `BE-01`（R40 口令）、`BE-06` ~ `BE-13`、`BE-16` ~ `BE-17`。
 4. **【重要待补】**：
-   - **导入并提炼 Claude Code 历史对话记录**：待 ecc 导出后补充进 [产品认知手册.md](docs/01-产品与定位/产品认知手册.md) 与 [产品定义.md](docs/01-产品与定位/产品定义.md)。
+   - **导入并提炼 Claude Code 历史对话记录**：待 ecc 导出后补充进 [产品认知手册.md](docs/global/product/产品认知手册.md) 与 [产品定义.md](docs/global/product/产品定义.md)。
    - **跨界推演 Prompt 专项**（`BE-05`）：结合 Felix 四种野心与 ecc 参考 Prompt 打磨 `translate.md`。
    - **外部凭据（V2-M1 真跑闭环时）**：真实模型连接、微信推送密钥（`.secrets/push.env`）、访问口令（R40）。
 

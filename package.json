@@ -11,6 +11,7 @@
     "start": "node server/index.js",
     "daily": "node server/cli.js daily",
     "status": "node server/cli.js status",
+    "check:docs": "node scripts/check-docs.mjs",
     "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {

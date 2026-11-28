@@ -1,3 +1,15 @@
+---
+id: SPEC-04-PRD
+title: 「我」板块 PRD
+type: prd
+status: accepted
+version: v2.2
+updated: 2026-11-28
+related_adrs:
+  - ADR-0001
+  - ADR-0004
+---
+
 # 「我」板块 PRD（产品需求文档）
 
 > 版本：`v2.2` · 更新日期：**2026-11-27** · 关联板块：`docs/spec/04-我/`
