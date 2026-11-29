@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { loadConfig } from '../server/config.js';
-import { createServer } from '../server/index.js';
+import { readPushSettings } from '../server/push.js';
+import { userSecretsRoot } from '../server/secrets.js';
+import { saveItemState } from '../server/visibility.js';
 import { createFixtureLlm } from '../server/llm/index.js';
 import { saveConnection } from '../server/llm/connections.js';
-import { cardDraft, item, requestInProcess, seedItems, setup } from './helpers.js';
+import { createServer, cardDraft, item, requestInProcess, seedItems, setup } from './helpers.js';
 
 const DAY = '2026-11-27';
 const AT = DAY + 'T00:00:00.000Z';
@@ -38,7 +39,7 @@ function addCard(db, id, rank, patch = {}) {
   const recipe = { tools: [{ name: '本机脚本', role: '验证' }], effort: '半天', cost: '¥0' };
   db.run('INSERT INTO shifts (id, day, title, shift, recipe_json) VALUES (?, ?, ?, ?, ?)', shiftId, DAY, '客观变化', '现在能验证', JSON.stringify(recipe));
   const body = { ...cardDraft('S1'), recipe, ...patch };
-  db.run('INSERT INTO cards (id, day, rank, shift_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)', id, DAY, rank, shiftId, JSON.stringify(body), AT);
+  db.run('INSERT INTO cards (user_id, id, day, rank, shift_id, body, created_at) VALUES ($user,?, ?, ?, ?, ?, ?)', id, DAY, rank, shiftId, JSON.stringify(body), AT);
   return body;
 }
 
@@ -65,10 +66,10 @@ test('统一设置读取、枚举校验、双向同步、推送凭据只写和 0
     serverchanConfigured: true, serverchanMask: 'SCTs****YZ', wecomConfigured: true, webPushEnabled: false,
   });
   assert.doesNotMatch(JSON.stringify(saved), /secret123456789|webhook-private-value/);
-  const file = path.join(config.root, '.secrets', 'push.json');
+  const file = path.join(userSecretsRoot(config, db.userId), 'push.json');
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { serverchanKey: sendKey, wecomWebhook: webhook });
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
-  assert.deepEqual(loadConfig({ root: config.root }).push, config.push);
+  assert.deepEqual(readPushSettings({ root: config.root }, db.user), { serverchanKey: sendKey, wecomWebhook: webhook });
   assert.deepEqual(db.kvGet('settings'), { theme: 'dark', accent: 'teal', pushTime: '07:05', language: 'zh-CN' });
   assert.equal(db.kvGet('profile').pushTime, '07:05');
 
@@ -76,9 +77,9 @@ test('统一设置读取、枚举校验、双向同步、推送凭据只写和 0
   await save({ accent: 'indigo' });
   assert.equal((await get()).body.pushTime, '08:30');
   assert.equal(db.kvGet('settings').pushTime, '08:30');
-  assert.deepEqual(config.push, { serverchanKey: sendKey, wecomWebhook: webhook });
+  assert.deepEqual(readPushSettings(config, db.user), { serverchanKey: sendKey, wecomWebhook: webhook });
   await save({ serverchanKey: '' });
-  assert.deepEqual(loadConfig({ root: config.root }).push, { serverchanKey: '', wecomWebhook: webhook });
+  assert.deepEqual(readPushSettings({ root: config.root }, db.user), { serverchanKey: '', wecomWebhook: webhook });
   await save({ wecomWebhook: '' });
   assert.deepEqual((await get()).body.pushChannels, defaultSettings.pushChannels);
 });
@@ -97,17 +98,17 @@ test('设置返回最近十条脱敏推送，业务导出排除配置密钥、�
   const { config, db, request } = fixture(t);
   await request('/api/settings', { serverchanKey: sendKey, wecomWebhook: webhook }, 'PUT');
   const modelKey = 'inactive-model-credential';
-  saveConnection(config, { mode: 'byok', providerId: 'deepseek', translateModel: 'm', apiKey: modelKey });
+  saveConnection(config, { mode: 'byok', providerId: 'deepseek', translateModel: 'm', apiKey: modelKey }, db.user);
   addCard(db, 'card', 1, {
     yours: `业务描述 ${modelKey} ${sendKey}`,
     signals: [{ url: 'https://public.example/story' }],
     recipe: { references: [{ url: 'https://user:legacy-pass@public.example/story' }], apiKey: 'historic-model-secret' },
   });
-  db.run("INSERT INTO drops (id, text, created_at, status) VALUES ('d', ?, ?, 'new')", `资料 ${webhook} token=drop-secret`, AT);
+  db.run("INSERT INTO drops (user_id, id, text, created_at, status) VALUES ($user,'d', ?, ?, 'new')", `资料 ${webhook} token=drop-secret`, AT);
   db.run("UPDATE sources SET config = ? WHERE id = 'ph'",
     JSON.stringify({ url: 'https://example.org/feed?q=feed&access_token=rss-secret', headers: { Authorization: 'Bearer header-secret' } }));
   for (let i = 0; i < 11; i++) {
-    db.run("INSERT INTO pushes (day, channel, title, body, sent_at, ok, error) VALUES (?, 'wecom', '小念', ?, ?, 0, ?)",
+    db.run("INSERT INTO pushes (user_id, day, channel, title, body, sent_at, ok, error) VALUES ($user,?, 'wecom', '小念', ?, ?, 0, ?)",
       DAY, '业务推送 ' + i, `${AT}/${i}`, `企业微信返回 400：${webhook} SCTunrelatedSecret1234`);
   }
   const { body: settings } = await request('/api/settings');
@@ -121,7 +122,9 @@ test('设置返回最近十条脱敏推送，业务导出排除配置密钥、�
   const { status, body: out } = await request('/api/settings/export');
   assert.equal(status, 200);
   assert.equal(out.brand, 'nian');
-  assert.deepEqual(Object.keys(out).sort(), ['brand', 'cards', 'decisions', 'drops', 'exportedAt', 'ledger', 'me', 'profile', 'settings', 'sources', 'trials', 'waits']);
+  assert.deepEqual(Object.keys(out).sort(), ['brand', 'cardChats', 'cards', 'decisions', 'dialogs', 'dimensionEvents', 'discoveries', 'drops',
+    'exportedAt', 'feedback', 'itemRescues', 'itemStates', 'items', 'ledger', 'me', 'preferences', 'profile', 'pushes', 'runs',
+    'settings', 'shiftHistory', 'shiftStates', 'shifts', 'sourcePreferences', 'sources', 'trials', 'waits']);
   assert.equal(out.cards[0].body.signals[0].url, 'https://public.example/story');
   assert.match(out.cards[0].body.yours, /业务描述/);
   for (const secret of [webhook, 'webhook-private-value', sendKey, modelKey, 'historic-model-secret', 'SCTunrelatedSecret', 'legacy-pass', 'rss-secret', 'header-secret', 'drop-secret']) {
@@ -138,7 +141,7 @@ test('state 用同一规则清洗两类卡片链接，信号源只按最近七�
   seedItems(db, DAY, [item(1), item(2), item(3)]);
   seedItems(db, '2026-11-20', [item(4)]);
   seedItems(db, '2026-11-28', [item(5)]);
-  db.run("UPDATE items SET shift_id = 's-card' WHERE id IN ('aihot:e1', 'aihot:e2')");
+  for (const id of ['aihot:e1', 'aihot:e2']) saveItemState(db, id, 'shift', '', 's-card');
   await request('/api/cards/card/decide', { v: 'try' });
   const state = (await request('/api/state')).body;
   assert.equal(state.brand, 'nian');
@@ -256,7 +259,7 @@ test('改一改未接模型返回 503，并发回合和途中拍板不会覆盖�
 test('开工记录核对卡片与试做，按类型与 ID 分别幂等', async t => {
   const { db, request } = fixture(t);
   addCard(db, 'same', 1);
-  db.run("INSERT INTO trials (id, title, steps, total_days, start_day) VALUES ('same', '独立试做', '[]', 7, ?)", DAY);
+  db.run("INSERT INTO trials (user_id, id, title, steps, total_days, start_day) VALUES ($user,'same', '独立试做', '[]', 7, ?)", DAY);
   const launch = (kind, id) => request(`/api/follow/export/${kind}/${id}/launch`, {});
   assert.equal((await launch('wait', 'same')).status, 400);
   assert.equal((await launch('card', 'missing')).status, 404);

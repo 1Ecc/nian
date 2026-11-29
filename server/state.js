@@ -1,4 +1,5 @@
 // 给前端的数据：一次取全“今日、跟进、信号、我”四页要用的东西；信号页的明细另有接口按需取。
+import { visibleItems, visibleSources } from './visibility.js';
 import { channels, safePushError } from './push.js';
 import { getProfile, profileReady } from './profile.js';
 import { dayOf, daysBetween, shiftDay } from './util.js';
@@ -15,8 +16,8 @@ const slotOrder = { awaken: 0, main: 1, wild: 2 };
 
 function cardsOf(db, from, to) {
   return db.all(
-    `SELECT c.id, c.day, c.body, c.shift_id, d.verdict, d.reason, d.decided_at FROM cards c LEFT JOIN decisions d ON d.card_id = c.id
-     WHERE c.day BETWEEN ? AND ? ORDER BY c.day DESC, c.rank`,
+    `SELECT c.id, c.day, c.body, c.shift_id, d.verdict, d.reason, d.decided_at FROM cards c LEFT JOIN decisions d ON d.card_id = c.id AND d.user_id = c.user_id
+     WHERE c.user_id = $user AND c.day BETWEEN ? AND ? ORDER BY c.day DESC, c.rank`,
     from, to,
   ).map(r => ({
     day: r.day, card: { id: r.id, shiftId: r.shift_id, ...cardSnapshot(r.body), decision: r.verdict ? { v: r.verdict, reason: r.reason, at: r.decided_at } : null },
@@ -27,12 +28,12 @@ function cardsOf(db, from, to) {
 // 补拍前几天的卡也算在今天。单日最多记 30 分钟，避免页面一直开着把数字撑大。
 function minutesSpent(db, tz, from, to) {
   const lastByDay = new Map();
-  for (const row of db.all('SELECT decided_at FROM decisions ORDER BY decided_at')) {
+  for (const row of db.all('SELECT decided_at FROM decisions WHERE user_id = $user ORDER BY decided_at')) {
     const d = dayOf(new Date(row.decided_at), tz);
     if (d >= from && d <= to) lastByDay.set(d, row.decided_at);
   }
   let ms = 0;
-  const seenByDay = new Map(db.all('SELECT k, v FROM kv WHERE k BETWEEN ? AND ?', `seen:${from}`, `seen:${to}`)
+  const seenByDay = new Map(db.all('SELECT k, v FROM user_kv WHERE user_id = $user AND k BETWEEN ? AND ?', `seen:${from}`, `seen:${to}`)
     .map(row => [row.k.slice(5), JSON.parse(row.v)]));
   for (const [d, last] of lastByDay) {
     const seen = seenByDay.get(d);
@@ -43,7 +44,7 @@ function minutesSpent(db, tz, from, to) {
 
 export function buildState({ db, config, llm, day }) {
   const profile = getProfile(db, config);
-  const runRow = db.get('SELECT * FROM runs WHERE day = ?', day);
+  const runRow = db.get('SELECT * FROM user_runs WHERE user_id = $user AND day = ?', day);
   const stats = runRow ? JSON.parse(runRow.stats) : {};
   const recentCards = cardsOf(db, shiftDay(day, -3), day);
   const cards = recentCards.filter(row => row.day === day).map(row => row.card);
@@ -54,7 +55,7 @@ export function buildState({ db, config, llm, day }) {
   const weekFrom = shiftDay(day, -6);
   const monthFrom = `${day.slice(0, 8)}01`;
 
-  const trialRows = db.all('SELECT * FROM trials ORDER BY start_day DESC, id');
+  const trialRows = db.all('SELECT * FROM trials WHERE user_id = $user ORDER BY start_day DESC, id');
   const trying = trialRows.filter((t) => !t.result || (t.result_at && daysBetween(t.result_at.slice(0, 10), day) <= 7)).map((t) => {
     const dayNo = trialDay(t, day);
     return {
@@ -62,29 +63,29 @@ export function buildState({ db, config, llm, day }) {
       result: t.result, fromToday: t.start_day === day, due: !t.result && dayNo >= t.total_days,
     };
   });
-  const waitRows = db.all('SELECT * FROM waits WHERE closed_at IS NULL ORDER BY start_day DESC');
+  const waitRows = db.all('SELECT * FROM waits WHERE user_id = $user AND closed_at IS NULL ORDER BY start_day DESC');
   const waiting = waitRows.map(w => ({ ...waitView(w), since: daysBetween(w.start_day, day) }));
-  const entries = db.all('SELECT * FROM ledger ORDER BY day DESC, id LIMIT 60').map((e) => ({
+  const entries = db.all('SELECT * FROM ledger WHERE user_id = $user ORDER BY day DESC, id LIMIT 60').map((e) => ({
     id: e.id, v: e.verdict, title: e.title, when: e.day, outcome: e.outcome, tag: e.tag, canReopen: Boolean(e.can_reopen), reopened: Boolean(e.reopened_at),
   }));
-  const decisionsThisMonth = db.get('SELECT COUNT(*) AS n FROM decisions d JOIN cards c ON c.id = d.card_id WHERE c.day >= ?', monthFrom).n;
-  const scannedThisMonth = db.get('SELECT COUNT(*) AS n FROM items WHERE day >= ?', monthFrom).n;
+  const decisionsThisMonth = db.get('SELECT COUNT(*) AS n FROM decisions d JOIN cards c ON c.id = d.card_id AND c.user_id = d.user_id WHERE d.user_id = $user AND c.day >= ?', monthFrom).n;
+  const scannedThisMonth = db.get(`SELECT COUNT(*) AS n FROM ${visibleItems} WHERE day >= ?`, monthFrom).n;
   const minutes = Math.round(minutesSpent(db, config.tz, monthFrom, day) / 60000);
 
   const sources = db.all(`WITH scanned AS (
-    SELECT source_id, COUNT(*) AS n FROM items WHERE day BETWEEN ? AND ? GROUP BY source_id
+    SELECT source_id, COUNT(*) AS n FROM ${visibleItems} WHERE day BETWEEN ? AND ? GROUP BY source_id
   ), picked AS (
-    SELECT i.source_id, COUNT(DISTINCT c.id) AS n FROM cards c JOIN items i ON i.shift_id = c.shift_id
-    WHERE c.day BETWEEN ? AND ? GROUP BY i.source_id
+    SELECT i.source_id, COUNT(DISTINCT c.id) AS n FROM cards c JOIN ${visibleItems} i ON i.shift_id = c.shift_id
+    WHERE c.user_id=$user AND c.day BETWEEN ? AND ? GROUP BY i.source_id
   ) SELECT s.*, COALESCE(scanned.n, 0) AS scanned, COALESCE(picked.n, 0) AS picked
-    FROM sources s LEFT JOIN scanned ON scanned.source_id = s.id LEFT JOIN picked ON picked.source_id = s.id
+    FROM ${visibleSources} s LEFT JOIN scanned ON scanned.source_id = s.id LEFT JOIN picked ON picked.source_id = s.id
     ORDER BY s.builtin DESC, s.created_at`, weekFrom, day, weekFrom, day).map(s => ({
       id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin), runnable: s.kind !== 'x-account',
       scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
       lastOkAt: s.last_ok_at, error: s.last_error,
     }));
 
-  const lastPush = db.get(`SELECT day, channel, body, sent_at, ok, error FROM pushes WHERE channel != 'test' ORDER BY id DESC LIMIT 1`);
+  const lastPush = db.get(`SELECT day, channel, body, sent_at, ok, error FROM pushes WHERE user_id = $user AND channel != 'test' ORDER BY id DESC LIMIT 1`);
   const lastDecided = cards.length && cards.every((c) => c.decision)
     ? cards.reduce((last, c) => c.decision.at > last ? c.decision.at : last, '')
     : null;
@@ -97,7 +98,7 @@ export function buildState({ db, config, llm, day }) {
     : null;
   const seenAt = db.kvGet(`seen:${day}`);
 
-  const followDrops = db.all('SELECT id, text, status, created_at FROM drops ORDER BY created_at DESC LIMIT 20').map((d) => ({
+  const followDrops = db.all('SELECT id, text, status, created_at FROM drops WHERE user_id = $user ORDER BY created_at DESC LIMIT 20').map((d) => ({
     id: d.id, text: d.text, status: d.status === 'new' ? '收到。读完后，下一次的卡里给你结论。' : d.status === 'queued' ? '正在读。' : d.status,
     createdAt: d.created_at,
   }));

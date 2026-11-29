@@ -1,3 +1,4 @@
+import { visibleItems, visibleShifts } from '../server/visibility.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFixtureLlm } from '../server/llm/index.js';
@@ -58,12 +59,12 @@ test('规则筛选：重复、近似重复、低分各有去向，每个来源�
   const { candidates, counts } = prefilter(db, config, DAY);
   assert.equal(candidates.length, 12);
   assert.ok(counts.dup >= 2);
-  assert.match(db.get(`SELECT fate_reason AS r FROM items WHERE id = 'aihot:e2'`).r, /是同一条/);
-  assert.match(db.get(`SELECT fate_reason AS r FROM items WHERE id = 'aihot:e4'`).r, /讲的是同一件事/);
+  assert.match(db.get(`SELECT fate_reason AS r FROM ${visibleItems} WHERE id = 'aihot:e2'`).r, /是同一条/);
+  assert.match(db.get(`SELECT fate_reason AS r FROM ${visibleItems} WHERE id = 'aihot:e4'`).r, /讲的是同一件事/);
   assert.equal(candidates.filter((c) => c.source_id === 'github').length, 5, '不带评分的来源不能被整体挤掉');
   assert.equal(candidates.find((c) => c.id === 'aihot:e3').echo, 1, '近似重复要记到留下的那条上');
-  assert.match(db.get(`SELECT fate_reason AS r FROM items WHERE id = 'aihot:e5'`).r, /来源评分 30/);
-  assert.equal(db.get(`SELECT COUNT(*) AS n FROM items WHERE fate = 'new'`).n, 12, '没送去归并的都要有去向');
+  assert.match(db.get(`SELECT fate_reason AS r FROM ${visibleItems} WHERE id = 'aihot:e5'`).r, /来源评分 30/);
+  assert.equal(db.get(`SELECT COUNT(*) AS n FROM ${visibleItems} WHERE fate = 'new'`).n, 12, '没送去归并的都要有去向');
   assert.ok(similar(grams(normTitle('完全不同的一句话在这里')), grams(normTitle('另外一个毫不相干的标题'))) < 0.2);
 });
 
@@ -88,8 +89,8 @@ test('日批端到端：每一条都有去向，最多 3 张卡，依据来自�
   assert.equal(f.scanned, f.dup + f.weak + f.offtopic + f.relevant + f.pending, '漏斗要对得上');
   assert.equal(f.pending, 0);
   assert.equal(f.cards, 3, '第 4 张和找不到出处的那张都不能要');
-  assert.equal(db.get(`SELECT fate_reason AS r FROM items WHERE id = 'aihot:e7'`).r, '模型没有交代去向，按无关处理');
-  assert.equal(db.get(`SELECT fate_reason AS r FROM shifts WHERE fate = 'skipped'`).r, '和你的目标不沾边');
+  assert.equal(db.get(`SELECT fate_reason AS r FROM ${visibleItems} WHERE id = 'aihot:e7'`).r, '模型没有交代去向，按无关处理');
+  assert.equal(db.get(`SELECT fate_reason AS r FROM ${visibleShifts} WHERE fate = 'skipped'`).r, '和你的目标不沾边');
 
   const third = JSON.parse(db.get(`SELECT body FROM cards WHERE rank = 3`).body);
   assert.equal(third.signals.length, 1, '模型给了不存在的依据编号时，用这个变化自己的条目');
@@ -101,7 +102,7 @@ test('没接模型时停在等模型，不算失败；档案没建好时不写�
   seedItems(db, DAY, [item(1)]);
   const { createLlm } = await import('../server/llm/index.js');
   const run = await runDaily({ db, config, llm: createLlm({ ...config, llm: { provider: 'none' } }), day: DAY });
-  assert.equal(run.stage, 'awaiting-llm');
+  assert.equal(run.stage, 'wait_model');
 
   const b = setup();
   b.db.kvSet('profile', { confirmed: false, goals: [], hours: 0, budget: 0, pushTime: '08:00', have: [], wont: [], learned: [] });

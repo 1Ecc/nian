@@ -6,7 +6,8 @@ import path from 'node:path';
 import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { createSwitchableLlm } from './llm/index.js';
-import { getRun, runDaily } from './pipeline/run.js';
+import { userContext } from './user-context.js';
+import { getRun, runDailyForUser } from './pipeline/run.js';
 import { morningPush } from './push.js';
 import { funnel } from './state.js';
 import { dayOf } from './util.js';
@@ -16,9 +17,17 @@ const cmd = args[0] || 'status';
 const flag = (name) => args.includes(`--${name}`);
 const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
 
-const config = loadConfig();
-const db = openDb(path.join(config.dataDir, 'paiban.db'));
-const llm = createSwitchableLlm(config);
+const baseConfig = loadConfig();
+const systemDb = openDb(path.join(baseConfig.dataDir, 'paiban.db'));
+const selected = opt('user');
+const user = selected ? systemDb.get('SELECT id,username,role FROM users WHERE disabled=0 AND (id=? OR username=?)',
+  selected, selected.trim().toLowerCase()) : systemDb.get("SELECT id,username,role FROM users WHERE role='owner' AND disabled=0 ORDER BY created_at,id LIMIT 1");
+if (!user) {
+  console.error(selected ? '找不到指定的启用账号' : '请先在本机回环地址初始化管理员账号');
+  systemDb.close();
+  process.exit(1);
+}
+const { db, config, llm } = userContext({ db: systemDb, config: baseConfig, llm: createSwitchableLlm(baseConfig) }, user);
 const day = opt('day') || dayOf(new Date(), config.tz);
 
 function report(run) {
@@ -38,14 +47,14 @@ function report(run) {
 
 if (cmd === 'daily') {
   console.log(`模型接入：${llm.name}`);
-  report(await runDaily({ db, config, llm, day, force: flag('force') }));
+  report(await runDailyForUser({ db, config, llm, user, day, force: flag('force') }));
 } else if (cmd === 'status') {
   report(getRun(db, day));
 } else if (cmd === 'push') {
   const out = await morningPush({ db, config, day });
   console.log(out.skipped ? `没有推送：${out.skipped}` : out.results ? out.results.map((r) => `${r.name}：${r.ok ? '已发' : `失败（${r.error}）`}`).join('\n') : (out.why || '今天已经处理过推送'));
 } else {
-  console.log('用法：node server/cli.js daily|status|push [--day YYYY-MM-DD] [--force]');
+  console.log('用法：node server/cli.js daily|status|push [--day YYYY-MM-DD] [--user 账号或 ID] [--force]');
   process.exitCode = 1;
 }
 db.close();

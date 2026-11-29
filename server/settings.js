@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { secretsRoot, writeSecret } from './secrets.js';
+import { visibleItems, visibleShifts, visibleSources } from './visibility.js';
 import { z } from 'zod';
 import { UserError } from './follow.js';
 import { readConnections } from './llm/connections.js';
@@ -24,12 +24,12 @@ const inputErrors = {
   theme: '请选择有效的外观主题', accent: '请选择有效的强调色', pushTime: '推送时间须为 HH:MM 格式',
   language: '目前仅支持简体中文', serverchanKey: 'Server酱 SendKey 格式无效', wecomWebhook: '企业微信 Webhook 格式无效',
 };
-const secretName = /^(?:key|apikey|sendkey|serverchankey|wecomwebhook|webhook(?:url|key)?|token|accesstoken|refreshtoken|authtoken|clientsecret|secret|auth|authorization|signature|passwd|password|credentials?)$/i;
+const secretName = /^(?:key|apikey|sendkey|serverchankey|wecomwebhook|webhook(?:url|key)?|token|accesstoken|refreshtoken|authtoken|clientsecret|secret|auth|authorization|signature|passwd|password(?:hash)?|tokenhash|credentials?)$/i;
 const isSecretName = (name) => secretName.test(name.replace(/[-_]/g, ''));
 
 function preferences(db, profile) {
-  const { theme = defaults.theme, accent = defaults.accent, language = defaults.language } = db.kvGet('settings') ?? {};
-  return { theme, accent, pushTime: profile.pushTime, language };
+  const { theme = defaults.theme, accent = defaults.accent, language = defaults.language, pushTime = profile.pushTime } = db.kvGet('settings') ?? {};
+  return { theme, accent, pushTime, language };
 }
 
 function scrubText(text, secrets) {
@@ -55,7 +55,7 @@ function pushSecrets({ push = {} }) {
 export function getSettings(db, config, profile = getProfile(db, config)) {
   const key = config.push?.serverchanKey || '';
   const secrets = pushSecrets(config);
-  const pushLogs = db.all('SELECT day, channel, body, sent_at, ok, error FROM pushes ORDER BY id DESC LIMIT 10').map(row => {
+  const pushLogs = db.all('SELECT day, channel, body, sent_at, ok, error FROM pushes WHERE user_id = $user ORDER BY id DESC LIMIT 10').map(row => {
     const error = safePushError(row.error);
     return {
       day: row.day, channel: row.channel, sentAt: row.sent_at, ok: Boolean(row.ok), error,
@@ -73,18 +73,6 @@ export function getSettings(db, config, profile = getProfile(db, config)) {
     },
     pushLogs,
   };
-}
-
-function writePushFile(config, push) {
-  const file = path.join(config.root, '.secrets', 'push.json');
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temp = `${file}.${randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(temp, JSON.stringify(push, null, 2), { mode: 0o600, flag: 'wx' });
-    fs.renameSync(temp, file);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
 }
 
 export function saveSettings(db, config, body) {
@@ -105,13 +93,14 @@ export function saveSettings(db, config, body) {
       const { fromSeed, ...next } = current;
       writeProfile(db, current, { ...next, pushTime: patch.pushTime });
     }
-    if (push) writePushFile(config, push);
+    if (push) writeSecret(path.join(secretsRoot(config), 'push.json'), push);
   });
   if (push) config.push = push;
 }
 
 function modelSecrets(config) {
-  const values = [config.llm?.apiKey, loadModelSettings(config)?.apiKey, process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_AUTH_TOKEN];
+  const values = config.user?.role === 'member' ? [] : [loadModelSettings(config)?.apiKey];
+  if (config.user?.role !== 'member') values.push(config.llm?.apiKey, process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_AUTH_TOKEN);
   try { values.push(...Object.values(readConnections(config).credentials).map(c => c.apiKey)); } catch { /* 导出业务数据独立于模型配置 */ }
   return values.filter(value => typeof value === 'string' && value);
 }
@@ -126,22 +115,46 @@ export function exportData(db, config) {
     }
     return value;
   };
-  const rows = (table, json = []) => db.all(`SELECT * FROM ${table} ORDER BY rowid`).map(row => {
+  const decoded = (records, json = []) => records.map(row => {
+    delete row.user_id;
+    delete row.owner_user_id;
     for (const field of json) if (row[field] !== null) row[field] = JSON.parse(row[field]);
     return row;
   });
+  const rows = (table, json) => decoded(db.all(`SELECT * FROM ${table} WHERE user_id=$user ORDER BY rowid`), json);
   const profile = getProfile(db, config);
   const data = scrub({
     profile,
     me: getMe(db, config),
     settings: preferences(db, profile),
-    sources: rows('sources', ['config']),
+    sources: decoded(db.all(`SELECT * FROM ${visibleSources} ORDER BY created_at,id`), ['config']),
     cards: rows('cards', ['body']),
     decisions: rows('decisions'),
     trials: rows('trials', ['steps', 'notes_json']),
     waits: rows('waits', ['ready_items_json', 'missing_items_json']),
     ledger: rows('ledger'),
     drops: rows('drops'),
+    cardChats: rows('card_chats', ['messages_json', 'draft_patch_json', 'presets_json']),
+    feedback: rows('feedback_events', ['payload_json']),
+    dimensionEvents: rows('me_dimension_events'),
+    discoveries: rows('learned_proposals'),
+    dialogs: rows('me_dialog_sessions', ['messages_json', 'draft_json']),
+    runs: rows('user_runs', ['stats']).map(({ stats, ...run }) => {
+      // 手动模型文件的绝对路径属于服务端运行环境。
+      delete stats.pending;
+      return { ...run, stats };
+    }),
+    shiftStates: rows('user_shift_states'),
+    items: db.all(`SELECT id,source_id,url,title,summary,author,published_at,fetched_at,day,score,fate,fate_reason,shift_id,rescued
+      FROM ${visibleItems} WHERE owner_user_id=$user ORDER BY day,id`),
+    shifts: decoded(db.all(`SELECT * FROM ${visibleShifts} WHERE owner_user_id=$user ORDER BY day,id`), ['recipe_json']),
+    shiftHistory: decoded(db.all(`SELECT h.* FROM shift_history h JOIN shifts s ON s.id=h.shift_id
+      WHERE s.owner_user_id=$user ORDER BY h.day,h.shift_id`), ['snapshot']),
+    itemStates: rows('user_item_states'),
+    itemRescues: rows('user_item_rescues'),
+    sourcePreferences: rows('user_source_prefs'),
+    pushes: rows('pushes').map(row => ({ ...row, error: safePushError(row.error) })),
+    preferences: Object.fromEntries(rows('user_kv').filter(({ k }) => !k.startsWith('run_lock:')).map(({ k, v }) => [k, JSON.parse(v)])),
   });
   return { exportedAt: nowIso(), brand: 'nian', ...data };
 }

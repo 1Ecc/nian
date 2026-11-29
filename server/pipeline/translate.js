@@ -1,3 +1,4 @@
+import { visibleItems, visibleShifts, saveShiftState } from '../visibility.js';
 // 译：对照用户档案，把当天的变化写成主卡、叫醒卡和野卡。
 // 卡上的依据（来源、链接、时间）由代码从库里取，不让模型自己写，保证“依据可查”。
 import fs from 'node:fs';
@@ -39,7 +40,7 @@ function userBlock(db, day, profile) {
   out.push(`每周能投入 ${profile.hours} 小时；每月愿意花 ¥${profile.budget}`);
   out.push(`已有的：${profile.have.join('、') || '（还没填）'}`);
   out.push(`不做的：${profile.wont.join('、') || '（没有写）'}`);
-  for (const dim of db.all('SELECT id, about, goals_json FROM me_dimensions WHERE lit = 1 ORDER BY updated_at DESC')) {
+  for (const dim of db.all('SELECT id, about, goals_json FROM me_dimensions WHERE user_id = $user AND lit = 1 ORDER BY updated_at DESC')) {
     out.push(`${dim.id}：${dim.about} · ${JSON.parse(dim.goals_json).join('、')}`);
   }
   const limits = db.kvGet('me_conditions')?.limits || [];
@@ -47,25 +48,25 @@ function userBlock(db, day, profile) {
   const learned = (profile.learned || []).filter((l) => !l.off);
   if (learned.length) out.push(`之前的推断（用户没有否认）：${learned.map((l) => l.t).join('；')}`);
 
-  const trying = db.all('SELECT title, total_days, start_day, weekly_hours FROM trials WHERE result IS NULL');
+  const trying = db.all('SELECT title, total_days, start_day, weekly_hours FROM trials WHERE user_id = $user AND result IS NULL');
   const { usedSlots, maxSlots, usedWeeklyHours, weeklyBudgetHours, remainingWeeklyHours } = trialSlots(db, profile, trying);
   out.push(`在试占用：${usedSlots}/${maxSlots} 个槽位，每周已占 ${usedWeeklyHours}/${weeklyBudgetHours} 小时，剩余 ${remainingWeeklyHours} 小时`);
   out.push('', '## 正在试', ...(trying.length ? trying.map((t) => `- 《${t.title}》第 ${Math.min(t.total_days, daysBetween(t.start_day, day) + 1)} 天，共 ${t.total_days} 天`) : ['（没有）']));
 
-  const waiting = db.all('SELECT id, title, wait_for, ready_items_json, missing_items_json FROM waits WHERE closed_at IS NULL');
+  const waiting = db.all('SELECT id, title, wait_for, ready_items_json, missing_items_json FROM waits WHERE user_id = $user AND closed_at IS NULL');
   out.push('', '## 正在等', ...(waiting.length ? waiting.map((w) =>
     `- waitId=${w.id}：《${w.title}》，等的是：${w.wait_for}；已具备：${w.ready_items_json}；仍缺：${w.missing_items_json}`) : ['（没有）']));
 
   const recent = db.all(
-    `SELECT c.day, c.body, d.verdict, d.reason FROM cards c LEFT JOIN decisions d ON d.card_id = c.id
-     WHERE c.day >= ? AND c.day < ? ORDER BY c.day DESC, c.rank`,
+    `SELECT c.day, c.body, d.verdict, d.reason FROM cards c LEFT JOIN decisions d ON d.card_id = c.id AND d.user_id=c.user_id
+     WHERE c.user_id = $user AND c.day >= ? AND c.day < ? ORDER BY c.day DESC, c.rank`,
     shiftDay(day, -14), day,
   );
   out.push('', '## 最近 14 天出过的卡和拍板', ...(recent.length
     ? recent.map((r) => `- ${r.day.slice(5)} 《${JSON.parse(r.body).title}》${r.verdict ? `拍板：${VERDICT[r.verdict]}${r.reason ? `，理由：${r.reason}` : ''}` : '还没拍板'}`)
     : ['（没有）']));
 
-  const reopen = db.all(`SELECT title FROM ledger WHERE reopened_at IS NOT NULL AND reopened_at >= ?`, shiftDay(day, -3));
+  const reopen = db.all(`SELECT title FROM ledger WHERE user_id = $user AND reopened_at IS NOT NULL AND reopened_at >= ?`, shiftDay(day, -3));
   if (reopen.length) out.push('', '## 用户想重新考虑的', ...reopen.map((r) => `- 《${r.title}》`));
   return out.join('\n');
 }
@@ -74,11 +75,12 @@ const strs = (arr, max, len) => arr.map((s) => clip(s, len)).filter(Boolean).sli
 
 export async function translateDay({ db, llm, config, day }) {
   const stats = { cards: 0, skipped: 0, invalid: 0, waitHits: 0, usage: null };
-  const shifts = db.all(`SELECT * FROM shifts WHERE (day = ? OR (prioritized = 1 AND day < ?))
+  const shifts = db.all(`SELECT * FROM ${visibleShifts} WHERE (day = ? OR (prioritized = 1 AND day < ?))
     AND stage = 'formed' AND fate = 'pool' ORDER BY prioritized DESC, day DESC, id`, day, day).map((s, i) => ({
     ...s,
     key: `S${i + 1}`,
-    items: db.all('SELECT * FROM items WHERE shift_id = ? ORDER BY rescued DESC, COALESCE(score, 50) DESC LIMIT 6', s.id),
+    items: db.all(`SELECT * FROM ${visibleItems} WHERE shift_id=? OR shared_shift_id=?
+      ORDER BY rescued DESC, COALESCE(score, 50) DESC LIMIT 6`, s.id, s.id),
   }));
   if (!shifts.length) {
     db.kvSet(`empty:${day}`, '今天刷到的内容里，没有归并出和“你能做什么”有关的变化。');
@@ -110,7 +112,7 @@ export async function translateDay({ db, llm, config, day }) {
     const counts = { main: 0, awaken: 0, wild: 0 };
     const awakened = new Set();
     let rank = 0;
-    for (const row of db.all('SELECT rank, shift_id, body FROM cards WHERE day = ? ORDER BY rank', day)) {
+    for (const row of db.all('SELECT rank, shift_id, body FROM cards WHERE user_id = $user AND day = ? ORDER BY rank', day)) {
       const { slot = 'main', waitId } = JSON.parse(row.body);
       counts[slot] += 1;
       if (slot === 'awaken' && waitId) awakened.add(waitId);
@@ -121,9 +123,9 @@ export async function translateDay({ db, llm, config, day }) {
       const s = byKey.get(c.shiftKey);
       const wait = c.slot === 'awaken' && hitWaitIds.has(c.waitId)
         ? db.get(`SELECT w.id, w.start_day, w.wait_for, c.id AS pending_card
-          FROM waits w LEFT JOIN cards c ON c.id = w.awakened_card_id
-          AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.card_id = c.id)
-          WHERE w.id = ? AND w.closed_at IS NULL`, c.waitId)
+          FROM waits w LEFT JOIN cards c ON c.id = w.awakened_card_id AND c.user_id=w.user_id
+          AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.card_id = c.id AND d.user_id=c.user_id)
+          WHERE w.user_id = $user AND w.id = ? AND w.closed_at IS NULL`, c.waitId)
         : null;
       const slot = c.slot === 'awaken' && !wait ? 'main' : c.slot;
       if (!s || carded.has(s.id) || counts[slot] >= limits[slot] || (wait && (awakened.has(wait.id) || wait.pending_card))) {
@@ -141,7 +143,7 @@ export async function translateDay({ db, llm, config, day }) {
       rank += 1;
       counts[slot] += 1;
       const { tools = [], effort = '', cost = '' } = JSON.parse(s.recipe_json);
-      const cardId = `${day}-c${rank}`;
+      const cardId = `${day}-c${rank}-${db.userId}`;
       const body = {
         slot,
         ambitionType: slot === 'wild' ? 'wildcard' : c.ambitionType,
@@ -171,10 +173,10 @@ export async function translateDay({ db, llm, config, day }) {
         waitFor: wait ? wait.wait_for : clip(c.waitFor, 160),
         ...(wait && { waitId: wait.id, waitedDays: daysBetween(wait.start_day, day) }),
       };
-      db.run('INSERT OR REPLACE INTO cards (id, day, rank, shift_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)', cardId, day, rank, s.id, JSON.stringify(body), nowIso());
-      db.run(`UPDATE shifts SET fate = 'card', fate_reason = '', card_id = ? WHERE id = ?`, cardId, s.id);
+      db.run('INSERT INTO cards (user_id, id, day, rank, shift_id, body, created_at) VALUES ($user,?, ?, ?, ?, ?, ?)', cardId, day, rank, s.id, JSON.stringify(body), nowIso());
+      saveShiftState(db, s.id, { fate: 'card', fate_reason: '', card_id: cardId }, nowIso());
       if (wait) {
-        db.run('UPDATE waits SET awakened_card_id = ? WHERE id = ?', cardId, wait.id);
+        db.run('UPDATE waits SET awakened_card_id = ? WHERE user_id = $user AND id = ?', cardId, wait.id);
         awakened.add(wait.id);
       }
       carded.add(s.id);
@@ -184,12 +186,12 @@ export async function translateDay({ db, llm, config, day }) {
     const reasons = new Map(out.skipped.map((k) => [k.shiftKey, clip(k.reason, 160)]));
     for (const s of shifts) {
       if (carded.has(s.id)) continue;
-      db.run(`UPDATE shifts SET fate = 'skipped', fate_reason = ? WHERE id = ?`, reasons.get(s.key) || '今天没有排进前 3', s.id);
+      saveShiftState(db, s.id, { fate: 'skipped', fate_reason: reasons.get(s.key) || '今天没有排进前 3' }, nowIso());
       stats.skipped += 1;
     }
 
     for (const w of out.waitChecks) {
-      const changed = db.run('UPDATE waits SET status = ?, status_day = ?, last_checked_at = ?, hit = ? WHERE id = ? AND closed_at IS NULL', clip(w.note, 160), day, nowIso(), w.hit ? 1 : 0, w.waitId);
+      const changed = db.run('UPDATE waits SET status = ?, status_day = ?, last_checked_at = ?, hit = ? WHERE user_id = $user AND id = ? AND closed_at IS NULL', clip(w.note, 160), day, nowIso(), w.hit ? 1 : 0, w.waitId);
       if (changed.changes && w.hit) stats.waitHits += 1;
     }
   });

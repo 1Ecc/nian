@@ -1,7 +1,8 @@
-// 定时：每天在推送时间前把日批跑完，到点推送。进程内的简单定时器，够单用户用。
+// 定时：共享抓取后按各账号自己的时间、档案和模型运行日批。
 import { getProfile } from './profile.js';
-import { getRun, runDaily } from './pipeline/run.js';
+import { fetchSharedSources, getRun, runDailyForUser } from './pipeline/run.js';
 import { morningPush } from './push.js';
+import { userContext, userModels } from './user-context.js';
 import { dayOf, timeOf } from './util.js';
 
 const LEAD_MIN = 40;          // 提前多久开始刷，留给抓取和模型
@@ -16,9 +17,11 @@ export function minusMinutes(hhmm, minutes) {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
-export function startScheduler({ db, config, llm, ctx = {}, log = () => {}, now = () => new Date(), intervalMs = 30000 }) {
+export function startScheduler({ db, config, llm, ctx = {}, log = () => {}, now = () => new Date(), intervalMs = 60000 }) {
   let busy = false;
-  const attempts = new Map(); // day → { n, at }
+  const models = userModels(config, llm, ctx.llmDeps);
+  const attempts = new Map();
+  let attemptDay;
 
   async function tick() {
     if (busy) return;
@@ -27,27 +30,54 @@ export function startScheduler({ db, config, llm, ctx = {}, log = () => {}, now 
       const t = now();
       const day = dayOf(t, config.tz);
       const hhmm = timeOf(t, config.tz);
-      const profile = getProfile(db, config);
       if (hhmm >= LATEST) return;
-      const push = async () => {
-        const out = await morningPush({ db, config, day, fetchImpl: ctx.fetchImpl });
-        if (out.results || out.skipped) log(`${day} 推送：${out.skipped || out.results.map((r) => `${r.name}${r.ok ? '已发' : `失败（${r.error}）`}`).join('，')}`);
-        return out;
-      };
-      const pushDue = hhmm >= profile.pushTime;
-      const pushed = pushDue ? await push() : null;
-
-      let run = getRun(db, day);
-      const a = attempts.get(day) || { n: 0, at: 0 };
-      // 停在“等模型”的，接上模型之后也要接着跑；手动模式除外，它等的是人。
-      const waitingOver = run?.stage === 'awaiting-llm' && llm.live && llm.name !== 'manual';
-      const needsRun = !run || waitingOver || db.kvGet('needs_backfill') || ['failed', 'fetching', 'sifting', 'translating'].includes(run.stage);
-      if (profile.confirmed && hhmm >= minusMinutes(profile.pushTime, LEAD_MIN) && needsRun && a.n < MAX_ATTEMPTS && Date.now() - a.at > RETRY_GAP_MS) {
-        attempts.set(day, { n: a.n + 1, at: Date.now() });
-        log(`开始刷 ${day}（第 ${a.n + 1} 次）`);
-        run = await runDaily({ db, config, llm, day, ctx });
-        log(`${day}：${run.stage}${run.error ? `，${run.error}` : ''}${run.note ? `，${run.note}` : ''}`);
-        if (pushDue && !pushed.done && !pushed.message && timeOf(now(), config.tz) < LATEST) await push();
+      if (day !== attemptDay) {
+        attemptDay = day;
+        attempts.clear();
+      }
+      const users = db.all("SELECT id,username,role FROM users WHERE disabled=0 ORDER BY created_at,id");
+      const work = [];
+      for (const user of users) {
+        try {
+          const scope = userContext({ db, config, llm: models }, user);
+          const profile = getProfile(scope.db, scope.config);
+          const pushTime = scope.db.kvGet('settings')?.pushTime ?? profile.pushTime;
+          const push = async () => {
+            const out = await morningPush({ ...scope, day, fetchImpl: ctx.fetchImpl });
+            if (out.results || out.skipped) log(`${day} 推送：${out.skipped || out.results.map(r => `${r.name}${r.ok ? '已发' : `失败（${r.error}）`}`).join('，')}`);
+            return out;
+          };
+          const pushDue = hhmm >= pushTime;
+          // 到期提醒不等公共抓取或别人的模型响应。
+          const pushed = pushDue ? await push() : null;
+          const run = getRun(scope.db, day);
+          const backfill = scope.db.kvGet('needs_backfill') === true;
+          const waiting = ['wait_model', 'awaiting-llm'].includes(run?.stage) && scope.llm.live;
+          const needsRun = !run || waiting || backfill || ['failed', 'fetching', 'sifting', 'translating'].includes(run.stage);
+          const a = attempts.get(user.id) ?? { n: 0, at: 0 };
+          const modelReady = waiting && run.stage === 'wait_model';
+          const canRetry = modelReady || a.n < MAX_ATTEMPTS && +t - a.at > RETRY_GAP_MS;
+          if (profile.confirmed && hhmm >= minusMinutes(pushTime, LEAD_MIN) && needsRun && canRetry) {
+            work.push({ scope, push, pushed, a });
+          }
+        } catch (err) {
+          log(`账号定时任务出错：${err.message}`);
+        }
+      }
+      if (!work.length) return;
+      const shared = await fetchSharedSources({ db, day, ctx, backfill: work.some(({ scope }) => scope.db.kvGet('needs_backfill') === true) });
+      if (!shared) return;
+      for (const { scope, push, pushed, a } of work) {
+        try {
+          if (!db.get('SELECT 1 FROM users WHERE id=? AND disabled=0', scope.user.id)) continue;
+          attempts.set(scope.user.id, { n: a.n + 1, at: +t });
+          log(`开始刷 ${day}（第 ${a.n + 1} 次）`);
+          const run = await runDailyForUser({ ...scope, day, ctx, shared });
+          log(`${day}：${run.stage}${run.error ? `，${run.error}` : ''}${run.note ? `，${run.note}` : ''}`);
+          if (pushed && !pushed.done && !pushed.message && timeOf(now(), config.tz) < LATEST) await push();
+        } catch (err) {
+          log(`账号定时任务出错：${err.message}`);
+        }
       }
     } catch (err) {
       log(`定时任务出错：${err.message}`);

@@ -1,0 +1,40 @@
+// 公共池只提供原始内容。筛选、捞回和去向始终由当前账号的状态覆盖。
+export const visibleSources = `(SELECT s.id,s.kind,s.name,s.descr,s.config,s.builtin,s.last_ok_at,s.last_error,s.created_at,
+    s.owner_user_id, COALESCE(p.enabled,s.enabled) AS enabled
+  FROM sources s LEFT JOIN user_source_prefs p ON p.source_id=s.id AND p.user_id=$user
+  WHERE s.owner_user_id IS NULL OR s.owner_user_id=$user)`;
+
+export const visibleItems = `(SELECT i.rowid,i.id,i.source_id,i.url,i.title,i.summary,i.author,i.published_at,i.fetched_at,i.day,i.score,
+    i.owner_user_id, COALESCE(t.fate,'new') AS fate, COALESCE(t.fate_reason,'') AS fate_reason,
+    t.shift_id, CASE WHEN i.owner_user_id IS NULL THEN i.shift_id END AS shared_shift_id, COALESCE(r.rescued,0) AS rescued
+  FROM items i LEFT JOIN user_item_states t ON t.item_id=i.id AND t.user_id=$user
+  LEFT JOIN user_item_rescues r ON r.item_id=i.id AND r.user_id=$user
+  WHERE i.owner_user_id IS NULL OR i.owner_user_id=$user)`;
+
+export const visibleShifts = `(SELECT s.id,s.day,s.title,s.shift,s.who,s.kind,s.item_count,s.stage,s.recipe_json,
+    s.missing_evidence,s.days_seen,s.created_at,s.owner_user_id,
+    COALESCE(t.fate,'pool') AS fate,COALESCE(t.fate_reason,'') AS fate_reason,t.card_id,
+    COALESCE(t.prioritized,0) AS prioritized,t.sent_to_wait_id
+  FROM shifts s LEFT JOIN user_shift_states t ON t.shift_id=s.id AND t.user_id=$user
+  WHERE s.owner_user_id IS NULL OR s.owner_user_id=$user)`;
+
+export function saveItemState(db, id, fate, reason, shiftId = null) {
+  db.run(`INSERT INTO user_item_states (user_id,item_id,fate,fate_reason,shift_id) VALUES ($user,?,?,?,?)
+    ON CONFLICT(user_id,item_id) DO UPDATE SET fate=excluded.fate,fate_reason=excluded.fate_reason,shift_id=excluded.shift_id`,
+  id, fate, reason, shiftId);
+}
+
+export function saveRescue(db, id, rescued, now) {
+  db.run(`INSERT INTO user_item_rescues VALUES ($user,?,?,?)
+    ON CONFLICT(user_id,item_id) DO UPDATE SET rescued=excluded.rescued,updated_at=excluded.updated_at`, id, Number(rescued), now);
+}
+
+export function saveShiftState(db, id, patch, now) {
+  const prior = db.get(`SELECT fate,fate_reason,card_id,prioritized,sent_to_wait_id FROM ${visibleShifts} WHERE id=?`, id);
+  if (!prior) return;
+  const { fate, fate_reason, card_id, prioritized, sent_to_wait_id } = { ...prior, ...patch };
+  db.run(`INSERT INTO user_shift_states VALUES ($user,?,?,?,?,?,?,?)
+    ON CONFLICT(user_id,shift_id) DO UPDATE SET fate=excluded.fate,fate_reason=excluded.fate_reason,
+    card_id=excluded.card_id,prioritized=excluded.prioritized,sent_to_wait_id=excluded.sent_to_wait_id,
+    updated_at=excluded.updated_at`, id, fate, fate_reason, card_id, prioritized, sent_to_wait_id, now);
+}

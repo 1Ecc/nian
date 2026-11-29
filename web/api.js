@@ -1,5 +1,18 @@
 const enc = encodeURIComponent;
 
+let unauthorizedHandler = null;
+const PUBLIC_AUTH_PATHS = new Set([
+  '/api/auth/status',
+  '/api/auth/setup',
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/logout',
+]);
+
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = typeof fn === 'function' ? fn : null;
+}
+
 function qs(params = {}) {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -35,6 +48,10 @@ export async function api(method, path, body) {
     try { data = text ? JSON.parse(text) : null; } catch { data = text ? { error: text } : null; }
   }
   if (!res.ok) {
+    const cleanPath = String(path || '').split('?')[0];
+    if (res.status === 401 && !PUBLIC_AUTH_PATHS.has(cleanPath)) {
+      unauthorizedHandler?.(data?.error || '登录已失效，请重新登录');
+    }
     const err = new Error(data?.error || `请求失败 (${res.status})`);
     err.status = res.status;
     err.data = data;
@@ -112,4 +129,21 @@ export const client = {
   draftProfile: (text) => api('POST', '/api/profile/draft', { text }),
   runPipeline: () => api('POST', '/api/run', {}),
   testPush: () => api('POST', '/api/push/test', {}),
+
+  getAuthStatus: () => api('GET', '/api/auth/status'),
+  authSetup: (payload) => api('POST', '/api/auth/setup', payload),
+  authLogin: (payload) => api('POST', '/api/auth/login', payload),
+  authRegister: (payload) => api('POST', '/api/auth/register', payload),
+  authLogout: () => api('POST', '/api/auth/logout', {}),
+  getAuthMe: () => api('GET', '/api/auth/me'),
+  updateAuthMe: (payload) => api('PUT', '/api/auth/me', payload),
+  changePassword: (payload) => api('POST', '/api/auth/password', payload),
+  getAuthSessions: () => api('GET', '/api/auth/sessions'),
+  revokeAuthSession: (id) => api('DELETE', `/api/auth/sessions/${enc(id)}`, {}),
+
+  getAdminInvites: () => api('GET', '/api/admin/invites'),
+  createAdminInvite: (payload) => api('POST', '/api/admin/invites', payload),
+  revokeAdminInvite: (id) => api('POST', `/api/admin/invites/${enc(id)}/revoke`, {}),
+  getAdminUsers: () => api('GET', '/api/admin/users'),
+  setAdminUserStatus: (id, disabled) => api('PUT', `/api/admin/users/${enc(id)}/status`, { disabled: Boolean(disabled) }),
 };

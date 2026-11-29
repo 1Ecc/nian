@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { createApi } from '../server/api.js';
 import { openDb } from '../server/db.js';
 import { createFixtureLlm } from '../server/llm/index.js';
 import { getRun, runDaily, seedSources } from '../server/pipeline/run.js';
@@ -10,7 +9,7 @@ import { saveProfile } from '../server/profile.js';
 import { buildMorning, morningPush } from '../server/push.js';
 import { startScheduler } from '../server/scheduler.js';
 import { shiftDay } from '../server/util.js';
-import { item, seedItems, setup } from './helpers.js';
+import { createApi, item, seedItems, setup } from './helpers.js';
 
 const DAY = '2026-11-27';
 const webhook = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecom-private-token';
@@ -48,7 +47,7 @@ test('启用的来源全部失败时保留抓取重试，已有条目或投喂�
   assert.equal(retried.stats.fetched, true);
   assert.equal(retried.error, null);
 
-  db.run("INSERT INTO drops (id, text, created_at, status) VALUES ('drop-one', '用户线索', ?, 'new')", DAY);
+  db.run("INSERT INTO drops (user_id, id, text, created_at, status) VALUES ($user,'drop-one', '用户线索', ?, 'new')", DAY);
   const withDrop = await runDaily({ ...context, ctx, day: shiftDay(DAY, 1) });
   assert.equal(withDrop.stage, 'done');
   assert.equal(withDrop.stats.drops, 1);
@@ -159,9 +158,9 @@ test('等待模型前已抓过当天时，通过「我」首次确认后仍能�
 });
 
 function dueTrial(db, day) {
-  db.run("INSERT INTO trials (id, title, steps, total_days, start_day) VALUES ('due', '做样机', '[]', 7, ?)", shiftDay(day, -6));
+  db.run("INSERT INTO trials (user_id, id, title, steps, total_days, start_day) VALUES ($user,'due', '做样机', '[]', 7, ?)", shiftDay(day, -6));
 }
-const setStage = (db, stage) => db.run('INSERT OR REPLACE INTO runs (day, stage, started_at) VALUES (?, ?, ?)', DAY, stage, DAY);
+const setStage = (db, stage) => db.run('INSERT OR REPLACE INTO user_runs (user_id, day, stage, started_at) VALUES ($user,?, ?, ?)', DAY, stage, DAY);
 
 test('到期提醒独立于未运行、等模型和失败的日批，进行中仍等待', t => {
   const { db, config } = fixture(t);
@@ -235,7 +234,7 @@ test('定时器到点时在启动缺失批次前发出到期提醒，无事项�
   assert.equal(db.get("SELECT COUNT(*) AS n FROM pushes WHERE channel = 'wecom' AND ok = 1").n, 1);
   db.run('DELETE FROM trials');
   const tomorrow = shiftDay(DAY, 1);
-  db.run("INSERT INTO runs (day, stage, started_at) VALUES (?, 'done', ?)", tomorrow, tomorrow);
+  db.run("INSERT INTO user_runs (user_id, day, stage, started_at) VALUES ($user,?, 'done', ?)", tomorrow, tomorrow);
   for (let i = 0; i < 2; i++) await morningPush({ db, config, day: tomorrow });
   assert.equal(db.get("SELECT COUNT(*) AS n FROM pushes WHERE day = ? AND channel = 'skip'", tomorrow).n, 1);
 });

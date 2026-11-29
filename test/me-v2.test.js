@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { createApi } from '../server/api.js';
 import { createFixtureLlm, createSwitchableLlm, LlmPending } from '../server/llm/index.js';
 import { activateConnection, saveConnection } from '../server/llm/connections.js';
 import { z } from 'zod';
-import { setup, item, seedItems } from './helpers.js';
+import { createApi, setup, item, seedItems } from './helpers.js';
 
 const ids = ['career', 'interest', 'efficiency', 'finance', 'health', 'growth', 'other'];
 const day = '2026-11-12';
@@ -24,7 +23,7 @@ function app(handlers = {}) {
 
 test('旧档案与种子可首次初始化，保留未确认状态，不凭空推断维度', async () => {
   const { db, config, read } = app();
-  db.run("DELETE FROM kv WHERE k='profile'");
+  db.kvDelete('profile');
   const seed = { goals: ['旧目标'], hours: 8, budget: 500, have: ['画图'], wont: ['露脸'], pushTime: '09:30' };
   fs.writeFileSync(path.join(config.dataDir, 'profile.seed.json'), JSON.stringify(seed));
   const me = await read('/api/me');
@@ -153,8 +152,8 @@ test('学习只接受真实证据，确认维度或条件、撤回动态、拒�
   await put('/api/me/dimensions/career', draft);
   seedItems(db, day, [item(1)]);
   await post('/api/signals/items/aihot:e1/rescue');
-  db.run("INSERT INTO decisions VALUES ('c','pass','重运营','2026-11-12')");
-  db.run("INSERT INTO ledger (id,verdict,title,day,outcome) VALUES ('l','pass','回头看',?,'结论')", day);
+  db.run("INSERT INTO decisions (user_id,card_id,verdict,reason,decided_at) VALUES ($user,'c','pass','重运营','2026-11-12')");
+  db.run("INSERT INTO ledger (user_id, id,verdict,title,day,outcome) VALUES ($user,'l','pass','回头看',?,'结论')", day);
   const { proposals, me } = await post('/api/me/discoveries/summarize');
   assert.equal(proposals.length, 2);
   assert.equal(me.pendingDiscoveries.length, 2);
@@ -221,7 +220,7 @@ test('活动连接的对话、归纳模型各自可配置，未指定则复用�
 test('只有自动发现点亮的维度，撤回后同步移除自动摘要与档案背景', async () => {
   const { db, post } = app({ learn: { discoveries: [{ targetType: 'dimension', dimId: 'health',
     appendAbout: '在意作息', text: '留意作息工具', evidenceIds: ['decision:c'] }] } });
-  db.run("INSERT INTO decisions VALUES ('c','try','想试试记录作息','2026-11-12')");
+  db.run("INSERT INTO decisions (user_id,card_id,verdict,reason,decided_at) VALUES ($user,'c','try','想试试记录作息','2026-11-12')");
   const { proposals } = await post('/api/learn/summarize');
   const confirmed = await post('/api/learn/' + proposals[0].id + '/confirm');
   const dim = confirmed.me.dimensions.find(d => d.id === 'health');

@@ -1,3 +1,4 @@
+import { visibleItems, visibleShifts, saveItemState } from '../visibility.js';
 // 筛：先用规则去重、去掉低分，再让模型把剩下的归并成“变化”。
 // 每一条都会留下去向和理由（items.fate / fate_reason），信号页据此展示筛选过程。
 import fs from 'node:fs';
@@ -28,16 +29,18 @@ export function similar(a, b) {
 /** 规则筛选：重复的、来源评分低的、超出当天处理上限的，直接标记去向。返回要送模型的候选。 */
 export function prefilter(db, config, day) {
   const fresh = db.all(
-    `SELECT * FROM items WHERE day = ? AND fate = 'new'
+    `SELECT * FROM ${visibleItems} i WHERE day = ? AND fate = 'new'
+     AND (rescued=1 OR NOT EXISTS (SELECT 1 FROM user_source_prefs p WHERE p.user_id=$user AND p.source_id=i.source_id AND p.enabled=0))
+     AND (rescued=1 OR NOT EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.owner_user_id=$user AND s.enabled=0))
      ORDER BY rescued DESC, COALESCE(score, 50) DESC, COALESCE(published_at, fetched_at) DESC`,
     day,
   );
-  const setFate = (id, fate, reason) => db.run('UPDATE items SET fate = ?, fate_reason = ? WHERE id = ?', fate, reason, id);
+  const setFate = (id, fate, reason) => saveItemState(db, id, fate, reason);
 
   // 前 7 天已经看过的链接和标题
   const seenUrl = new Map();
   const seenTitle = new Map();
-  for (const old of db.all(`SELECT url, title FROM items WHERE day < ? AND day >= ? AND fate != 'dup'`, day, shiftDay(day, -7))) {
+  for (const old of db.all(`SELECT url, title FROM ${visibleItems} WHERE day < ? AND day >= ? AND fate NOT IN ('dup','new')`, day, shiftDay(day, -7))) {
     const u = canonicalUrl(old.url);
     if (u) seenUrl.set(u, '前几天已经看过');
     const t = normTitle(old.title);
@@ -123,8 +126,8 @@ export async function siftDay({ db, llm, config, day }) {
   if (!candidates.length) return stats;
 
   // 模型这一步如果没做成，候选仍是“还没筛”的状态，下次从这里接着来。
-  const previews = db.all(`SELECT id,title,missing_evidence FROM shifts
-    WHERE stage='emerging' AND day BETWEEN ? AND ? ORDER BY day DESC,id LIMIT 50`, shiftDay(day, -7), shiftDay(day, -1));
+  const previews = db.all(`SELECT id,title,missing_evidence FROM ${visibleShifts}
+    WHERE owner_user_id=$user AND stage='emerging' AND day BETWEEN ? AND ? ORDER BY day DESC,id LIMIT 50`, shiftDay(day, -7), shiftDay(day, -1));
   const priorIds = new Set(previews.map(s => s.id));
   const result = await llm.json({
     day,
@@ -138,13 +141,13 @@ export async function siftDay({ db, llm, config, day }) {
 
   const used = new Set();
   db.tx(() => {
-    let seq = db.get('SELECT COUNT(*) AS n FROM shifts WHERE day = ?', day).n;
+    let seq = db.get('SELECT COUNT(*) AS n FROM shifts WHERE owner_user_id=$user AND day=?', day).n;
     for (const s of result.data.shifts.slice(0, MAX_SHIFTS)) {
       const picked = [...new Set(s.items)].map((n) => candidates[n - 1]).filter((it) => it && !used.has(it.id));
       if (!picked.length) continue;
       const stage = s.stage || 'formed';
-      const prior = priorIds.has(s.continues) ? db.get("SELECT * FROM shifts WHERE id=? AND stage='emerging' AND day<?", s.continues, day) : null;
-      const oldItems = prior ? db.all('SELECT * FROM items WHERE shift_id=?', prior.id) : [];
+      const prior = priorIds.has(s.continues) ? db.get(`SELECT * FROM ${visibleShifts} WHERE id=? AND owner_user_id=$user AND stage='emerging' AND day<?`, s.continues, day) : null;
+      const oldItems = prior ? db.all(`SELECT * FROM ${visibleItems} WHERE shift_id=?`, prior.id) : [];
       const linked = [...oldItems, ...picked];
       // 同一弱预告最多两条线索；更多未补齐缺口的观察作为独立快照。
       const resume = prior && (stage === 'formed' || linked.length <= 2);
@@ -155,16 +158,16 @@ export async function siftDay({ db, llm, config, day }) {
       if (resume) {
         shiftId = prior.id;
         db.run('INSERT INTO shift_history VALUES (?,?,?,?)', shiftId, prior.day, prior.stage, JSON.stringify(prior));
-        db.run(`UPDATE shifts SET day=?,title=?,shift=?,who=?,kind=?,item_count=?,stage=?,recipe_json=?,missing_evidence=?,days_seen=? WHERE id=?`,
+        db.run(`UPDATE shifts SET day=?,title=?,shift=?,who=?,kind=?,item_count=?,stage=?,recipe_json=?,missing_evidence=?,days_seen=? WHERE id=? AND owner_user_id=$user`,
           ...data, prior.days_seen + daysBetween(prior.day, day), shiftId);
       } else {
-        do { shiftId = `${day}-s${++seq}`; } while (db.get('SELECT id FROM shifts WHERE id=?', shiftId));
-        db.run(`INSERT INTO shifts (day,title,shift,who,kind,item_count,stage,recipe_json,missing_evidence,created_at,id)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?)`, ...data, nowIso(), shiftId);
+        do { shiftId = `${day}-s${++seq}-${db.userId}`; } while (db.get('SELECT id FROM shifts WHERE id=?', shiftId));
+        db.run(`INSERT INTO shifts (day,title,shift,who,kind,item_count,stage,recipe_json,missing_evidence,created_at,id,owner_user_id)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,$user)`, ...data, nowIso(), shiftId);
       }
       for (const it of picked) {
         used.add(it.id);
-        db.run(`UPDATE items SET fate = 'shift', fate_reason = '', shift_id = ? WHERE id = ?`, shiftId, it.id);
+        saveItemState(db, it.id, 'shift', '', shiftId);
       }
       stats.shifts += 1;
       stats.inShifts += picked.length;
@@ -172,7 +175,7 @@ export async function siftDay({ db, llm, config, day }) {
     const mark = (it, reason) => {
       if (!it || used.has(it.id)) return;
       used.add(it.id);
-      db.run(`UPDATE items SET fate = 'offtopic', fate_reason = ? WHERE id = ?`, reason, it.id);
+      saveItemState(db, it.id, 'offtopic', reason);
       stats.offtopic += 1;
     };
     for (const g of result.data.ignored) for (const n of g.items) mark(candidates[n - 1], clip(g.reason, 120));

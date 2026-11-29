@@ -1,11 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { UserError } from '../follow.js';
 import { PROVIDERS, getProvider } from './providers.js';
 import { buildModels, connectionModels } from './models.js';
-import { SUBSCRIPTION_ADAPTERS, buildSubscription } from './subscriptions.js';
+import { readSecret, secretsRoot, writeSecret } from '../secrets.js';
+import { SUBSCRIPTION_ADAPTERS, buildSubscription, assertSubscriptionAccess, SUBSCRIPTION_OWNER_ONLY } from './subscriptions.js';
 
-const location = (config) => path.join(config.root, '.secrets', 'llm-connections.json');
+const location = (config) => path.join(secretsRoot(config), 'llm-connections.json');
+const readLegacy = config => readSecret(path.join(secretsRoot(config), 'llm.json'), '旧模型配置格式不正确');
 const empty = () => ({ version: 2, activeConnectionId: null, connections: [], models: [], subscriptions: [], credentials: {} });
 const clean = (v, max = 300) => String(v ?? '').trim().slice(0, max);
 
@@ -59,55 +62,63 @@ function replace(state, built) {
 }
 
 /** 读取旧单连接配置或环境配置，在内存中迁移；首次写入才落盘，旧文件保留。 */
-export function readConnections(config) {
-  if (fs.existsSync(location(config))) {
-    const state = JSON.parse(fs.readFileSync(location(config), 'utf8'));
+export function readConnections(config, user = config.user) {
+  if (user !== config.user) config = { ...config, user };
+  const member = user && user.role !== 'owner';
+  const state = readSecret(location(config), '模型连接配置格式不正确');
+  if (state) {
     if (state.version !== 2 || !Array.isArray(state.connections)) throw new Error('模型连接配置格式不正确');
+    if (member) {
+      const allowed = state.connections.filter(c => c.mode === 'byok');
+      const ids = new Set(allowed.map(c => c.id));
+      state.subscriptions = [];
+      state.connections = allowed;
+      state.models = state.models.filter(m => allowed.some(c => Object.values(c.modelIds).includes(m.id)));
+      state.credentials = Object.fromEntries(Object.entries(state.credentials).filter(([id]) => ids.has(id)));
+      if (!ids.has(state.activeConnectionId)) state.activeConnectionId = null;
+    }
     return state;
   }
-  const oldFile = path.join(config.root, '.secrets', 'llm.json');
-  const saved = fs.existsSync(oldFile);
-  const old = saved ? JSON.parse(fs.readFileSync(oldFile, 'utf8')) : config.llm;
-  const state = empty();
-  if (!['anthropic', 'openai', 'cli'].includes(old.provider)) return state;
+  const fallback = empty();
+  if (member) return fallback;
+  const saved = readLegacy(config);
+  const old = saved || config.llm;
+  if (!['anthropic', 'openai', 'cli'].includes(old?.provider) || (old.provider === 'openai' && !old.baseUrl)) return fallback;
   const providerId = old.provider === 'cli' || old.provider === 'anthropic' ? 'anthropic'
     : PROVIDERS.find((p) => p.id !== 'custom' && old.baseUrl?.replace(/\/+$/, '') === p.baseUrl)?.id || 'custom';
   const translateModel = old.translateModel || old.siftModel || (old.provider === 'anthropic' ? 'claude-opus-5-5' : '');
   const input = { ...old, translateModel, siftModel: old.siftModel || translateModel, providerId, mode: old.provider === 'cli' ? 'subscription' : 'byok', name: '原有模型连接', credentialSource: saved ? 'connection' : 'environment' };
-  const built = buildConnection(state, input, 'legacy', { legacy: true });
-  replace(state, built);
-  state.activeConnectionId = 'legacy';
-  return state;
+  const built = buildConnection(fallback, input, 'legacy', { legacy: true });
+  replace(fallback, built);
+  fallback.activeConnectionId = 'legacy';
+  return fallback;
 }
 
-function write(config, state) {
-  const file = location(config);
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${crypto.randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, file);
-  } finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
-}
-
-export function saveConnection(config, input) {
+export function saveConnection(config, input, user = config.user) {
+  if (user !== config.user) config = { ...config, user };
+  assertSubscriptionAccess(user, input);
   const state = readConnections(config);
   const id = input.id ? clean(input.id, 80) : crypto.randomUUID();
   if (input.id && !state.connections.some((c) => c.id === id)) throw new Error('找不到这条连接，请重新打开');
   const built = buildConnection(state, input, id);
   replace(state, built);
-  write(config, state);
+  writeSecret(location(config), state);
   return id;
 }
 
-export function activateConnection(config, id) {
+export function activateConnection(config, id, user = config.user) {
+  if (user !== config.user) config = { ...config, user };
   const state = readConnections(config);
-  if (id !== null && !state.connections.some((c) => c.id === id)) throw new Error('找不到这条连接');
+  if (id !== null && !state.connections.some(c => c.id === id)) {
+    if (user && user.role !== 'owner') throw new UserError(SUBSCRIPTION_OWNER_ONLY, 403);
+    throw new Error('找不到这条连接');
+  }
   state.activeConnectionId = id;
-  write(config, state);
+  writeSecret(location(config), state);
 }
 
-export function removeConnection(config, id) {
+export function removeConnection(config, id, user = config.user) {
+  if (user !== config.user) config = { ...config, user };
   const state = readConnections(config);
   const connection = state.connections.find((c) => c.id === id);
   if (!connection) throw new Error('找不到这条连接');
@@ -116,10 +127,12 @@ export function removeConnection(config, id) {
   state.models = state.models.filter((m) => !Object.values(connection.modelIds).includes(m.id));
   state.subscriptions = state.subscriptions.filter((s) => s.id !== connection.subscriptionId);
   delete state.credentials[id];
-  write(config, state);
+  writeSecret(location(config), state);
 }
 
-export function prepareConnection(config, input) {
+export function prepareConnection(config, input, user = config.user) {
+  if (user !== config.user) config = { ...config, user };
+  assertSubscriptionAccess(user, input);
   const state = readConnections(config);
   const id = input.id || 'draft';
   const built = buildConnection(state, input, id);
@@ -133,23 +146,39 @@ function runtimeFor(config, state, connection) {
   return {
     ...config.llm, provider: connection.mode === 'subscription' ? (connection.providerId === 'openai' ? 'codex' : 'cli') : provider.protocol,
     apiKey: state.credentials[connection.id]?.apiKey || '', baseUrl: connection.baseUrl, cliCommand: '',
-    credentialSource: connection.mode === 'subscription' ? 'subscription' : connection.credentialSource,
+    credentialSource: connection.mode === 'subscription' ? 'subscription' : config.user?.role === 'member' ? 'connection' : connection.credentialSource,
     ...connectionModels(state, connection),
   };
 }
 
-export function activeRuntime(config) {
+export function activeRuntime(config, user = config.user) {
+  if (user !== config.user) config = { ...config, user };
   const state = readConnections(config);
   // 保留开发期 manual/fixture 入口，但从不回退到平台付费凭据。
-  if (!state.connections.length && !fs.existsSync(location(config)) && ['manual', 'fixture', 'none'].includes(config.llm.provider)) return config.llm;
+  if (!state.connections.length && !fs.existsSync(location(config))) {
+    const legacy = user?.role === 'member' ? null : readLegacy(config);
+    if (legacy && ['manual', 'none'].includes(legacy.provider) && user?.role !== 'member') return { ...config.llm, ...legacy };
+    const testManual = config.llm.provider === 'manual' && Boolean(process.env.NODE_TEST_CONTEXT);
+    if (!legacy && (['fixture', 'none'].includes(config.llm.provider) || testManual
+      || (config.llm.provider === 'manual' && user?.role !== 'member'))) return { ...config.llm, apiKey: '' };
+  }
   return runtimeFor(config, state, state.connections.find((c) => c.id === state.activeConnectionId));
 }
 
-export function publicConnections(config) {
+export function publicConnections(config, user = config.user) {
+  if (user !== config.user) config = { ...config, user };
   const state = readConnections(config);
   return {
-    version: 2, activeConnectionId: state.activeConnectionId, providers: PROVIDERS, subscriptionAdapters: SUBSCRIPTION_ADAPTERS,
-    connections: state.connections.map((c) => ({ ...c, cliCommand: '', ...connectionModels(state, c), hasKey: Boolean(state.credentials[c.id]?.apiKey || c.providerId === 'anthropic' && c.credentialSource === 'environment' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)),
-      subscription: state.subscriptions.find((s) => s.id === c.subscriptionId) || null })),
+    version: 2, activeConnectionId: state.activeConnectionId, providers: PROVIDERS, subscriptionAdapters: user && user.role !== 'owner' ? [] : SUBSCRIPTION_ADAPTERS,
+    connections: state.connections.map(c => ({
+      id: c.id, name: c.name, providerId: c.providerId, mode: c.mode, baseUrl: c.baseUrl, cliCommand: '',
+      modelIds: c.modelIds, subscriptionId: c.subscriptionId, credentialSource: c.credentialSource,
+      updatedAt: c.updatedAt, test: c.test, ...connectionModels(state, c),
+      hasKey: Boolean(state.credentials[c.id]?.apiKey || user?.role !== 'member' && c.providerId === 'anthropic'
+        && c.credentialSource === 'environment' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)),
+      subscription: state.subscriptions.find(s => s.id === c.subscriptionId) || null,
+    })),
   };
 }
+
+export const hasConnectionsFile = config => fs.existsSync(location(config));

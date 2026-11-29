@@ -3,14 +3,53 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
+import { createHash, randomBytes, randomUUID, scryptSync } from 'node:crypto';
+import { after } from 'node:test';
+import { createServer as httpServer } from '../server/index.js';
+import { createApi as apiHandler } from '../server/api.js';
+import { writeSecret, userSecretsRoot } from '../server/secrets.js';
 import { openDb } from '../server/db.js';
-import { loadConfig } from '../server/config.js';
+import { loadConfig, ROOT } from '../server/config.js';
 import { seedSources } from '../server/pipeline/run.js';
+
+const TEST_SALT = randomBytes(16);
+const TEST_PASSWORD = `scrypt:${TEST_SALT.toString('hex')}:${scryptSync('test-password', TEST_SALT, 64).toString('hex')}`;
+export const TEST_USER = { id: 'test-owner', role: 'owner', username: 'test-owner', displayName: '测试管理员' };
+const databaseCookies = new WeakMap();
+const serverCookies = new WeakMap();
+
+export function testOwner(database) {
+  const user = TEST_USER;
+  const now = new Date().toISOString();
+  database.run(`INSERT OR IGNORE INTO users (id,username,display_name,role,password_hash,created_at)
+    VALUES (?,?,?,?,?,?)`, user.id, user.username, user.displayName, user.role, TEST_PASSWORD, now);
+  const token = randomBytes(32).toString('base64url');
+  database.run(`INSERT INTO sessions(id,user_id,token_hash,created_at,last_seen_at,expires_at)
+    VALUES (?,?,?,?,?,?)`, randomUUID(), user.id, createHash('sha256').update(token).digest('hex'),
+  now, now, new Date(Date.now() + 86400000).toISOString());
+  databaseCookies.set(database.raw, `nian_session=${token}`);
+  return database.forUser(user);
+}
+
+export function createServer(options) {
+  const server = httpServer(options);
+  serverCookies.set(server, databaseCookies.get(options.db.raw));
+  return server;
+}
+
+export function createApi(options) {
+  const handler = apiHandler(options);
+  return (method, url, query, body) => handler(method, url, query, body, { user: options.db.user });
+}
 
 export function setup(overrides = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paiban-test-'));
-  const config = { ...loadConfig(), dataDir, llm: { provider: 'fixture', siftModel: 'm', translateModel: 'm', fallbacks: 'off' }, push: { serverchanKey: '', wecomWebhook: '' }, ...overrides };
-  const db = openDb(':memory:');
+  after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const config = { ...loadConfig({ root: dataDir, webDir: path.join(ROOT, 'web') }), dataDir,
+    llm: { provider: 'fixture', siftModel: 'm', translateModel: 'm', fallbacks: 'off' },
+    push: { serverchanKey: '', wecomWebhook: '' }, ...overrides };
+  const db = testOwner(openDb(':memory:'));
+  if (overrides.push) writeSecret(path.join(userSecretsRoot(config, db.userId), 'push.json'), overrides.push);
   // 测试不联网：默认信号源写进去再全部关掉，条目由各个测试自己塞。
   seedSources(db);
   db.run('UPDATE sources SET enabled = 0');
@@ -19,9 +58,9 @@ export function setup(overrides = {}) {
 }
 
 /** 直接走服务的 HTTP 请求处理器，便于在禁止监听端口的环境测试。 */
-export function requestInProcess(server, url, { method = 'GET', headers, body } = {}) {
+export function requestInProcess(server, url, { method = 'GET', headers, body, encrypted = false } = {}) {
   const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(body)]), {
-    method, url, headers: { host: 'localhost:4180', ...Object.fromEntries(new Headers(headers)) },
+    method, url, socket: { encrypted }, headers: { host: 'localhost:4180', cookie: serverCookies.get(server), ...Object.fromEntries(new Headers(headers)) },
   });
   return new Promise((resolve, reject) => {
     const chunks = [];

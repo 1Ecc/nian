@@ -1,3 +1,4 @@
+import { visibleItems, visibleShifts, visibleSources, saveShiftState, saveRescue } from './visibility.js';
 import { randomUUID } from 'node:crypto';
 import { feedback } from './feedback.js';
 import { UserError } from './follow.js';
@@ -13,15 +14,16 @@ function integer(value, min) {
 
 // 预告跨日补证后沿用同一 ID。每个时间窗口取其中最后一次观察，历史日仍可核查。
 const observed = `WITH observations AS (
-  SELECT id,day,stage,NULL AS snapshot FROM shifts WHERE day BETWEEN ? AND ?
-  UNION ALL SELECT shift_id,day,stage,snapshot FROM shift_history WHERE day BETWEEN ? AND ?
+  SELECT id,day,stage,NULL AS snapshot FROM ${visibleShifts} WHERE day BETWEEN ? AND ?
+  UNION ALL SELECT h.shift_id,h.day,h.stage,h.snapshot FROM shift_history h
+  JOIN ${visibleShifts} s ON s.id=h.shift_id WHERE h.day BETWEEN ? AND ?
 ), ranked AS (
   SELECT *,ROW_NUMBER() OVER (PARTITION BY id ORDER BY day DESC) AS newest FROM observations
 )`;
 
 /** 筛选漏斗：看了多少、各种去向各多少、归并成几个变化、写成几张卡。 */
 export function funnel(db, from, to) {
-  const fates = Object.fromEntries(db.all('SELECT fate, COUNT(*) AS n FROM items WHERE day >= ? AND day <= ? GROUP BY fate', from, to).map((r) => [r.fate, r.n]));
+  const fates = Object.fromEntries(db.all(`SELECT fate, COUNT(*) AS n FROM ${visibleItems} WHERE day >= ? AND day <= ? GROUP BY fate`, from, to).map((r) => [r.fate, r.n]));
   const scanned = Object.values(fates).reduce((a, b) => a + b, 0);
   const stages = Object.fromEntries(db.all(observed + 'SELECT stage,count(*) AS n FROM ranked WHERE newest=1 GROUP BY stage', from, to, from, to).map(r => [r.stage, r.n]));
   return {
@@ -35,7 +37,7 @@ export function funnel(db, from, to) {
     relevant: fates.shift || 0,
     shifts: stages.formed || 0, formed: stages.formed || 0, emerging: stages.emerging || 0,
     byFate: { shift: 0, offtopic: 0, weak: 0, dup: 0, new: 0, ...fates },
-    cards: db.get('SELECT COUNT(*) AS n FROM cards WHERE day >= ? AND day <= ?', from, to).n,
+    cards: db.get('SELECT COUNT(*) AS n FROM cards WHERE user_id = $user AND day >= ? AND day <= ?', from, to).n,
   };
 }
 
@@ -50,7 +52,7 @@ export function listItems(db, { from, to, fate, source, shift, q, limit = 60, of
   if (source) { where.push('i.source_id = ?'); args.push(source); }
   if (shift) { where.push('i.shift_id = ?'); args.push(shift); }
   if (q) { where.push('(i.title LIKE ? OR i.summary LIKE ? OR i.author LIKE ? OR src.name LIKE ? OR i.source_id LIKE ?)'); const like = `%${q.replace(/[%_]/g, '')}%`; args.push(like, like, like, like, like); }
-  const sql = `FROM items i LEFT JOIN sources src ON src.id = i.source_id LEFT JOIN shifts s ON s.id = i.shift_id WHERE ${where.join(' AND ')}`;
+  const sql = `FROM ${visibleItems} i LEFT JOIN ${visibleSources} src ON src.id = i.source_id LEFT JOIN ${visibleShifts} s ON s.id = i.shift_id WHERE ${where.join(' AND ')}`;
   const total = db.get(`SELECT COUNT(*) AS n ${sql}`, ...args).n;
   const rows = db.all(
     `SELECT i.id, i.title, i.url, i.author, i.source_id, i.published_at, i.day, i.score, i.fate, i.fate_reason, i.rescued, i.summary,
@@ -69,11 +71,12 @@ export function listItems(db, { from, to, fate, source, shift, q, limit = 60, of
   };
 }
 
-const shiftSelect = 'SELECT s.*, c.body FROM shifts s LEFT JOIN cards c ON c.id=s.card_id';
+const shiftSelect = `SELECT s.*, c.body FROM ${visibleShifts} s LEFT JOIN cards c ON c.id=s.card_id AND c.user_id=$user`;
 
 function shiftView(db, s, through = null) {
   const evidence = db.all(`SELECT id,title,url,author AS "from",source_id AS source,COALESCE(published_at,fetched_at) AS at
-    FROM items WHERE shift_id=? AND (? IS NULL OR day<=?) ORDER BY rescued DESC, id`, s.id, through, through).map(it => ({ ...it, url: evidenceUrl(it.url) }));
+    FROM ${visibleItems} WHERE (shift_id=? OR shared_shift_id=?) AND (? IS NULL OR day<=?)
+    ORDER BY rescued DESC,id`, s.id, s.id, through, through).map(it => ({ ...it, url: evidenceUrl(it.url) }));
   const recipe = JSON.parse(s.recipe_json);
   return { id: s.id, day: s.day, stage: s.stage, kind: s.kind, title: s.title, shift: s.shift, contrast: s.shift,
     who: s.who, count: s.item_count, fate: s.fate, reason: s.fate_reason, prioritized: Boolean(s.prioritized),
@@ -92,22 +95,22 @@ export function getShift(db, id) {
 export function listShifts(db, { from, to, stage = 'formed', kind }) {
   if (!['all', 'emerging', 'formed'].includes(stage)) throw new UserError('未知的变化阶段');
   if (kind && !ShiftKind.safeParse(kind).success) throw new UserError('未知的变化类型');
-  const rows = db.all(observed + `SELECT s.*,c.body,r.snapshot FROM ranked r JOIN shifts s ON s.id=r.id
-    LEFT JOIN cards c ON c.id=s.card_id WHERE r.newest=1 AND (?='all' OR r.stage=?)
+  const rows = db.all(observed + `SELECT s.*,c.body,r.snapshot FROM ranked r JOIN ${visibleShifts} s ON s.id=r.id
+    LEFT JOIN cards c ON c.id=s.card_id AND c.user_id=$user WHERE r.newest=1 AND (?='all' OR r.stage=?)
     AND (?='' OR COALESCE(json_extract(r.snapshot,'$.kind'),s.kind)=?)
-    ORDER BY r.day DESC,s.prioritized DESC,CASE COALESCE(json_extract(r.snapshot,'$.fate'),s.fate) WHEN 'card' THEN 0 WHEN 'pool' THEN 1 ELSE 2 END,
+    ORDER BY r.day DESC,s.prioritized DESC,CASE s.fate WHEN 'card' THEN 0 WHEN 'pool' THEN 1 ELSE 2 END,
       COALESCE(json_extract(r.snapshot,'$.item_count'),s.item_count) DESC,s.id`, from, to, from, to, stage, stage, kind || '', kind || '');
   return rows.map(row => {
     if (!row.snapshot) return shiftView(db, row);
-    const prior = JSON.parse(row.snapshot);
-    return shiftView(db, prior, prior.day);
+    const { day, stage, kind, title, shift, who, item_count, recipe_json, missing_evidence, days_seen } = JSON.parse(row.snapshot);
+    return shiftView(db, { ...row, day, stage, kind, title, shift, who, item_count, recipe_json, missing_evidence, days_seen }, day);
   });
 }
 
 export function listCards(db, { from, to }) {
   return db.all(`SELECT c.*,s.title AS shift_title,d.verdict,d.reason,d.decided_at FROM cards c
-    LEFT JOIN shifts s ON c.shift_id=s.id LEFT JOIN decisions d ON c.id=d.card_id
-    WHERE c.day BETWEEN ? AND ? ORDER BY c.day DESC,c.rank`, from, to).map(c => {
+    LEFT JOIN ${visibleShifts} s ON c.shift_id=s.id LEFT JOIN decisions d ON c.id=d.card_id AND d.user_id=c.user_id
+    WHERE c.user_id = $user AND c.day BETWEEN ? AND ? ORDER BY c.day DESC,c.rank`, from, to).map(c => {
     const { goal, title, suggest, suggestWhy, cost, slot } = JSON.parse(c.body);
     return { id: c.id, day: c.day, goal, title, shiftId: c.shift_id, shiftTitle: c.shift_title, suggest, suggestWhy, cost, slot: slot || 'main',
       decision: c.verdict ? { v: c.verdict, reason: c.reason, at: c.decided_at } : null };
@@ -123,7 +126,7 @@ export function prioritize(db, id, value) {
     if (next === s.prioritized) return;
     // 保留原略过理由，取消尚未消费的优先标记时恢复原去向。
     const fate = next ? 'pool' : (s.reason ? 'skipped' : s.fate);
-    db.run('UPDATE shifts SET prioritized=?,fate=? WHERE id=?', Number(next), fate, id);
+    saveShiftState(db, id, { prioritized: Number(next), fate }, nowIso());
     feedback(db, 'prioritize', 'shift', id, { prioritized: next, title: s.title });
   });
   return getShift(db, id);
@@ -135,13 +138,13 @@ export function promote(db, id, day) {
     if (!s.sentToWaitId && s.stage !== 'emerging') throw new UserError('只能把预告放进在等', 409);
     const waitId = s.sentToWaitId || randomUUID();
     if (!s.sentToWaitId) {
-      db.run(`INSERT INTO waits (id,title,wait_for,start_day,origin,ready_items_json,missing_items_json,status)
-        VALUES (?,?,?,?,'wish',?,?,'今天开始盯')`, waitId, s.title, s.missingEvidence, day,
+      db.run(`INSERT INTO waits (user_id, id,title,wait_for,start_day,origin,ready_items_json,missing_items_json,status)
+        VALUES ($user,?,?,?,?,'wish',?,?,'今天开始盯')`, waitId, s.title, s.missingEvidence, day,
       JSON.stringify(s.evidence.map(it => it.title)), JSON.stringify([s.missingEvidence]));
-      db.run('UPDATE shifts SET sent_to_wait_id=? WHERE id=?', waitId, id);
+      saveShiftState(db, id, { sent_to_wait_id: waitId }, nowIso());
       feedback(db, 'add_wish', 'shift', id, { waitId, title: s.title });
     }
-    return { wait: waitView(db.get('SELECT * FROM waits WHERE id=?', waitId)), shift: getShift(db, id) };
+    return { wait: waitView(db.get('SELECT * FROM waits WHERE user_id = $user AND id=?', waitId)), shift: getShift(db, id) };
   });
 }
 
@@ -150,15 +153,15 @@ export function rescue(db, rawId, body) {
   try { id = decodeURIComponent(rawId); } catch { throw new UserError('条目编号无效'); }
   if (body.rescued !== undefined && typeof body.rescued !== 'boolean' || body.toggle !== undefined && typeof body.toggle !== 'boolean') throw new UserError('捞回标记需要布尔值');
   db.tx(() => {
-    const it = db.get('SELECT * FROM items WHERE id=?', id);
+    const it = db.get(`SELECT * FROM ${visibleItems} WHERE id=?`, id);
     if (!it) throw new UserError('没有这一条', 404);
     const next = body.rescued ?? (body.toggle ? !it.rescued : true);
     if (next === Boolean(it.rescued)) return;
-    db.run('UPDATE items SET rescued=? WHERE id=?', Number(next), id);
+    saveRescue(db, id, next, nowIso());
     if (next) {
-      db.run(`INSERT INTO drops (id,text,created_at,rescue_item_id,status) VALUES (?,?,?,?,'new')`, randomUUID(), [it.title, evidenceUrl(it.url)].filter(Boolean).join(' '), nowIso(), id);
+      db.run(`INSERT INTO drops (user_id, id,text,created_at,rescue_item_id,status) VALUES ($user,?,?,?,?,'new')`, randomUUID(), [it.title, evidenceUrl(it.url)].filter(Boolean).join(' '), nowIso(), id);
     } else {
-      db.run("DELETE FROM drops WHERE rescue_item_id=? AND status='new'", id);
+      db.run("DELETE FROM drops WHERE user_id = $user AND rescue_item_id=? AND status='new'", id);
     }
     feedback(db, 'rescue', 'item', id, { rescued: next, title: it.title });
   });

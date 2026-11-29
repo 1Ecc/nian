@@ -1,3 +1,4 @@
+import { visibleItems, visibleShifts } from './visibility.js';
 import { followWaitView, isWork, ledgerView, trialView } from './follow-views.js';
 import { daysBetween } from './util.js';
 
@@ -65,10 +66,10 @@ function achievements(db, entries, wins, trialRows, feedback, outcomes) {
   }).map(ledgerMark);
   const fromFeedback = (type) => feedback.filter((e) => e.event_type === type).map((e) =>
     mark(e.created_at.slice(0, 10), JSON.parse(e.payload_json).title || ''));
-  const seeds = db.all("SELECT start_day, title FROM waits WHERE origin = 'wish'").map((w) => mark(w.start_day, w.title));
+  const seeds = db.all("SELECT start_day, title FROM waits WHERE user_id = $user AND origin = 'wish'").map((w) => mark(w.start_day, w.title));
   const wakeups = db.all(`SELECT COALESCE(c.day, w.status_day, substr(w.last_checked_at, 1, 10), w.start_day) AS day, w.title
-    FROM waits w LEFT JOIN cards c ON c.id = w.awakened_card_id WHERE w.hit = 1 OR c.id IS NOT NULL`).map(ledgerMark);
-  const matured = db.all("SELECT day, title FROM shifts WHERE sent_to_wait_id IS NOT NULL AND stage = 'formed'").map(ledgerMark);
+    FROM waits w LEFT JOIN cards c ON c.id = w.awakened_card_id AND c.user_id=w.user_id WHERE w.user_id = $user AND (w.hit = 1 OR c.id IS NOT NULL)`).map(ledgerMark);
+  const matured = db.all(`SELECT day,title FROM ${visibleShifts} WHERE sent_to_wait_id IS NOT NULL AND stage='formed'`).map(ledgerMark);
   const good = outcomes.filter((o) => o.good);
   return [
     achievement('first-win', '出手', '第一炮', '常规', '完成第 1 件在试并成功收口', 1, wins.map(ledgerMark)),
@@ -104,14 +105,14 @@ export function buildFollow(db, { day, profile, trialRows, waitRows, drops }) {
   const openTrials = trialRows.filter((t) => t.result === null);
   const trials = openTrials.map((t) => trialView(t, day));
   const entries = db.all(`SELECT l.*, c.body AS card_body FROM ledger l LEFT JOIN cards c
-    ON c.id = l.card_id AND l.verdict = 'try' AND l.tag = '试过，成了' ORDER BY l.day DESC, l.rowid DESC`);
+    ON c.id = l.card_id AND c.user_id=l.user_id AND l.verdict = 'try' AND l.tag = '试过，成了' WHERE l.user_id = $user ORDER BY l.day DESC, l.rowid DESC`);
   const wins = entries.filter(isWork);
   const works = wins.map((e) => ({
     id: e.id, ledgerId: e.id, cardId: e.card_id, serial: e.serial, title: e.title, date: e.day,
     impact: e.impact, svgIcon: e.svg_icon || '',
   }));
   const feedback = db.all(`SELECT event_type, entity_type, entity_id, created_at, payload_json FROM feedback_events
-    WHERE event_type IN ('cut_4h', 'prompt_launch', 'ledger_good_pass', 'ledger_missed') ORDER BY created_at, rowid`);
+    WHERE user_id = $user AND event_type IN ('cut_4h', 'prompt_launch', 'ledger_good_pass', 'ledger_missed') ORDER BY created_at, rowid`);
   const outcomes = passOutcomes(entries, feedback);
   return {
     slots: trialSlots(db, profile, openTrials),
@@ -120,8 +121,8 @@ export function buildFollow(db, { day, profile, trialRows, waitRows, drops }) {
     drops,
     stats: {
       worksCount: works.length,
-      decidedCount: db.get('SELECT COUNT(*) AS n FROM decisions').n,
-      filteredNoise: db.get("SELECT COUNT(*) AS n FROM items WHERE fate IN ('dup', 'weak', 'offtopic')").n,
+      decidedCount: db.get('SELECT COUNT(*) AS n FROM decisions WHERE user_id = $user').n,
+      filteredNoise: db.get(`SELECT COUNT(*) AS n FROM ${visibleItems} WHERE fate IN ('dup','weak','offtopic')`).n,
       savedHours: entries.reduce((sum, e) => sum + e.saved_hours, 0) + outcomes.filter((o) => o.good).length * 4,
     },
     achievements: achievements(db, entries, wins, trialRows, feedback, outcomes),

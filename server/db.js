@@ -1,7 +1,6 @@
-// 存储：Node 内置的 SQLite。第一版只服务一个用户，所以表里还没有 user_id；
-// 多用户时哪些表要加这一列，见 docs/架构.md。
 import fs from 'node:fs';
 import path from 'node:path';
+import { DimensionId } from './pipeline/schemas.js';
 import { DatabaseSync } from 'node:sqlite';
 
 const SCHEMA = `
@@ -21,7 +20,7 @@ CREATE TABLE IF NOT EXISTS sources (
   created_at TEXT NOT NULL
 );
 
--- 刷到的每一条。fate 记录它在筛选里的去向，信号页据此展示“刷了什么、筛了什么”。
+-- 刷到的每一条。旧 fate 等字段用于一次性认领，新的去向存入 user_item_states。
 --   new      刚抓到，还没筛
 --   dup      和另一条是同一件事
 --   weak     来源评分低，或超出当天处理上限
@@ -46,7 +45,7 @@ CREATE TABLE IF NOT EXISTS items (
 CREATE INDEX IF NOT EXISTS items_day ON items(day, fate);
 CREATE INDEX IF NOT EXISTS items_shift ON items(shift_id);
 
--- 变化：若干条信号归并成的“什么变得可能了”。fate: pool（待译）、card（写成了卡）、skipped（没进卡）
+-- 变化：若干条信号归并成的“什么变得可能了”。新去向写入 user_shift_states。
 CREATE TABLE IF NOT EXISTS shifts (
   id TEXT PRIMARY KEY,
   day TEXT NOT NULL,
@@ -124,8 +123,7 @@ CREATE TABLE IF NOT EXISTS drops (
   item_id TEXT
 );
 
--- 每天一次的日批。stage: fetching → sifting → translating → done；
--- awaiting-llm 表示停在等模型（未接模型，或手动模式在等结果）；failed 表示出错。
+-- 单机版日批留作迁移来源。新运行记录写入 user_runs。
 CREATE TABLE IF NOT EXISTS runs (
   day TEXT PRIMARY KEY,
   stage TEXT NOT NULL,
@@ -159,8 +157,10 @@ CREATE TABLE IF NOT EXISTS shift_history (
 );
 CREATE INDEX IF NOT EXISTS shift_history_day ON shift_history(day);
 CREATE TABLE IF NOT EXISTS me_dimensions (
-  id TEXT PRIMARY KEY, lit INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '',
-  about TEXT NOT NULL DEFAULT '', goals_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT
+  user_id TEXT NOT NULL DEFAULT '__legacy_owner__', id TEXT NOT NULL,
+  lit INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '',
+  about TEXT NOT NULL DEFAULT '', goals_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT,
+  PRIMARY KEY(user_id,id)
 );
 CREATE TABLE IF NOT EXISTS me_dimension_events (
   id TEXT PRIMARY KEY, dim_id TEXT NOT NULL, date_label TEXT NOT NULL, kind TEXT NOT NULL,
@@ -183,6 +183,10 @@ CREATE TABLE IF NOT EXISTS feedback_events (
 `;
 
 const additions = {
+  items: { source_id: "TEXT NOT NULL DEFAULT ''", url: "TEXT NOT NULL DEFAULT ''",
+    title: "TEXT NOT NULL DEFAULT ''", summary: "TEXT NOT NULL DEFAULT ''", author: "TEXT NOT NULL DEFAULT ''",
+    published_at: 'TEXT', fetched_at: "TEXT NOT NULL DEFAULT ''", score: 'REAL',
+    fate_reason: "TEXT NOT NULL DEFAULT ''", rescued: 'INTEGER NOT NULL DEFAULT 0' },
   shifts: { stage: "TEXT NOT NULL DEFAULT 'formed'", recipe_json: "TEXT NOT NULL DEFAULT '{}'",
     missing_evidence: "TEXT NOT NULL DEFAULT ''", days_seen: 'INTEGER NOT NULL DEFAULT 1',
     prioritized: 'INTEGER NOT NULL DEFAULT 0', sent_to_wait_id: 'TEXT', created_at: 'TEXT' },
@@ -197,17 +201,154 @@ const additions = {
     badge: "TEXT NOT NULL DEFAULT ''" },
 };
 
-export function numberWorks(db) {
+export const LEGACY_USER = '__legacy_owner__';
+
+const privateTables = {
+  cards: 'day, rank', decisions: 'card_id', trials: 'id', waits: 'id', ledger: 'day',
+  drops: 'created_at', pushes: 'day', card_chats: 'card_id', feedback_events: 'created_at',
+  me_dimension_events: 'dim_id', learned_proposals: 'status', me_dialog_sessions: 'id',
+};
+
+const USER_SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL CHECK(role IN ('owner','member')), password_hash TEXT NOT NULL,
+  disabled INTEGER NOT NULL DEFAULT 0, failed_attempts INTEGER NOT NULL DEFAULT 0, locked_until TEXT,
+  created_at TEXT NOT NULL, last_login_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE, user_agent TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT,
+  remember INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS sessions_user_active ON sessions(user_id, revoked_at, expires_at);
+CREATE TABLE IF NOT EXISTS invite_codes (
+  id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, code_prefix TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL, max_uses INTEGER NOT NULL DEFAULT 1,
+  used_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT, revoked_at TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auth_audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, username TEXT NOT NULL DEFAULT '',
+  event TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_kv (
+  user_id TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL, PRIMARY KEY(user_id,k)
+);
+CREATE TABLE IF NOT EXISTS user_runs (
+  user_id TEXT NOT NULL, day TEXT NOT NULL, stage TEXT NOT NULL, started_at TEXT NOT NULL,
+  finished_at TEXT, stats TEXT NOT NULL DEFAULT '{}', note TEXT NOT NULL DEFAULT '', error TEXT,
+  PRIMARY KEY(user_id,day)
+);
+CREATE TABLE IF NOT EXISTS user_shift_states (
+  user_id TEXT NOT NULL, shift_id TEXT NOT NULL, fate TEXT NOT NULL DEFAULT 'pool',
+  fate_reason TEXT NOT NULL DEFAULT '', card_id TEXT, prioritized INTEGER NOT NULL DEFAULT 0,
+  sent_to_wait_id TEXT, updated_at TEXT NOT NULL, PRIMARY KEY(user_id,shift_id)
+);
+CREATE TABLE IF NOT EXISTS user_item_rescues (
+  user_id TEXT NOT NULL, item_id TEXT NOT NULL, rescued INTEGER NOT NULL,
+  updated_at TEXT NOT NULL, PRIMARY KEY(user_id,item_id)
+);
+CREATE TABLE IF NOT EXISTS user_source_prefs (
+  user_id TEXT NOT NULL, source_id TEXT NOT NULL, enabled INTEGER NOT NULL,
+  updated_at TEXT NOT NULL, PRIMARY KEY(user_id,source_id)
+);
+CREATE TABLE IF NOT EXISTS user_item_states (
+  user_id TEXT NOT NULL, item_id TEXT NOT NULL, fate TEXT NOT NULL, fate_reason TEXT NOT NULL DEFAULT '',
+  shift_id TEXT, PRIMARY KEY(user_id,item_id)
+);
+CREATE INDEX IF NOT EXISTS user_items_shift ON user_item_states(user_id,shift_id);
+`;
+
+const scopedTables = [...Object.keys(privateTables), 'me_dimensions', 'user_kv', 'user_runs',
+  'user_shift_states', 'user_item_states', 'user_item_rescues', 'user_source_prefs'];
+const ownedTables = ['sources', 'items', 'shifts'];
+
+function addColumn(db, table, name, type) {
+  if (!db.all(`PRAGMA table_info(${table})`).some(col => col.name === name)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
+}
+
+function migrateUsers(db) {
+  db.exec(USER_SCHEMA);
+  for (const [table, index] of Object.entries(privateTables)) {
+    addColumn(db, table, 'user_id', "TEXT NOT NULL DEFAULT '__legacy_owner__'");
+    db.exec(`CREATE INDEX IF NOT EXISTS ${table}_user ON ${table}(user_id, ${index})`);
+  }
+  for (const table of ownedTables) {
+    addColumn(db, table, 'owner_user_id', 'TEXT');
+    db.exec(`CREATE INDEX IF NOT EXISTS ${table}_owner ON ${table}(owner_user_id)`);
+  }
+  if (!db.all('PRAGMA table_info(me_dimensions)').some(col => col.name === 'user_id' && col.pk)) {
+    const owner = db.all('PRAGMA table_info(me_dimensions)').some(col => col.name === 'user_id')
+      ? "COALESCE(NULLIF(user_id,''), '__legacy_owner__')" : "'__legacy_owner__'";
+    db.exec(`
+      ALTER TABLE me_dimensions RENAME TO old_me_dimensions;
+      CREATE TABLE me_dimensions (
+        user_id TEXT NOT NULL DEFAULT '__legacy_owner__', id TEXT NOT NULL,
+        lit INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '',
+        goals_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT, PRIMARY KEY(user_id,id)
+      );
+      INSERT INTO me_dimensions SELECT ${owner}, id, lit, summary, about, goals_json, updated_at FROM old_me_dimensions;
+      DROP TABLE old_me_dimensions;
+    `);
+  }
+
+  if (db.get('SELECT 1 FROM users LIMIT 1') || db.kvGet('legacy_staged')) return;
+  const businessKey = "k NOT IN ('schema_version','legacy_migrated','legacy_staged','legacy_secret_cleanup') AND k NOT LIKE 'run_lock:%' AND k NOT LIKE 'shared:%'";
+  db.run(`INSERT OR IGNORE INTO user_kv SELECT ?, k, v FROM kv WHERE ${businessKey}`, LEGACY_USER);
+  db.run(`DELETE FROM kv WHERE ${businessKey}`);
+  db.run('INSERT OR IGNORE INTO user_runs SELECT ?, * FROM runs', LEGACY_USER);
+  db.run(`UPDATE sources SET owner_user_id=? WHERE builtin=0 AND owner_user_id IS NULL`, LEGACY_USER);
+  // 单机版关闭内建源是一项个人偏好。新成员仍从内建默认配置开始。
+  db.run(`INSERT OR IGNORE INTO user_source_prefs
+    SELECT ?,id,enabled,created_at FROM sources WHERE builtin=1 AND owner_user_id IS NULL AND enabled=0`, LEGACY_USER);
+  db.run('UPDATE sources SET enabled=1 WHERE builtin=1 AND owner_user_id IS NULL AND enabled=0');
+  db.run(`UPDATE items SET owner_user_id=? WHERE owner_user_id IS NULL
+    AND (source_id='drop' OR source_id IN (SELECT id FROM sources WHERE owner_user_id=?)
+      OR id IN (SELECT item_id FROM drops))`, LEGACY_USER, LEGACY_USER);
+  // 由旧投喂或自建源生成的变化也属于主人，配方与历史快照可能包含私有内容。
+  db.run(`UPDATE shifts SET owner_user_id=? WHERE owner_user_id IS NULL
+    AND id IN (SELECT shift_id FROM items WHERE owner_user_id=?)`, LEGACY_USER, LEGACY_USER);
+  db.run(`INSERT OR IGNORE INTO user_shift_states
+    SELECT ?,id,COALESCE(fate,'pool'),COALESCE(fate_reason,''),card_id,prioritized,sent_to_wait_id,COALESCE(created_at,day) FROM shifts`, LEGACY_USER);
+  db.run(`INSERT OR IGNORE INTO user_item_states
+    SELECT ?,id,COALESCE(fate,'new'),COALESCE(fate_reason,''),shift_id FROM items WHERE fate!='new' OR shift_id IS NOT NULL`, LEGACY_USER);
+  db.run(`INSERT OR IGNORE INTO user_item_rescues
+    SELECT ?,id,rescued,fetched_at FROM items WHERE rescued=1`, LEGACY_USER);
+  db.kvSet('legacy_staged', true);
+}
+
+export function hasPendingLegacy(db) {
+  return scopedTables.some(table => db.get(`SELECT 1 FROM ${table} WHERE user_id IN (?, '') LIMIT 1`, LEGACY_USER))
+    || ownedTables.some(table => db.get(`SELECT 1 FROM ${table} WHERE owner_user_id IN (?, '') LIMIT 1`, LEGACY_USER));
+}
+
+export function claimLegacy(db, userId) {
+  for (const table of scopedTables) db.run(`UPDATE ${table} SET user_id=? WHERE user_id IN (?, '')`, userId, LEGACY_USER);
+  for (const table of ownedTables) db.run(`UPDATE ${table} SET owner_user_id=? WHERE owner_user_id IN (?, '')`, userId, LEGACY_USER);
+  db.kvSet('legacy_migrated', true);
+}
+
+export function seedDimensions(db) {
+  for (const id of DimensionId.options) {
+    db.run('INSERT OR IGNORE INTO me_dimensions (user_id,id) VALUES ($user,?)', id);
+  }
+}
+
+export function numberWorks(db, userOnly = false) {
+  const scope = userOnly ? ' AND user_id=$user' : '';
   // 旧作品按完成顺序补编号。已发过的编号保留，包括后来改判为停掉的试做。
   db.run(`WITH unnumbered AS (
-      SELECT id, ROW_NUMBER() OVER (ORDER BY day, rowid) AS n
-      FROM ledger WHERE verdict = 'try' AND tag = '试过，成了' AND COALESCE(serial, '') = ''
+      SELECT id, user_id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY day, rowid) AS n
+      FROM ledger WHERE verdict = 'try' AND tag = '试过，成了' AND COALESCE(serial, '') = ''${scope}
     ), numbered AS (
-      SELECT COALESCE(MAX(CAST(substr(serial, 2) AS INTEGER)), 0) AS n
-      FROM ledger WHERE serial GLOB '#[0-9]*' AND substr(serial, 2) NOT GLOB '*[^0-9]*'
+      SELECT user_id, MAX(CAST(substr(serial, 2) AS INTEGER)) AS n
+      FROM ledger WHERE serial GLOB '#[0-9]*' AND substr(serial, 2) NOT GLOB '*[^0-9]*'${scope} GROUP BY user_id
     )
-    UPDATE ledger SET serial = printf('#%02d', unnumbered.n + numbered.n)
-    FROM unnumbered, numbered WHERE ledger.id = unnumbered.id`);
+    UPDATE ledger SET serial = printf('#%02d', unnumbered.n + COALESCE(numbered.n,0))
+    FROM unnumbered LEFT JOIN numbered USING(user_id) WHERE ledger.id = unnumbered.id`);
 }
 
 export function openDb(file) {
@@ -225,6 +366,7 @@ export function openDb(file) {
           if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
         }
       }
+      migrateUsers(handle);
       numberWorks(handle);
     });
     return handle;
@@ -241,11 +383,8 @@ function wrap(db) {
     if (!s) cache.set(sql, (s = db.prepare(sql)));
     return s;
   };
-  const api = {
+  const root = {
     raw: db,
-    all: (sql, ...args) => stmt(sql).all(...args),
-    get: (sql, ...args) => stmt(sql).get(...args),
-    run: (sql, ...args) => stmt(sql).run(...args),
     exec: (sql) => db.exec(sql),
     tx(fn) {
       db.exec('BEGIN IMMEDIATE');
@@ -258,14 +397,37 @@ function wrap(db) {
         throw err;
       }
     },
-    kvGet(key, fallback = null) {
-      const row = api.get('SELECT v FROM kv WHERE k = ?', key);
-      return row ? JSON.parse(row.v) : fallback;
-    },
-    kvSet(key, value) {
-      api.run('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', key, JSON.stringify(value));
-    },
     close: () => db.close(),
   };
-  return api;
+  const forUser = (user, system = false) => {
+    const userId = typeof user === 'string' ? user : user.id;
+    if (!userId) throw new TypeError('缺少用户上下文');
+    const execute = (method, sql, args) => {
+      // SQL 显式声明 $user 时，绑定当前上下文而不是请求参数。
+      const bindings = sql.includes('$user') ? [{ $user: userId }, ...args] : args;
+      return stmt(sql)[method](...bindings);
+    };
+    const api = {
+      ...root, userId, user, forUser,
+      systemDb: () => forUser(LEGACY_USER, true),
+      all: (sql, ...args) => execute('all', sql, args),
+      get: (sql, ...args) => execute('get', sql, args),
+      run: (sql, ...args) => execute('run', sql, args),
+      kvGet(key, fallback = null) {
+        const row = system ? api.get('SELECT v FROM kv WHERE k=?', key)
+          : api.get('SELECT v FROM user_kv WHERE user_id=$user AND k=?', key);
+        return row ? JSON.parse(row.v) : fallback;
+      },
+      kvSet(key, value) {
+        if (system) api.run('INSERT INTO kv VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', key, JSON.stringify(value));
+        else api.run(`INSERT INTO user_kv VALUES ($user,?,?) ON CONFLICT(user_id,k) DO UPDATE SET v=excluded.v`, key, JSON.stringify(value));
+      },
+      kvDelete(key) {
+        if (system) api.run('DELETE FROM kv WHERE k=?', key);
+        else api.run('DELETE FROM user_kv WHERE user_id=$user AND k=?', key);
+      },
+    };
+    return api;
+  };
+  return forUser(LEGACY_USER, true);
 }

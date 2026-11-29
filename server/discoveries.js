@@ -1,3 +1,4 @@
+import { visibleItems } from './visibility.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { feedback } from './feedback.js';
@@ -11,13 +12,13 @@ const prompt = fs.readFileSync(new URL('./pipeline/prompts/learn.md', import.met
 
 function learningEvidence(db) {
   const rows = [
-    ...db.all('SELECT * FROM feedback_events ORDER BY created_at DESC LIMIT 30')
+    ...db.all('SELECT * FROM feedback_events WHERE user_id = $user ORDER BY created_at DESC LIMIT 30')
       .map(e => [`event:${e.id}`, `${e.event_type} · ${e.entity_id} · ${e.payload_json}`]),
-    ...db.all('SELECT d.*,c.body FROM decisions d LEFT JOIN cards c ON c.id=d.card_id ORDER BY decided_at DESC LIMIT 30')
+    ...db.all('SELECT d.*,c.body FROM decisions d LEFT JOIN cards c ON c.id=d.card_id AND c.user_id=d.user_id WHERE d.user_id = $user ORDER BY decided_at DESC LIMIT 30')
       .map(d => [`decision:${d.card_id}`, `${d.verdict}《${JSON.parse(d.body)?.title || d.card_id}》${d.reason}`]),
-    ...db.all('SELECT * FROM ledger ORDER BY day DESC,rowid DESC LIMIT 30')
+    ...db.all('SELECT * FROM ledger WHERE user_id = $user ORDER BY day DESC,rowid DESC LIMIT 30')
       .map(e => [`ledger:${e.id}`, `《${e.title}》${e.tag} · ${e.outcome}`]),
-    ...db.all('SELECT id,title FROM items WHERE rescued=1 ORDER BY day DESC,rowid DESC LIMIT 30')
+    ...db.all(`SELECT id,title FROM ${visibleItems} WHERE rescued=1 ORDER BY day DESC,rowid DESC LIMIT 30`)
       .map(it => [`item:${it.id}`, `捞回《${it.title}》`]),
   ];
   return Object.fromEntries(rows.map(([id, label]) => [id, clip(label, 300)]));
@@ -37,27 +38,27 @@ export async function summarize({ db, config, llm, day }) {
       if (!d.evidenceIds.every(id => Object.hasOwn(evidence, id))) continue;
       if (d.targetType === 'dimension' && !d.appendAbout && !d.addGoal) continue;
       const add = d.addText || d.addGoal || '';
-      if (db.get('SELECT id FROM learned_proposals WHERE target_type=? AND dim_id IS ? AND cond_key IS ? AND add_text=? AND append_about=?',
+      if (db.get('SELECT id FROM learned_proposals WHERE user_id = $user AND target_type=? AND dim_id IS ? AND cond_key IS ? AND add_text=? AND append_about=?',
         d.targetType, d.dimId || null, d.condKey || null, add, d.appendAbout || '')) continue;
       const id = randomUUID();
       const citations = [...new Set(d.evidenceIds)].map(key => `${evidence[key]} [${key}]`).join('\n');
-      db.run(`INSERT INTO learned_proposals (id,target_type,dim_id,cond_key,add_text,append_about,timeline_title,timeline_desc,text,evidence,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)`, id, d.targetType, d.dimId || null, d.condKey || null, add, d.appendAbout || '',
+      db.run(`INSERT INTO learned_proposals (user_id, id,target_type,dim_id,cond_key,add_text,append_about,timeline_title,timeline_desc,text,evidence,created_at)
+        VALUES ($user,?,?,?,?,?,?,?,?,?,?,?)`, id, d.targetType, d.dimId || null, d.condKey || null, add, d.appendAbout || '',
         d.timelineTitle || d.text, citations, d.text, citations, nowIso());
-      proposals.push(proposalView(db.get('SELECT * FROM learned_proposals WHERE id=?', id)));
+      proposals.push(proposalView(db.get('SELECT * FROM learned_proposals WHERE user_id = $user AND id=?', id)));
     }
     return proposals;
   });
 }
 
 export function resolveDiscovery({ db, config, day }, id, action) {
-  const p = db.get('SELECT * FROM learned_proposals WHERE id=?', id);
+  const p = db.get('SELECT * FROM learned_proposals WHERE user_id = $user AND id=?', id);
   if (!p) throw new UserError('没有这条新发现', 404);
   const status = action === 'confirm' ? 'confirmed' : 'dismissed';
   if (p.status === status) return;
   if (p.status !== 'pending') throw new UserError('这条发现已经处理过了', 409);
   const resolve = () => {
-    db.run('UPDATE learned_proposals SET status=?,resolved_at=? WHERE id=?', status, nowIso(), id);
+    db.run('UPDATE learned_proposals SET status=?,resolved_at=? WHERE user_id = $user AND id=?', status, nowIso(), id);
     feedback(db, action, 'discovery', id, { text: p.text });
   };
   if (action === 'dismiss') return db.tx(resolve);

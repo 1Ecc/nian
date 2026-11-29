@@ -4,11 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { setup } from './helpers.js';
+import { createApi, setup } from './helpers.js';
 import { activeRuntime, activateConnection, prepareConnection, publicConnections, readConnections, removeConnection, saveConnection } from '../server/llm/connections.js';
 import { createSwitchableLlm } from '../server/llm/index.js';
 import { createSubscriptionLlm } from '../server/llm/subscription-cli.js';
-import { createApi } from '../server/api.js';
 import { loadConfig } from '../server/config.js';
 
 function isolated(t) {

@@ -2,21 +2,20 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { z } from 'zod';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import { createApi } from '../server/api.js';
-import { openDb } from '../server/db.js';
-import { createServer } from '../server/index.js';
+import { visibleShifts, visibleItems, saveShiftState } from '../server/visibility.js';
+import { LEGACY_USER, openDb } from '../server/db.js';
 import { createFixtureLlm } from '../server/llm/index.js';
 import { SiftOutput, MeDialogOutput, LearnOutput } from '../server/pipeline/schemas.js';
 import { siftDay } from '../server/pipeline/sift.js';
 import { translateDay } from '../server/pipeline/translate.js';
-import { cardDraft, item, seedItems, setup } from './helpers.js';
+import { createServer, createApi, cardDraft, item, requestInProcess, seedItems, setup, TEST_USER } from './helpers.js';
 
 const day = '2026-11-12';
+const sifted = n => `${day}-s${n}-${TEST_USER.id}`;
 const now = () => new Date(day + 'T04:00:00Z');
 const signal = { title: '小团队做出短片', shift: '以前需多人，现在个人能做', who: '创作者', kind: '作品', items: [1] };
 const preview = { ...signal, title: '预告原型', stage: 'emerging', kind: '工具', items: [2], missingEvidence: '缺一份实测' };
@@ -42,7 +41,7 @@ test('旧数据库原地升级并可重复打开，保留档案、守候、变�
     assert.deepEqual({ ...db.get('SELECT id,wait_for,origin,ready_items_json FROM waits') },
       { id: 'w', wait_for: '等案例', origin: 'card', ready_items_json: '[]' });
     assert.equal(db.get('SELECT shift_id FROM items').shift_id, 's');
-    assert.equal(db.kvGet('profile').hours, 7);
+    assert.equal(db.forUser(LEGACY_USER).kvGet('profile').hours, 7);
     for (const table of ['feedback_events', 'me_dimensions', 'me_dimension_events', 'learned_proposals', 'me_dialog_sessions']) {
       assert.ok(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name=?", table));
     }
@@ -107,8 +106,8 @@ test('雷达按阶段、来源、关键词和分页核查；配方、原始依�
 
 test('优先变化排在写卡上下文首位，跨日复评，预告留在池中；卡片展示关联与拍板', async () => {
   const { db, config, llm, api } = await radar();
-  const id = day + '-s3';
-  db.run("UPDATE shifts SET fate='skipped',fate_reason='昨天没有名额' WHERE id=?", id);
+  const id = sifted(3);
+  saveShiftState(db, id, { fate: 'skipped', fate_reason: '昨天没有名额' }, now().toISOString());
   assert.equal((await api('POST', `/api/signals/shifts/${id}/prioritize`, {}, { prioritized: true })).shift.prioritized, true);
   assert.equal((await api('POST', `/api/signals/shifts/${id}/prioritize`)).shift.fate, 'skipped');
   await api('POST', `/api/signals/shifts/${id}/prioritize`);
@@ -120,16 +119,16 @@ test('优先变化排在写卡上下文首位，跨日复评，预告留在池�
   assert.match(shared, /S1 .*用户优先.*优先变化/);
   assert.ok(!shared.includes('预告原型'));
   for (const fact of ['偏爱动手验证', '先做一个样机', '仅周末']) assert.ok(user.includes(fact));
-  await api('POST', '/api/cards/' + day + '-c1/decide', {}, { v: 'wait' });
+  await api('POST', '/api/cards/' + day + '-c1-' + TEST_USER.id + '/decide', {}, { v: 'wait' });
   const [card] = (await api('GET', '/api/signals/cards', { range: 'week' })).cards;
   assert.deepEqual([card.shiftId, card.shiftTitle, card.decision.v], [id, '优先变化', 'wait']);
   assert.equal(JSON.parse(db.get('SELECT body FROM cards').body).signals[0].url, item(3).url);
-  assert.equal(db.get("SELECT fate FROM shifts WHERE stage='emerging'").fate, 'pool');
+  assert.equal(db.get(`SELECT fate FROM ${visibleShifts} WHERE stage='emerging'`).fate, 'pool');
 });
 
 test('送入在等与捞回可以重试与撤销，事务记录对应反馈', async () => {
   const { api, db } = await radar();
-  const route = '/api/signals/emerging/' + day + '-s2/promote';
+  const route = '/api/signals/emerging/' + sifted(2) + '/promote';
   const [a, b] = await Promise.all([api('POST', route), api('POST', route)]);
   assert.equal(a.wait.id, b.shift.sentToWaitId);
   assert.deepEqual([a.wait.origin, a.wait.missingItems, a.wait.readyItems], ['wish', ['缺一份实测'], [item(2).title]]);
@@ -140,7 +139,7 @@ test('送入在等与捞回可以重试与撤销，事务记录对应反馈', as
   await api('POST', rescue, {}, { rescued: false });
   assert.equal(db.get('SELECT count(*) AS n FROM drops').n, 0);
   await api('POST', rescue, {}, { toggle: true });
-  assert.equal(db.get('SELECT rescued FROM items WHERE id=?', 'aihot:e4').rescued, 1);
+  assert.equal(db.get(`SELECT rescued FROM ${visibleItems} WHERE id=?`, 'aihot:e4').rescued, 1);
   assert.deepEqual(db.all('SELECT event_type FROM feedback_events ORDER BY rowid').map(r => r.event_type),
     ['add_wish', 'rescue', 'rescue', 'rescue']);
 });
@@ -152,16 +151,14 @@ test('雷达拒绝无效参数与不可取的链接；HTTP 写入核对同源和
     await assert.rejects(api('GET', '/api/signals/' + route, query), { status: 400 });
   }
   await assert.rejects(api('GET', '/api/signals/shifts/missing'), { status: 404 });
-  await assert.rejects(api('POST', '/api/signals/emerging/' + day + '-s1/promote'), { status: 409 });
+  await assert.rejects(api('POST', '/api/signals/emerging/' + sifted(1) + '/promote'), { status: 409 });
   for (const url of ['file:///etc/hosts', 'http://127.0.0.1/', 'https://user:pw@example.org/x', 'javascript:alert(1)']) {
     await assert.rejects(api('POST', '/api/drops', {}, { text: url }), { status: 400 });
   }
   const server = createServer({ db, config, llm, now });
-  async function post(origin, contentType, body) {
-    const req = Object.assign(Readable.from([Buffer.from(body)]), { method: 'POST', url: '/api/drops',
-      headers: { host: 'localhost:4180', origin, 'content-type': contentType } });
-    return new Promise(resolve => server.emit('request', req, { writeHead(status) { this.status = status; }, end() { resolve(this.status); } }));
-  }
+  const post = async (origin, contentType, body) => (await requestInProcess(server, '/api/drops', {
+    method: 'POST', body, encrypted: origin === 'https://localhost:4180', headers: { origin, 'content-type': contentType },
+  })).status;
   assert.equal(await post('http://foreign.example', 'application/json', '{}'), 403);
   assert.equal(await post('https://localhost:4180', 'application/json', '{"text":"HTTPS 同源"}'), 200);
   assert.equal(await post('http://localhost:4180', 'application/jsonp', '{}'), 415);
@@ -171,7 +168,7 @@ test('雷达拒绝无效参数与不可取的链接；HTTP 写入核对同源和
 
 test('新证据补齐此前预告，守候和来源沿用原 ID，历史日仍可核查', async () => {
   const { api, db, config } = await radar();
-  const id = day + '-s2';
+  const id = sifted(2);
   const { wait } = await api('POST', '/api/signals/emerging/' + id + '/promote');
   const tomorrow = '2026-11-13';
   seedItems(db, tomorrow, [item(10)]);

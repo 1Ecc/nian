@@ -1,6 +1,8 @@
 // 它先开口：每天早上主动推一条消息，点开就是当天的卡。
 // Web 阶段走微信（Server酱或企业微信群机器人）；小程序和原生 App 阶段的通道见 docs/规划.md。
 // 没有够格的事、也没有到期要问的事时不推。
+import path from 'node:path';
+import { readSecret, secretsRoot } from './secrets.js';
 import { daysBetween, nowIso } from './util.js';
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
@@ -10,14 +12,14 @@ const ACTIVE_STAGES = new Set(['fetching', 'sifting', 'translating']);
 
 /** 当天这条晨间消息该说什么。没什么可说时返回 null，并带上不推的原因。 */
 export function buildMorning(db, config, day) {
-  const run = db.get('SELECT stage, stats FROM runs WHERE day = ?', day);
+  const run = db.get('SELECT stage, stats FROM user_runs WHERE user_id = $user AND day = ?', day);
   if (ACTIVE_STAGES.has(run?.stage)) return { message: null, why: NOT_READY };
   const ready = run?.stage === 'done';
   const scanned = ready ? JSON.parse(run.stats).scanned || 0 : 0;
-  const slots = ready ? db.all('SELECT body FROM cards WHERE day = ?', day).map((c) => JSON.parse(c.body).slot || 'main') : [];
+  const slots = ready ? db.all('SELECT body FROM cards WHERE user_id = $user AND day = ?', day).map((c) => JSON.parse(c.body).slot || 'main') : [];
   const mainCount = slots.filter((slot) => slot === 'main').length;
   const awakenCount = slots.filter((slot) => slot === 'awaken').length;
-  const due = db.all('SELECT total_days, start_day FROM trials WHERE result IS NULL')
+  const due = db.all('SELECT total_days, start_day FROM trials WHERE user_id = $user AND result IS NULL')
     .filter((t) => daysBetween(t.start_day, day) + 1 >= t.total_days).length;
   if (!ready && !due) return { message: null, why: NOT_READY };
   if (!mainCount && !awakenCount && !due) return { message: null, why: `今天看了 ${fmt(scanned)} 条，没有够格的事，就不打扰你了` };
@@ -75,6 +77,11 @@ async function viaWecom(webhook, msg, fetchImpl) {
   if (!res.ok || data.errcode) throw new PushResponseError(`企业微信返回 ${res.status}`);
 }
 
+export function readPushSettings(config, user = config.user) {
+  const file = path.join(secretsRoot(config, user), 'push.json');
+  return readSecret(file, '推送配置格式不正确') ?? (user ? {} : config.push ?? {});
+}
+
 export function channels(config) {
   const { serverchanKey, wecomWebhook } = config.push ?? {};
   const list = [];
@@ -96,7 +103,7 @@ export async function sendAll({ db, config, day, message, fetchImpl = fetch, tes
       error = safePushError(err instanceof PushResponseError ? err.message : '推送失败');
     }
     // 测试消息单独记，不算当天的晨间推送。
-    db.run('INSERT INTO pushes (day, channel, title, body, sent_at, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?)', day, test ? 'test' : ch.id, message.title, message.body, nowIso(), ok, error);
+    db.run('INSERT INTO pushes (user_id, day, channel, title, body, sent_at, ok, error) VALUES ($user,?, ?, ?, ?, ?, ?, ?)', day, test ? 'test' : ch.id, message.title, message.body, nowIso(), ok, error);
     results.push({ channel: ch.id, name: ch.name, ok: Boolean(ok), error });
   }
   return results;
@@ -104,9 +111,9 @@ export async function sendAll({ db, config, day, message, fetchImpl = fetch, tes
 
 /** 每个通道每天成功一次，失败通道可以单独重试。 */
 export async function morningPush({ db, config, day, fetchImpl = fetch }) {
-  const successful = new Set(db.all("SELECT channel FROM pushes WHERE day = ? AND ok = 1 AND channel <> 'test'", day).map(p => p.channel));
+  const successful = new Set(db.all("SELECT channel FROM pushes WHERE user_id = $user AND day = ? AND ok = 1 AND channel <> 'test'", day).map(p => p.channel));
   const { message, why } = buildMorning(db, config, day);
-  const note = (channel, body) => db.run('INSERT INTO pushes (day, channel, title, body, sent_at, ok) VALUES (?, ?, ?, ?, ?, 1)', day, channel, PUSH_TITLE, body, nowIso());
+  const note = (channel, body) => db.run('INSERT INTO pushes (user_id, day, channel, title, body, sent_at, ok) VALUES ($user,?, ?, ?, ?, ?, 1)', day, channel, PUSH_TITLE, body, nowIso());
   if (!message) {
     if (why === NOT_READY) return { done: false, why };
     if (successful.size) return { done: true };

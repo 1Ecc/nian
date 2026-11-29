@@ -1,3 +1,4 @@
+import { visibleShifts } from './visibility.js';
 import fs from 'node:fs';
 import { z } from 'zod';
 import { UserError } from './follow.js';
@@ -24,7 +25,7 @@ const forgeInput = z.strictObject({ applyPatch: z.boolean().default(true) });
 
 function readCard(db, id) {
   const row = db.get(`SELECT c.*, d.verdict, d.reason, d.decided_at, s.recipe_json FROM cards c
-    LEFT JOIN decisions d ON d.card_id = c.id LEFT JOIN shifts s ON s.id = c.shift_id WHERE c.id = ?`, id);
+    LEFT JOIN decisions d ON d.card_id = c.id AND d.user_id=c.user_id LEFT JOIN ${visibleShifts} s ON s.id = c.shift_id WHERE c.user_id = $user AND c.id = ?`, id);
   if (!row) throw new UserError('没有这张卡', 404);
   return { row, body: cardSnapshot(row.body) };
 }
@@ -43,7 +44,7 @@ function cardView(row, body) {
   return { id: row.id, shiftId: row.shift_id, ...body, decision: row.verdict ? { v: row.verdict, reason: row.reason, at: row.decided_at } : null };
 }
 
-const readChat = (db, cardId) => db.get('SELECT * FROM card_chats WHERE card_id = ?', cardId);
+const readChat = (db, cardId) => db.get('SELECT * FROM card_chats WHERE user_id = $user AND card_id = ?', cardId);
 
 export async function refineCard({ db, config, llm, day }, id, request) {
   const { message, preset } = input(refineInput, request);
@@ -80,10 +81,10 @@ export async function refineCard({ db, config, llm, day }, id, request) {
     if ((readChat(db, id)?.round ?? 0) !== round - 1 || current.row.body !== row.body || current.row.created_at !== row.created_at) {
       throw new UserError('卡片或对话已更新，请重新提交', 409);
     }
-    db.run(`INSERT INTO card_chats (card_id, round, messages_json, draft_patch_json, presets_json, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(card_id) DO UPDATE SET round = excluded.round,
+    db.run(`INSERT INTO card_chats (user_id, card_id, round, messages_json, draft_patch_json, presets_json, updated_at)
+      VALUES ($user,?, ?, ?, ?, ?, ?) ON CONFLICT(card_id) DO UPDATE SET round = excluded.round,
       messages_json = excluded.messages_json, draft_patch_json = excluded.draft_patch_json,
-      presets_json = excluded.presets_json, updated_at = excluded.updated_at`,
+      presets_json = excluded.presets_json, updated_at = excluded.updated_at WHERE card_chats.user_id=$user`,
     id, round, JSON.stringify(messages), JSON.stringify(draftPatch), JSON.stringify([...usedPresets]), nowIso());
     return { reply, draftPatch, messages, round, card: cardView(row, body) };
   });
@@ -93,9 +94,9 @@ function nextSerial(db) {
   let last = db.kvGet('blueprint_serial');
   if (last === null) {
     last = db.get(`WITH serials AS (
-      SELECT COALESCE(json_extract(body, '$.serial'), json_extract(body, '$.blueprint.serial')) AS serial FROM cards
-      UNION ALL SELECT serial FROM trials
-      UNION ALL SELECT serial FROM ledger
+      SELECT COALESCE(json_extract(body, '$.serial'), json_extract(body, '$.blueprint.serial')) AS serial FROM cards WHERE user_id=$user
+      UNION ALL SELECT serial FROM trials WHERE user_id=$user
+      UNION ALL SELECT serial FROM ledger WHERE user_id=$user
     ) SELECT COALESCE(MAX(CAST(substr(serial, 7) AS INTEGER)), 0) AS n FROM serials
       WHERE serial GLOB '#NIAN-[0-9]*' AND substr(serial, 7) NOT GLOB '*[^0-9]*'`).n;
   }
@@ -124,10 +125,10 @@ export function forgeCard(db, id, request) {
       mvpScope: steps.slice(0, 2), nonGoals: ['验证结束前不扩大范围'],
       recipe, steps, passLine: card.test?.pass || '', stopLine: card.test?.stop || '',
     };
-    db.run('UPDATE cards SET body = ? WHERE id = ?', JSON.stringify(card), id);
+    db.run('UPDATE cards SET body = ? WHERE user_id = $user AND id = ?', JSON.stringify(card), id);
     feedback(db, 'forge', 'card', id, { title: card.title, serial });
     if (JSON.parse(chat?.presets_json ?? '[]').includes('cut_4h')
-      && !db.get("SELECT 1 FROM feedback_events WHERE event_type = 'cut_4h' AND entity_type = 'card' AND entity_id = ?", id)) {
+      && !db.get("SELECT 1 FROM feedback_events WHERE user_id = $user AND event_type = 'cut_4h' AND entity_type = 'card' AND entity_id = ?", id)) {
       feedback(db, 'cut_4h', 'card', id, { title: card.title });
     }
     return cardView(row, cardSnapshot(JSON.stringify(card)));

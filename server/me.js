@@ -18,9 +18,9 @@ export function ensureMe(db, config) {
 }
 
 export function dimension(db, id) {
-  const r = db.get('SELECT * FROM me_dimensions WHERE id=?', id);
+  const r = db.get('SELECT * FROM me_dimensions WHERE user_id = $user AND id=?', id);
   if (!r) throw new UserError('没有这个维度', 404);
-  const events = db.all('SELECT * FROM me_dimension_events WHERE dim_id=? AND revoked=0 ORDER BY created_at DESC,rowid DESC', id);
+  const events = db.all('SELECT * FROM me_dimension_events WHERE user_id = $user AND dim_id=? AND revoked=0 ORDER BY created_at DESC,rowid DESC', id);
   return dimensionView(r, events);
 }
 
@@ -38,32 +38,32 @@ export function proposalView(p) {
 
 export function getMe(db, config) {
   ensureMe(db, config);
-  const dimensions = db.all('SELECT * FROM me_dimensions ORDER BY lit DESC, CASE WHEN lit=1 THEN updated_at END DESC,rowid');
-  const events = Map.groupBy(db.all('SELECT * FROM me_dimension_events WHERE revoked=0 ORDER BY created_at DESC,rowid DESC'), e => e.dim_id);
+  const dimensions = db.all('SELECT * FROM me_dimensions WHERE user_id = $user ORDER BY lit DESC, CASE WHEN lit=1 THEN updated_at END DESC,rowid');
+  const events = Map.groupBy(db.all('SELECT * FROM me_dimension_events WHERE user_id = $user AND revoked=0 ORDER BY created_at DESC,rowid DESC'), e => e.dim_id);
   return { dimensions: dimensions.map(row => dimensionView(row, events.get(row.id) ?? [])), conditions: db.kvGet('me_conditions'),
-    pendingDiscoveries: db.all("SELECT * FROM learned_proposals WHERE status='pending' ORDER BY created_at DESC,rowid").map(proposalView) };
+    pendingDiscoveries: db.all("SELECT * FROM learned_proposals WHERE user_id = $user AND status='pending' ORDER BY created_at DESC,rowid").map(proposalView) };
 }
 
 export function storeDimension(db, id, draft, { day, kind, title, detail = '', addedAbout = '', addedGoal = '', addedSummary = '' }) {
   dimension(db, id);
   const { about, goals, summary } = input(DimensionDraft, draft);
   const at = nowIso();
-  db.run('UPDATE me_dimensions SET about=?,goals_json=?,summary=?,lit=1,updated_at=? WHERE id=?',
+  db.run('UPDATE me_dimensions SET about=?,goals_json=?,summary=?,lit=1,updated_at=? WHERE user_id = $user AND id=?',
     about, JSON.stringify(goals), summary, at, id);
-  db.run(`INSERT INTO me_dimension_events (id,dim_id,date_label,kind,title,detail,revocable,added_about,added_goal,added_summary,created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`, randomUUID(), id, day, kind, title, detail, Number(kind === 'auto'), addedAbout, addedGoal, addedSummary, at);
+  db.run(`INSERT INTO me_dimension_events (user_id, id,dim_id,date_label,kind,title,detail,revocable,added_about,added_goal,added_summary,created_at)
+    VALUES ($user,?,?,?,?,?,?,?,?,?,?,?)`, randomUUID(), id, day, kind, title, detail, Number(kind === 'auto'), addedAbout, addedGoal, addedSummary, at);
 }
 
 export function resetDimension(db, id) {
   dimension(db, id);
-  db.run("UPDATE me_dimensions SET lit=0,summary='',about='',goals_json='[]',updated_at=NULL WHERE id=?", id);
-  db.run('UPDATE me_dimension_events SET revoked=1 WHERE dim_id=?', id);
-  db.run('DELETE FROM me_dialog_sessions WHERE dim_id=?', id);
+  db.run("UPDATE me_dimensions SET lit=0,summary='',about='',goals_json='[]',updated_at=NULL WHERE user_id = $user AND id=?", id);
+  db.run('UPDATE me_dimension_events SET revoked=1 WHERE user_id = $user AND dim_id=?', id);
+  db.run('DELETE FROM me_dialog_sessions WHERE user_id = $user AND dim_id=?', id);
 }
 
 export function revokeEvent(db, id, eventId) {
   const dim = dimension(db, id);
-  const e = db.get('SELECT * FROM me_dimension_events WHERE id=? AND dim_id=?', eventId, id);
+  const e = db.get('SELECT * FROM me_dimension_events WHERE user_id = $user AND id=? AND dim_id=?', eventId, id);
   if (!e) throw new UserError('没有这条动态', 404);
   if (!e.revocable) throw new UserError('只能撤回自动补充的动态', 409);
   if (e.revoked) return;
@@ -71,9 +71,9 @@ export function revokeEvent(db, id, eventId) {
   const goals = dim.goals.filter(g => g !== e.added_goal);
   const summary = dim.summary === e.added_summary ? (goals[0] || about.slice(0, 240)) : dim.summary;
   const lit = Boolean(about || goals.length || summary || dim.timeline.some(row => row.id !== eventId));
-  db.run('UPDATE me_dimensions SET about=?,goals_json=?,summary=?,lit=?,updated_at=? WHERE id=?',
+  db.run('UPDATE me_dimensions SET about=?,goals_json=?,summary=?,lit=?,updated_at=? WHERE user_id = $user AND id=?',
     about, JSON.stringify(goals), summary, Number(lit), nowIso(), id);
-  db.run('UPDATE me_dimension_events SET revoked=1 WHERE id=?', eventId);
+  db.run('UPDATE me_dimension_events SET revoked=1 WHERE user_id = $user AND id=?', eventId);
   feedback(db, 'revoke', 'dimension_event', eventId, { dimId: id });
 }
 

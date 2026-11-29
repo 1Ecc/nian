@@ -23,7 +23,7 @@ const dialogRequest = z.strictObject({ sessionId: z.string().min(1).optional(), 
   dimId: z.string().min(1).optional(), message: z.string().trim().min(1).max(4000).optional() });
 
 function session(db, id) {
-  const row = db.get('SELECT * FROM me_dialog_sessions WHERE id=?', id);
+  const row = db.get('SELECT * FROM me_dialog_sessions WHERE user_id = $user AND id=?', id);
   if (!row) throw new UserError('没有这个对话', 404);
   return { id, mode: row.mode, dimId: row.dim_id, round: row.round, savedRound: row.saved_round,
     messages: JSON.parse(row.messages_json), draft: JSON.parse(row.draft_json), updatedAt: row.updated_at };
@@ -60,10 +60,10 @@ export async function dialog({ db, config, llm, day }, body) {
     round++;
   }
   if (!sessionId) {
-    db.run('INSERT INTO me_dialog_sessions (id,mode,dim_id,round,messages_json,draft_json,updated_at) VALUES (?,?,?,?,?,?,?)',
+    db.run('INSERT INTO me_dialog_sessions (user_id, id,mode,dim_id,round,messages_json,draft_json,updated_at) VALUES ($user,?,?,?,?,?,?,?)',
       id, mode, dimId, round, JSON.stringify(messages), JSON.stringify(draft), nowIso());
   } else if (message) {
-    const updated = db.run('UPDATE me_dialog_sessions SET round=?,messages_json=?,draft_json=?,updated_at=? WHERE id=? AND round=? AND saved_round=?',
+    const updated = db.run('UPDATE me_dialog_sessions SET round=?,messages_json=?,draft_json=?,updated_at=? WHERE user_id = $user AND id=? AND round=? AND saved_round=?',
       round, JSON.stringify(messages), JSON.stringify(draft), nowIso(), id, base.round, base.savedRound);
     if (!updated.changes) throw new UserError('对话已更新，请重新打开', 409);
   }
@@ -93,7 +93,7 @@ export function commitDialog({ db, config, day }, body) {
   updateMe(db, config, () => {
     if (s.dimId) storeDimension(db, s.dimId, draft, { day, kind: 'dialog', title: '聊了聊，记下了你的近况' });
     else applyChanges(db, draft.changes);
-    db.run('UPDATE me_dialog_sessions SET saved_round=round,draft_json=?,updated_at=? WHERE id=?', JSON.stringify(draft), nowIso(), s.id);
+    db.run('UPDATE me_dialog_sessions SET saved_round=round,draft_json=?,updated_at=? WHERE user_id = $user AND id=?', JSON.stringify(draft), nowIso(), s.id);
     feedback(db, 'dialog_commit', 'dialog', s.id, { round: s.round, dimId: s.dimId, summary: draft.summary });
   });
   return session(db, s.id);

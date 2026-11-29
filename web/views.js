@@ -1877,3 +1877,135 @@ export function renderMeChatPane(state, ui) {
     </div>
   `;
 }
+
+export function summarizeUserAgent(ua) {
+  const raw = String(ua || '').trim();
+  if (!raw) return '客户端 / 本机请求';
+  let browser = '浏览器';
+  if (/Edg\//i.test(raw)) browser = 'Edge';
+  else if (/Chrome\//i.test(raw) && !/Edg\//i.test(raw)) browser = 'Chrome';
+  else if (/Firefox\//i.test(raw)) browser = 'Firefox';
+  else if (/Safari\//i.test(raw) && !/Chrome\//i.test(raw)) browser = 'Safari';
+  else if (/curl\//i.test(raw)) browser = 'curl';
+
+  let os = '';
+  if (/iPhone|iPad/i.test(raw)) os = 'iPhone / iPad';
+  else if (/Android/i.test(raw)) os = 'Android';
+  else if (/Macintosh|Mac OS X/i.test(raw)) os = 'macOS';
+  else if (/Windows/i.test(raw)) os = 'Windows';
+  else if (/Linux/i.test(raw)) os = 'Linux';
+
+  return os ? `${browser} · ${os}` : browser;
+}
+
+export function renderAuthView(auth) {
+  const isSetup = Boolean(auth.setupRequired);
+  const mode = isSetup ? 'setup' : (auth.mode === 'register' ? 'register' : 'login');
+  const busy = Boolean(auth.submitting);
+  const title = isSetup
+    ? (auth.legacyDataPresent ? '认领并初始化主人账号' : '初始化主人账号')
+    : mode === 'register' ? '凭邀请码注册' : '登录 Nian';
+
+  return `
+    <section class="auth-card" aria-label="${esc(title)}">
+      <div class="auth-brand-row">
+        <span class="brand-mark" aria-hidden="true">
+          <span class="brand-dot"></span>
+          <span class="brand-char">念</span>
+        </span>
+        <div>
+          <div class="auth-brand-name">Nian</div>
+          <div class="auth-brand-tag">每天只为你留最值得拍板的决定</div>
+        </div>
+      </div>
+
+      <div class="auth-head">
+        <h1 class="auth-title">${esc(title)}</h1>
+        ${isSetup ? '<p class="auth-sub">创建本机的第一位主人账号后，你的档案、决策和模型凭据会独立保存在个人空间里。</p>' : ''}
+        ${mode === 'register' ? '<p class="auth-sub">注册后将拥有独立空间与自有模型密钥配置。</p>' : ''}
+      </div>
+
+      ${isSetup && auth.legacyDataPresent ? `
+        <div class="auth-legacy-note">
+          检测到本机已有历史记录与模型配置，创建主人账号后将自动迁移归属于你，不会丢失。
+        </div>
+      ` : ''}
+
+      ${auth.error ? `
+        <div class="auth-error" role="alert">${esc(auth.error)}</div>
+      ` : ''}
+
+      ${isSetup ? `
+        <form class="auth-form" data-action="auth-setup">
+          <label class="auth-field">
+            <span>账号名 / 邮箱</span>
+            <input class="input" name="username" value="${esc(auth.draftUsername || '')}" placeholder="例如：ecc 或 name@example.com" autocomplete="username" minlength="3" maxlength="64" required>
+          </label>
+          <label class="auth-field">
+            <span>怎么称呼你（可选）</span>
+            <input class="input" name="displayName" value="${esc(auth.draftDisplayName || '')}" placeholder="默认使用账号名" maxlength="40">
+          </label>
+          <label class="auth-field">
+            <span>设置密码（至少 8 位）</span>
+            <input class="input" type="password" name="password" placeholder="8–128 位字符" autocomplete="new-password" minlength="8" maxlength="128" required>
+          </label>
+          <label class="auth-field">
+            <span>确认密码</span>
+            <input class="input" type="password" name="confirmPassword" placeholder="再输入一次密码" autocomplete="new-password" minlength="8" maxlength="128" required>
+          </label>
+          <button class="btn primary auth-submit" type="submit" ${busy ? 'disabled' : ''}>
+            ${busy ? '正在初始化…' : (auth.legacyDataPresent ? '认领并进入小念' : '创建并进入小念')}
+          </button>
+        </form>
+      ` : mode === 'register' ? `
+        <form class="auth-form" data-action="auth-register">
+          <label class="auth-field">
+            <span>邀请码</span>
+            <input class="input mono" name="inviteCode" value="${esc(auth.draftInviteCode || '')}" placeholder="例如：NIAN-XXXX-XXXX" autocomplete="off" required>
+          </label>
+          <label class="auth-field">
+            <span>账号名 / 邮箱</span>
+            <input class="input" name="username" value="${esc(auth.draftUsername || '')}" placeholder="3–64 位字母、数字或邮箱" autocomplete="username" minlength="3" maxlength="64" required>
+          </label>
+          <label class="auth-field">
+            <span>怎么称呼你（可选）</span>
+            <input class="input" name="displayName" value="${esc(auth.draftDisplayName || '')}" placeholder="默认使用账号名" maxlength="40">
+          </label>
+          <label class="auth-field">
+            <span>设置密码（至少 8 位）</span>
+            <input class="input" type="password" name="password" placeholder="8–128 位字符" autocomplete="new-password" minlength="8" maxlength="128" required>
+          </label>
+          <button class="btn primary auth-submit" type="submit" ${busy ? 'disabled' : ''}>
+            ${busy ? '正在注册…' : '注册并登录'}
+          </button>
+        </form>
+        <div class="auth-switch">
+          <button type="button" class="mini-link" data-action="switch-auth-mode" data-mode="login">已有账号？返回登录</button>
+        </div>
+      ` : `
+        <form class="auth-form" data-action="auth-login">
+          <label class="auth-field">
+            <span>账号名 / 邮箱</span>
+            <input class="input" name="username" value="${esc(auth.draftUsername || '')}" placeholder="输入你的账号名或邮箱" autocomplete="username" required>
+          </label>
+          <label class="auth-field">
+            <span>密码</span>
+            <input class="input" type="password" name="password" placeholder="输入密码" autocomplete="current-password" required>
+          </label>
+          <label class="auth-remember">
+            <input type="checkbox" name="remember" checked>
+            <span>在这个设备上保持登录（30 天）</span>
+          </label>
+          <button class="btn primary auth-submit" type="submit" ${busy ? 'disabled' : ''}>
+            ${busy ? '正在登录…' : '登录'}
+          </button>
+        </form>
+        <div class="auth-switch">
+          ${auth.registrationEnabled
+            ? '<button type="button" class="mini-link" data-action="switch-auth-mode" data-mode="register">有邀请码？注册账号</button>'
+            : '<button type="button" class="mini-link muted" data-action="switch-auth-mode" data-mode="register">当前仅限受邀注册 · 凭邀请码加入</button>'}
+        </div>
+      `}
+    </section>
+  `;
+}

@@ -1,3 +1,13 @@
+import { UserError } from '../follow.js';
+
+export const SUBSCRIPTION_OWNER_ONLY = '仅系统主人账号可使用本机订阅连接，请添加自有 API 密钥';
+
+export function assertSubscriptionAccess(user, input) {
+  if (user && user.role !== 'owner' && (input?.mode === 'subscription' || ['cli', 'codex'].includes(input?.provider))) {
+    throw new UserError(SUBSCRIPTION_OWNER_ONLY, 403);
+  }
+}
+
 // 订阅权益归服务商管理。当前适配本机工具；未来的官方 OAuth 适配器在此注册。
 // 不读取、复制或托管 CLI 的登录 token，也不伪造剩余额度。
 export const SUBSCRIPTION_ADAPTERS = [

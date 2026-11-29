@@ -3,8 +3,8 @@ import { rmSync } from 'node:fs';
 import test from 'node:test';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
+import { saveItemState } from '../server/visibility.js';
 import { decide, undo } from '../server/follow.js';
-import { createServer } from '../server/index.js';
 import { createFixtureLlm } from '../server/llm/index.js';
 import { runDaily } from '../server/pipeline/run.js';
 import { TranslateOutput } from '../server/pipeline/schemas.js';
@@ -12,12 +12,12 @@ import { translateDay } from '../server/pipeline/translate.js';
 import { buildMorning } from '../server/push.js';
 import { buildState } from '../server/state.js';
 import { shiftDay } from '../server/util.js';
-import { cardDraft, item, requestInProcess, seedItems, setup } from './helpers.js';
+import { createServer, cardDraft, item, requestInProcess, seedItems, setup, TEST_USER } from './helpers.js';
 
 const DAY = '2026-11-27';
 const SEEN = `${DAY}T01:00:00.000Z`;
 const shiftId = (n) => `${DAY}-s${n}`;
-const cardId = (rank) => `${DAY}-c${rank}`;
+const cardId = (rank, day = DAY) => `${day}-c${rank}-${TEST_USER.id}`;
 
 function fixture(t, options) {
   const { db, config } = setup({ tz: 'Asia/Shanghai', ...options });
@@ -30,34 +30,34 @@ function fixture(t, options) {
 
 function seedShifts(db, count, recipe = {}, withEvidence = true) {
   for (let n = 1; n <= count; n += 1) {
-    db.run('INSERT INTO shifts (id, day, title, shift, recipe_json) VALUES (?, ?, ?, ?, ?)',
+    db.run('INSERT INTO shifts (id, day, title, shift, recipe_json, owner_user_id) VALUES (?, ?, ?, ?, ?, $user)',
       shiftId(n), DAY, `变化 ${n}`, '以前不行，现在行了', JSON.stringify(recipe));
     if (withEvidence) {
       const evidence = item(n);
       seedItems(db, DAY, [evidence]);
-      db.run("UPDATE items SET shift_id = ?, fate = 'shift' WHERE id = ?", shiftId(n), `aihot:${evidence.extId}`);
+      saveItemState(db, `aihot:${evidence.extId}`, 'shift', '', shiftId(n));
     }
   }
 }
 
 function seedWait(db, id, closedAt = null) {
-  db.run('INSERT INTO waits (id, card_id, title, wait_for, start_day, closed_at) VALUES (?, ?, ?, ?, ?, ?)',
+  db.run('INSERT INTO waits (user_id, id, card_id, title, wait_for, start_day, closed_at) VALUES ($user,?, ?, ?, ?, ?, ?)',
     id, 'old-card', '等到工具成熟', '出现可用的开源工具', '2026-10-30', closedAt);
 }
 
 function seedCard(db, rank, slot, day = DAY) {
   const body = cardDraft(`S${rank}`, { slot });
-  db.run('INSERT INTO cards (id, day, rank, shift_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-    `${day}-c${rank}`, day, rank, `${day}-s${rank}`, JSON.stringify(body), SEEN);
+  db.run('INSERT INTO cards (user_id, id, day, rank, shift_id, body, created_at) VALUES ($user,?, ?, ?, ?, ?, ?)',
+    cardId(rank, day), day, rank, `${day}-s${rank}`, JSON.stringify(body), SEEN);
 }
 
 function seedTrial(db, id, total = 7) {
-  db.run('INSERT INTO trials (id, goal, title, steps, pass, stop, total_days, start_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  db.run('INSERT INTO trials (user_id, id, goal, title, steps, pass, stop, total_days, start_day) VALUES ($user,?, ?, ?, ?, ?, ?, ?, ?)',
     id, '副业', '做一个样机', '[]', '可以运行', '超时就停', total, shiftDay(DAY, -6));
 }
 
 function seedRun(db, stage = 'done', note = '', error = null) {
-  db.run('INSERT INTO runs (day, stage, started_at, stats, note, error) VALUES (?, ?, ?, ?, ?, ?)',
+  db.run('INSERT INTO user_runs (user_id, day, stage, started_at, stats, note, error) VALUES ($user,?, ?, ?, ?, ?, ?)',
     DAY, stage, SEEN, JSON.stringify({ scanned: 1284 }), note, error);
 }
 
@@ -79,7 +79,7 @@ test('第 4 张主卡截掉，保留模型前 3 张和略过理由', async (t) =
   assert.equal(stats.invalid, 1);
   assert.deepEqual(storedCards(db).map((c) => [c.id, c.rank, c.shiftId, c.body.slot]),
     [3, 2, 4].map((n, i) => [cardId(i + 1), i + 1, shiftId(n), 'main']));
-  assert.equal(db.get('SELECT fate_reason FROM shifts WHERE id = ?', shiftId(1)).fate_reason, '今天没有排进前 3');
+  assert.equal(db.get('SELECT fate_reason FROM user_shift_states WHERE user_id=$user AND shift_id=?', shiftId(1)).fate_reason, '今天没有排进前 3');
 });
 
 test('按当日已写槽位续接配额，同一变化不跨槽重复出卡', async (t) => {
@@ -161,7 +161,7 @@ test('叫醒卡按开放守候去重，提示词包含守候条件与在试占�
   seedCard(db, 1, 'awaken');
   seedCard(db, 1, 'awaken', shiftDay(DAY, -1));
   db.run("UPDATE cards SET body = json_set(body, '$.waitId', 'day-hit') WHERE day = ?", DAY);
-  db.run("UPDATE waits SET awakened_card_id = ? WHERE id = 'old-hit'", `${shiftDay(DAY, -1)}-c1`);
+  db.run("UPDATE waits SET awakened_card_id = ? WHERE id = 'old-hit'", cardId(1, shiftDay(DAY, -1)));
   const llm = createFixtureLlm({ translate: ({ user }) => {
     assert.match(user, /waitId=new-hit.*已有脚本.*还缺产出样本/);
     assert.match(user, /1\/1 个槽位，每周已占 3\/6 小时，剩余 3 小时/);
@@ -187,7 +187,7 @@ test('配方读取所属变化，只带本卡最多三条可用原文链接', as
     item(5, { url: 'file:///example' }), item(6), item(7, { url: 'http://localhost/story' }), item(8)];
   seedItems(db, DAY, items.map((it, i) => ({ ...it, score: 90 - i })));
   for (const [i, n] of [1, 1, 1, 1, 2, 2, 3, 4].entries()) {
-    db.run('UPDATE items SET shift_id = ? WHERE id = ?', shiftId(n), `aihot:${items[i].extId}`);
+    saveItemState(db, `aihot:${items[i].extId}`, 'shift', '', shiftId(n));
   }
   const stats = await translate(context, [
     cardDraft('S1', { signals: [5, 2, 1, 4, 3], cheaper: '省'.repeat(210) }),
@@ -232,12 +232,12 @@ test('today 投影按槽位与 rank 排序，完成时间按叫醒卡和主卡�
     backlogCards: s.backlog, awakenedWaits: [],
   });
   assert.equal(s.backlog.length, 1);
-  assert.deepEqual(s.cards.map((c) => c.id), [1, 2, 3, 4, 5].map(cardId));
+  assert.deepEqual(s.cards.map((c) => c.id), [1, 2, 3, 4, 5].map(rank => cardId(rank)));
   assert.deepEqual(s.today.cards.map((c) => [c.shiftId, c.decision]), [3, 5, 2, 4, 1].map((rank) => [shiftId(rank), null]));
   for (const key of ['day', 'maxCards', 'llm', 'profile', 'profileReady', 'run', 'cards', 'backlog', 'emptyNote', 'seenAt', 'finishedAt',
     'trying', 'waiting', 'ledger', 'sources', 'funnel', 'drops', 'signals', 'me', 'push']) assert.ok(Object.hasOwn(s, key), key);
 
-  const recordDecision = (rank, minutes) => db.run("INSERT INTO decisions (card_id, verdict, decided_at) VALUES (?, 'pass', ?)",
+  const recordDecision = (rank, minutes) => db.run("INSERT INTO decisions (user_id, card_id, verdict, decided_at) VALUES ($user,?, 'pass', ?)",
     cardId(rank), `${DAY}T01:0${minutes}:00.000Z`);
   recordDecision(5, 3);
   recordDecision(4, 2);
@@ -252,7 +252,7 @@ test('today 投影按槽位与 rank 排序，完成时间按叫醒卡和主卡�
   assert.equal(finished.finishedAt, `${DAY}T01:06:00.000Z`);
   assert.equal(finished.ledger.stats[1].n, '6 分钟');
   db.run('DELETE FROM cards WHERE day = ? AND rank != 1', DAY);
-  db.run("UPDATE runs SET stage = 'failed', note = '' WHERE day = ?", DAY);
+  db.run("UPDATE user_runs SET stage = 'failed', note = '' WHERE day = ?", DAY);
   const wildOnly = buildState(context).today;
   assert.deepEqual([wildOnly.qualifiedCount, wildOnly.finishedAt, wildOnly.status, wildOnly.statusReason], [0, null, 'failed', '旧错误']);
 });
@@ -313,7 +313,7 @@ test('旧叫醒卡的改拍与撤销保留新叫醒卡已接管的守候状态',
   const { db } = context;
   seedWait(db, 'original');
   const oldDay = shiftDay(DAY, -1);
-  const oldId = `${oldDay}-c1`;
+  const oldId = cardId(1, oldDay);
   seedCard(db, 1, 'awaken', oldDay);
   seedCard(db, 1, 'awaken');
   db.run("UPDATE cards SET body = json_set(body, '$.waitId', 'original')");
@@ -378,7 +378,7 @@ test('晨间消息按主卡、叫醒卡和到期在试触发', (t) => {
 
   db.run('DELETE FROM cards WHERE rank > 1');
   assert.equal(morning().message.body, '早。今天没有新的事要拍板。有 1 件试做到期了，等你说结果。');
-  db.run("UPDATE runs SET stage = 'translating' WHERE day = ?", DAY);
+  db.run("UPDATE user_runs SET stage = 'translating' WHERE day = ?", DAY);
   assert.equal(morning().message, null);
 });
 

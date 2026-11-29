@@ -1,4 +1,4 @@
-import { client } from './api.js';
+import { client, setUnauthorizedHandler } from './api.js';
 import { COPY } from './copy.js';
 import {
   buildPromptMarkdown,
@@ -13,6 +13,7 @@ import {
   formatAt,
   getDueTrials,
   getTodayDeck,
+  renderAuthView,
   renderBadgeModal,
   renderDueModal,
   renderFollowDetailModal,
@@ -22,6 +23,7 @@ import {
   renderSignalsView,
   renderTodayRefinePane,
   renderTodayView,
+  summarizeUserAgent,
 } from './views.js';
 
 function createEmptyState() {
@@ -95,12 +97,82 @@ const ui = {
   editingConnId: null,
   deleteArmedConnId: null,
   onboarding: { step: 1, dims: ['interest', 'career'], note: '', submitting: false },
+  intendedHash: null,
+  auth: {
+    checked: false,
+    authenticated: false,
+    setupRequired: false,
+    legacyDataPresent: false,
+    registrationEnabled: false,
+    allowRemote: false,
+    user: null,
+    mode: 'login',
+    error: '',
+    submitting: false,
+    draftUsername: '',
+    draftDisplayName: '',
+    draftInviteCode: '',
+  },
+  account: {
+    loading: false,
+    sessions: [],
+    invites: [],
+    users: [],
+    latestInviteCode: '',
+  },
 };
 
 let seenMarkedDay = '';
 let runPollTimer = null;
 let todayAdvanceTimer = null;
 let itemSearchTimer = null;
+let handlingUnauthorized = false;
+
+function resetSessionViewState() {
+  clearTimeout(runPollTimer);
+  runPollTimer = null;
+  clearTimeout(todayAdvanceTimer);
+  todayAdvanceTimer = null;
+  clearTimeout(itemSearchTimer);
+  itemSearchTimer = null;
+  seenMarkedDay = '';
+  state = createEmptyState();
+  ui.route = 'today';
+  ui.todayIndex = 0;
+  ui.todayRefineId = null;
+  ui.busyRefineId = null;
+  ui.refineSessions = {};
+  ui.openSections = {};
+  ui.todayDir = null;
+  ui.wildSkipped = false;
+  ui.wildForceOpen = false;
+  ui.freshStampId = null;
+  ui.followTab = 'trials';
+  ui.followDetail = null;
+  ui.followDetailLoading = false;
+  ui.launchData = null;
+  ui.launchLoading = false;
+  ui.signalsData = { key: '', loading: false, loadingMore: false, items: [], itemsTotal: 0, shifts: [], emerging: [], cards: [], shiftCache: {} };
+  ui.shiftLoading = false;
+  ui.jumpCardId = null;
+  ui.justForgedId = null;
+  ui.justLitDimId = null;
+  ui.meChat = null;
+  ui.busyMeChat = false;
+  ui.busySummarize = false;
+  ui.runningNow = false;
+  ui.modal = null;
+  ui.settingsTab = 'appearance';
+  ui.modelConfig = null;
+  ui.modelConfigLoading = false;
+  ui.modelDraft = null;
+  ui.modelTestResult = null;
+  ui.modelTesting = false;
+  ui.editingConnId = null;
+  ui.deleteArmedConnId = null;
+  ui.onboarding = { step: 1, dims: ['interest', 'career'], note: '', submitting: false };
+  ui.account = { loading: false, sessions: [], invites: [], users: [], latestInviteCode: '' };
+}
 
 function applyTheme() {
   const s = state.settings || {};
@@ -110,6 +182,36 @@ function applyTheme() {
     : theme;
   document.documentElement.setAttribute('data-theme', resolved);
   document.documentElement.setAttribute('data-accent', s.accent || 'amber');
+}
+
+let scrollLocked = false;
+let lockedScrollY = 0;
+
+function syncOverlayScrollLock() {
+  const modalRoot = document.getElementById('modal-root');
+  const hasModal = Boolean(ui.modal && modalRoot && modalRoot.childElementCount > 0);
+  const hasMobileChat = window.innerWidth <= 1023
+    && Boolean(ui.auth?.authenticated)
+    && Boolean(state.profileReady)
+    && ((ui.route === 'me' && Boolean(ui.meChat)) || (ui.route === 'today' && Boolean(ui.todayRefineId)));
+  const shouldLock = hasModal || hasMobileChat;
+
+  if (shouldLock && !scrollLocked) {
+    lockedScrollY = window.scrollY || document.documentElement.scrollTop || 0;
+    const sbw = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+    document.documentElement.classList.add('modal-open');
+    document.body.classList.add('modal-open');
+    document.body.style.top = `-${lockedScrollY}px`;
+    if (sbw > 0) document.body.style.paddingRight = `${sbw}px`;
+    scrollLocked = true;
+  } else if (!shouldLock && scrollLocked) {
+    document.documentElement.classList.remove('modal-open');
+    document.body.classList.remove('modal-open');
+    document.body.style.top = '';
+    document.body.style.paddingRight = '';
+    scrollLocked = false;
+    window.scrollTo(0, lockedScrollY);
+  }
 }
 
 function toast(msg) {
@@ -131,7 +233,8 @@ function applyServerState(payload) {
   if (!state.profileReady && !ui.onboarding._touched) {
     const lit = (state.me?.dimensions || []).filter((d) => d.lit).map((d) => d.id);
     if (lit.length) ui.onboarding.dims = lit.slice(0, 3);
-    ui.onboarding.hours = state.me?.conditions?.invest?.hoursPerWeek ?? 8;
+    const hrs = Number(state.me?.conditions?.invest?.hoursPerWeek);
+    ui.onboarding.hours = Number.isFinite(hrs) && hrs >= 1 ? hrs : 8;
     ui.onboarding.budget = state.me?.conditions?.invest?.budgetPerMonth ?? 300;
     ui.onboarding.haveText = (state.me?.conditions?.have || []).map((x) => x.text).join('；');
     ui.onboarding.wontText = (state.me?.conditions?.wont || []).map((x) => x.text).join('；');
@@ -206,12 +309,24 @@ function renderNav() {
       <span>${esc(n.label)}</span>
     </a>
   `).join('');
+
+  const railAccount = document.getElementById('rail-account');
+  if (railAccount) {
+    const u = ui.auth?.user;
+    railAccount.innerHTML = (ui.auth?.authenticated && u) ? `
+      <button type="button" class="rail-account-btn" data-action="open-settings-tab" data-tab="account" title="账号与安全设置">
+        <span class="rail-account-name">${esc(u.displayName || u.username)}</span>
+        <span class="pill ${u.role === 'owner' ? 'accent' : ''}">${u.role === 'owner' ? '主人' : '成员'}</span>
+      </button>
+    ` : '';
+  }
 }
 
 function initModelDraft(conn = null) {
   const cfg = ui.modelConfig;
   const providers = cfg?.providers || [];
-  if (conn) {
+  const isOwner = (ui.auth?.user?.role || 'member') === 'owner';
+  if (conn && (isOwner || conn.mode !== 'subscription')) {
     ui.modelDraft = {
       id: conn.id || '',
       name: conn.name || '',
@@ -244,16 +359,43 @@ function initModelDraft(conn = null) {
 
 function parseTarget(target) {
   const [prefix, providerId = 'openai'] = String(target || 'byok:openai').split(':');
-  return { mode: prefix === 'sub' ? 'subscription' : 'byok', providerId };
+  const allowSub = (ui.auth?.user?.role || 'member') === 'owner';
+  return { mode: allowSub && prefix === 'sub' ? 'subscription' : 'byok', providerId };
 }
 
 async function openSettingsModal(tab) {
   const normalized = tab === 'general' ? 'appearance' : (tab || ui.settingsTab || 'appearance');
-  ui.settingsTab = ['appearance', 'models', 'sources', 'push', 'data'].includes(normalized) ? normalized : 'appearance';
+  ui.settingsTab = ['appearance', 'models', 'sources', 'push', 'data', 'account'].includes(normalized) ? normalized : 'appearance';
   ui.modal = { type: 'settings' };
   renderModal();
   if (ui.settingsTab === 'models') {
     await ensureModelConfigLoaded();
+  } else if (ui.settingsTab === 'account') {
+    await ensureAccountLoaded();
+  }
+}
+
+async function ensureAccountLoaded() {
+  if (!ui.auth?.authenticated) return;
+  ui.account.loading = true;
+  if (ui.modal?.type === 'settings' && ui.settingsTab === 'account') renderModal();
+  try {
+    const isOwner = ui.auth.user?.role === 'owner';
+    const [meRes, sessRes, invRes, usersRes] = await Promise.all([
+      client.getAuthMe(),
+      client.getAuthSessions(),
+      isOwner ? client.getAdminInvites() : Promise.resolve(null),
+      isOwner ? client.getAdminUsers() : Promise.resolve(null),
+    ]);
+    if (meRes?.user) ui.auth.user = meRes.user;
+    ui.account.sessions = sessRes?.sessions || [];
+    if (invRes) ui.account.invites = invRes.invites || [];
+    if (usersRes) ui.account.users = usersRes.users || [];
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    ui.account.loading = false;
+    if (ui.modal?.type === 'settings' && ui.settingsTab === 'account') renderModal();
   }
 }
 
@@ -309,6 +451,11 @@ function findLaunchSourceCard(cardId) {
 }
 
 function renderModal() {
+  renderModalContent();
+  syncOverlayScrollLock();
+}
+
+function renderModalContent() {
   const root = document.getElementById('modal-root');
   const m = ui.modal;
   if (!m) { root.innerHTML = ''; return; }
@@ -831,6 +978,7 @@ function renderModal() {
                 ['sources', '信号源'],
                 ['push', '推送通知'],
                 ['data', '数据与隐私'],
+                ['account', '账号与安全'],
               ].map(([id, label]) => `
                 <button type="button" class="settings-tab ${st === id ? 'active' : ''}" data-action="settings-tab" data-tab="${id}">${label}</button>
               `).join('')}
@@ -919,10 +1067,11 @@ function renderSettingsPane(tab) {
 
   if (tab === 'models') {
     const cfg = ui.modelConfig;
+    const isOwner = (ui.auth?.user?.role || 'member') === 'owner';
     const conns = cfg?.connections || [];
     const activeId = cfg?.activeConnectionId || null;
     const providers = cfg?.providers || [];
-    const subs = cfg?.subscriptionAdapters || [];
+    const subs = isOwner ? (cfg?.subscriptionAdapters || []) : [];
     const draft = ui.modelDraft || { id: '', name: '', target: 'byok:deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', translateModel: '', siftModel: '', refineModel: '', learnModel: '', hasKey: false };
     const { mode, providerId } = parseTarget(draft.target);
     const activeSub = mode === 'subscription' ? subs.find((sub) => sub.providerId === providerId) : null;
@@ -931,8 +1080,8 @@ function renderSettingsPane(tab) {
     return `
       <div>
         <div class="card-top" style="margin-bottom:10px;">
-          <h3>模型连接（本机订阅与自有密钥）</h3>
-          <span class="faint" style="font-size:12.5px;">只走你自己的连接，平台不代管额度</span>
+          <h3>${isOwner ? '模型连接（本机订阅与自有密钥）' : '模型连接（自有 API 密钥）'}</h3>
+          <span class="faint" style="font-size:12.5px;">${isOwner ? '只走你自己的连接，平台不代管额度' : '成员账号仅支持使用你自己的模型 API 密钥'}</span>
         </div>
         ${ui.modelConfigLoading ? '<p class="faint">正在读取模型连接配置…</p>' : `
           <div style="display:grid;gap:10px;">
@@ -977,7 +1126,7 @@ function renderSettingsPane(tab) {
         </div>
         <input type="hidden" name="id" value="${esc(draft.id || '')}">
         <div class="settings-form-grid">
-          <input class="input" name="name" placeholder="连接名称（如：本机 Claude / DeepSeek）" value="${esc(draft.name || '')}" required>
+          <input class="input" name="name" placeholder="${isOwner ? '连接名称（如：本机 Claude / DeepSeek）' : '连接名称（如：我的 DeepSeek）'}" value="${esc(draft.name || '')}" required>
           <select class="input" name="target" data-action="conn-target-change">
             ${subs.map((sub) => `
               <option value="sub:${esc(sub.providerId)}" ${draft.target === `sub:${sub.providerId}` ? 'selected' : ''}>本机订阅：${esc(sub.name)}</option>
@@ -1081,13 +1230,170 @@ function renderSettingsPane(tab) {
     `;
   }
 
+  if (tab === 'account') {
+    const user = ui.auth?.user || {};
+    const isOwner = user.role === 'owner';
+    const sessions = ui.account?.sessions || [];
+    const otherSessions = sessions.filter((sess) => !sess.current);
+    const invites = ui.account?.invites || [];
+    const users = ui.account?.users || [];
+    const latestCode = ui.account?.latestInviteCode || '';
+
+    return `
+      <section class="account-section">
+        <div class="card-top">
+          <div>
+            <h3>当前账号</h3>
+            <div class="faint mono" style="font-size:12px;margin-top:2px;">@${esc(user.username || '')}</div>
+          </div>
+          <span class="pill ${isOwner ? 'accent' : ''}">${isOwner ? '主人 · Owner' : '成员 · Member'}</span>
+        </div>
+        <form class="refine-form" data-action="update-account-name">
+          <input class="input" name="displayName" value="${esc(user.displayName || '')}" placeholder="显示名称（1–40 字）" minlength="1" maxlength="40" required>
+          <button class="btn primary sm" type="submit">保存称呼</button>
+        </form>
+      </section>
+
+      <section class="account-section">
+        <div class="card-top">
+          <h3>修改密码</h3>
+          <span class="faint" style="font-size:12px;">修改后将自动下线其他已登录设备</span>
+        </div>
+        <form class="account-pwd-form" data-action="change-account-password">
+          <div class="settings-form-grid">
+            <input class="input" type="password" name="currentPassword" placeholder="当前密码" autocomplete="current-password" required>
+            <input class="input" type="password" name="newPassword" placeholder="新密码（至少 8 位）" autocomplete="new-password" minlength="8" maxlength="128" required>
+          </div>
+          <div class="refine-form">
+            <input class="input" type="password" name="confirmPassword" placeholder="确认新密码" autocomplete="new-password" minlength="8" maxlength="128" required>
+            <button class="btn sm" type="submit">更新密码</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="account-section">
+        <div class="card-top">
+          <h3>已登录设备（${sessions.length}）</h3>
+          ${otherSessions.length ? '<button type="button" class="btn ghost sm" data-action="revoke-other-sessions">退出其他全部设备</button>' : ''}
+        </div>
+        ${ui.account?.loading && !sessions.length ? '<p class="faint" style="font-size:13px;">正在读取已登录设备…</p>' : `
+          <div class="account-list">
+            ${sessions.length ? sessions.map((sess) => `
+              <div class="row-item session-row">
+                <div style="min-width:0;flex:1;">
+                  <div class="card-badges">
+                    <strong>${esc(summarizeUserAgent(sess.userAgent))}</strong>
+                    ${sess.current ? '<span class="pill live">当前设备</span>' : ''}
+                  </div>
+                  <div class="faint mono" style="font-size:12px;margin-top:2px;">
+                    ${sess.ip ? `${esc(sess.ip)} · ` : ''}最近活跃：${esc(formatAt(sess.lastSeenAt))}
+                  </div>
+                </div>
+                ${!sess.current ? `<button type="button" class="btn sm" data-action="revoke-session" data-id="${esc(sess.id)}">下线</button>` : ''}
+              </div>
+            `).join('') : '<div class="faint" style="font-size:13px;">暂无活跃会话记录。</div>'}
+          </div>
+        `}
+      </section>
+
+      ${isOwner ? `
+        <section class="account-section">
+          <div class="card-top">
+            <h3>邀请码管理</h3>
+            <span class="faint" style="font-size:12px;">新成员须持有效邀请码加入</span>
+          </div>
+          <form class="account-invite-form" data-action="create-invite">
+            <input class="input" name="note" placeholder="备注（如：朋友试用，可选）" maxlength="200">
+            <input class="input" type="number" name="maxUses" value="1" min="1" max="100" title="可用次数" aria-label="可用次数" required>
+            <input class="input" type="number" name="expiresInDays" value="7" min="1" max="365" placeholder="有效天数" title="有效天数（留空不过期）" aria-label="有效天数">
+            <button class="btn primary sm" type="submit">生成邀请码</button>
+          </form>
+          ${latestCode ? `
+            <div class="invite-copy-box">
+              <div>
+                <div class="faint" style="font-size:12px;">新邀请码（仅本次展示明文，请及时复制发送）：</div>
+                <div class="mono" style="font-size:16px;font-weight:700;margin-top:2px;">${esc(latestCode)}</div>
+              </div>
+              <button type="button" class="btn sm" data-action="copy-invite-code">复制邀请码</button>
+            </div>
+          ` : ''}
+          <div class="account-list">
+            ${invites.length ? invites.map((inv) => {
+              const statusText = inv.revokedAt ? '已吊销'
+                : inv.usedCount >= inv.maxUses ? '已用完'
+                : (inv.expiresAt && new Date(inv.expiresAt).getTime() <= Date.now()) ? '已过期'
+                : '可用';
+              return `
+                <div class="row-item session-row">
+                  <div style="min-width:0;flex:1;">
+                    <div class="card-badges">
+                      <span class="mono"><strong>${esc(inv.codePrefix)}</strong></span>
+                      <span class="pill ${inv.active ? 'live' : ''}">${statusText}</span>
+                      ${inv.note ? `<span class="faint">${esc(inv.note)}</span>` : ''}
+                    </div>
+                    <div class="faint mono" style="font-size:12px;margin-top:2px;">
+                      已用 ${inv.usedCount}/${inv.maxUses}${inv.expiresAt ? ` · 有效期至 ${esc(formatAt(inv.expiresAt))}` : ' · 长期有效'}
+                    </div>
+                  </div>
+                  ${inv.active ? `<button type="button" class="btn ghost sm" data-action="revoke-invite" data-id="${esc(inv.id)}">吊销</button>` : ''}
+                </div>
+              `;
+            }).join('') : '<div class="faint" style="font-size:13px;">还没有生成过邀请码。</div>'}
+          </div>
+        </section>
+
+        <section class="account-section">
+          <div class="card-top">
+            <h3>成员账号管理（${users.length}）</h3>
+            <span class="faint" style="font-size:12px;">停用后立即踢出该成员全部会话</span>
+          </div>
+          <div class="account-list">
+            ${users.map((u) => {
+              const canToggle = u.role !== 'owner' && u.id !== user.id;
+              return `
+                <div class="row-item member-row">
+                  <div style="min-width:0;flex:1;">
+                    <div class="card-badges">
+                      <strong>${esc(u.displayName || u.username)}</strong>
+                      <span class="faint mono" style="font-size:12px;">@${esc(u.username)}</span>
+                      <span class="pill ${u.role === 'owner' ? 'accent' : ''}">${u.role === 'owner' ? '主人' : '成员'}</span>
+                      ${u.disabled ? '<span class="pill danger">已停用</span>' : ''}
+                    </div>
+                    <div class="faint mono" style="font-size:12px;margin-top:2px;">
+                      最近登录：${u.lastLoginAt ? esc(formatAt(u.lastLoginAt)) : '尚未登录'}
+                    </div>
+                  </div>
+                  ${canToggle ? `
+                    <button type="button" class="btn sm ${u.disabled ? '' : 'danger'}" data-action="toggle-user-status" data-id="${esc(u.id)}" data-disabled="${u.disabled ? '0' : '1'}">
+                      ${u.disabled ? '恢复启用' : '停用'}
+                    </button>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      ` : ''}
+
+      <section class="account-section account-logout-row">
+        <div>
+          <strong>退出登录</strong>
+          <div class="faint" style="font-size:12.5px;">离开当前浏览器会话，不会删除任何已保存的数据。</div>
+        </div>
+        <button type="button" class="btn danger sm" data-action="auth-logout">退出当前账号</button>
+      </section>
+    `;
+  }
+
   return `
     <div>
       <h3 style="margin-bottom:6px;">数据主权与本地访问范围</h3>
-      <p class="muted" style="font-size:13.5px;margin-bottom:12px;">全部档案、跟进记录、定稿方案与对话记录均存在你的本机 SQLite 与 0600 凭据文件中；导出文件自动剥离全部 API Key、推送密钥与带鉴权链接。</p>
-      <p class="faint" style="font-size:12.5px;margin-bottom:14px;">当前服务仅绑定本机回环地址（127.0.0.1），暂不开放手机或公网远程访问。</p>
+      <p class="muted" style="font-size:13.5px;margin-bottom:12px;">你的个人档案、跟进记录、定稿方案与对话记录均按账号隔离保存在 SQLite 与 0600 凭据目录中；导出文件自动剥离全部 API Key、推送密钥与带鉴权链接。</p>
+      <p class="faint" style="font-size:12.5px;margin-bottom:14px;">${ui.auth?.allowRemote
+        ? '当前服务已开启远程访问（PAIBAN_ALLOW_REMOTE=1），所有业务接口均须登录后方可访问。'
+        : '当前服务仅绑定本机回环地址（127.0.0.1）；如需从手机或局域网访问，可在完成主人初始化后开启 PAIBAN_ALLOW_REMOTE=1。'}</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn primary sm" type="button" data-action="export-state-json">导出全部数据（JSON）</button>
+        <button class="btn primary sm" type="button" data-action="export-state-json">导出我的数据（JSON）</button>
       </div>
     </div>
   `;
@@ -1252,20 +1558,45 @@ function stepTodaySlide(delta) {
 
 function render() {
   applyTheme();
-  renderNav();
-  const route = ui.route || 'today';
+  const isAuthView = !ui.auth.checked || !ui.auth.authenticated;
+  document.body.classList.toggle('is-auth-screen', isAuthView);
+
   const shell = document.getElementById('shell');
   const view = document.getElementById('view');
   const chatPane = document.getElementById('chat-pane');
 
+  if (!ui.auth.checked) {
+    shell.classList.remove('chat-open', 'is-me-route', 'is-sig-route');
+    view.classList.remove('me-stage', 'sig-stage');
+    view.innerHTML = '<div class="auth-loading muted">正在打开小念…</div>';
+    chatPane.innerHTML = '';
+    ui.modal = null;
+    renderModal();
+    return;
+  }
+
+  if (!ui.auth.authenticated) {
+    shell.classList.remove('chat-open', 'is-me-route', 'is-sig-route');
+    view.classList.remove('me-stage', 'sig-stage');
+    view.innerHTML = renderAuthView(ui.auth);
+    chatPane.innerHTML = '';
+    ui.modal = null;
+    renderModal();
+    renderNav();
+    return;
+  }
+
+  renderNav();
+  const route = ui.route || 'today';
   const isToday = route === 'today';
   const isMe = route === 'me';
   const isSig = route === 'signals';
 
   if (!state.bootstrapped) {
     shell.classList.remove('chat-open', 'is-me-route', 'is-sig-route');
-    view.innerHTML = '<div class="today-page"><p class="muted">正在打开小念…</p></div>';
+    view.innerHTML = '<div class="today-page"><p class="muted">正在读取你的工作台…</p></div>';
     chatPane.innerHTML = '';
+    syncOverlayScrollLock();
     return;
   }
 
@@ -1321,8 +1652,21 @@ function render() {
 
 function syncRouteFromHash() {
   const h = (location.hash || '#/today').replace(/^#\//, '');
+  if (!ui.auth.checked) {
+    render();
+    return;
+  }
+  if (!ui.auth.authenticated) {
+    if (h === 'register' && !ui.auth.setupRequired) ui.auth.mode = 'register';
+    else if (h === 'login' || !h) ui.auth.mode = ui.auth.setupRequired ? 'setup' : 'login';
+    render();
+    return;
+  }
   const valid = ['today', 'follow', 'signals', 'me'];
   const nextRoute = valid.includes(h) ? h : 'today';
+  if (!valid.includes(h) && (h === 'login' || h === 'register')) {
+    history.replaceState?.(null, '', '#/today');
+  }
   const prevRoute = ui.route;
   if (nextRoute !== 'today') clearTodayAutoAdvance();
   if (prevRoute && prevRoute !== nextRoute) {
@@ -2041,6 +2385,74 @@ document.addEventListener('click', async (e) => {
     ui.settingsTab = el.dataset.tab;
     renderModal();
     if (ui.settingsTab === 'models') await ensureModelConfigLoaded();
+    else if (ui.settingsTab === 'account') await ensureAccountLoaded();
+    return;
+  }
+
+  if (act === 'switch-auth-mode') {
+    if (!ui.auth.setupRequired) {
+      ui.auth.mode = el.dataset.mode === 'register' ? 'register' : 'login';
+      ui.auth.error = '';
+      render();
+    }
+    return;
+  }
+  if (act === 'revoke-session') {
+    try {
+      const res = await client.revokeAuthSession(id);
+      ui.account.sessions = res.sessions || [];
+      renderModal();
+      toast('已下线该设备');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (act === 'revoke-other-sessions') {
+    try {
+      const res = await client.revokeAuthSession('others');
+      ui.account.sessions = res.sessions || [];
+      renderModal();
+      toast('已退出其他全部设备');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (act === 'copy-invite-code') {
+    if (ui.account.latestInviteCode) {
+      try {
+        await navigator.clipboard?.writeText(ui.account.latestInviteCode);
+        toast('已复制邀请码');
+      } catch {
+        toast('请手动复制上方邀请码');
+      }
+    }
+    return;
+  }
+  if (act === 'revoke-invite') {
+    try {
+      const res = await client.revokeAdminInvite(id);
+      ui.account.invites = res.invites || [];
+      const st = await client.getAuthStatus().catch(() => null);
+      if (st) ui.auth.registrationEnabled = Boolean(st.registrationEnabled);
+      renderModal();
+      toast('已吊销邀请码');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (act === 'toggle-user-status') {
+    const disabled = el.dataset.disabled === '1';
+    try {
+      const res = await client.setAdminUserStatus(id, disabled);
+      ui.account.users = res.users || [];
+      renderModal();
+      toast(disabled ? '已停用该账号，其在线会话已失效' : '已恢复启用该账号');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (act === 'auth-logout') {
+    try {
+      await client.authLogout();
+    } catch { /* ignore */ }
+    await handleUnauthorized('', true);
+    toast('已退出当前账号');
     return;
   }
   if (act === 'set-theme') {
@@ -2536,6 +2948,146 @@ document.addEventListener('submit', async (e) => {
     } catch (err) {
       toast(err.message);
     }
+    return;
+  }
+
+  if (act === 'auth-setup') {
+    if (ui.auth.submitting) return;
+    const username = String(fd.get('username') || '').trim();
+    const displayName = String(fd.get('displayName') || '').trim();
+    const password = String(fd.get('password') || '');
+    const confirmPassword = String(fd.get('confirmPassword') || '');
+    ui.auth.draftUsername = username;
+    ui.auth.draftDisplayName = displayName;
+    if (password !== confirmPassword) {
+      ui.auth.error = '两次输入的密码不一致';
+      render();
+      return;
+    }
+    ui.auth.submitting = true;
+    ui.auth.error = '';
+    render();
+    try {
+      const res = await client.authSetup({
+        username,
+        ...(displayName ? { displayName } : {}),
+        password,
+      });
+      await completeAuthSignIn(res);
+      toast(res.migratedLegacy ? '已认领原有本机数据并进入 Nian' : '主人账号已创建');
+    } catch (err) {
+      ui.auth.error = err.message;
+    } finally {
+      ui.auth.submitting = false;
+      render();
+    }
+    return;
+  }
+
+  if (act === 'auth-login') {
+    if (ui.auth.submitting) return;
+    const username = String(fd.get('username') || '').trim();
+    const password = String(fd.get('password') || '');
+    const remember = fd.get('remember') !== null;
+    ui.auth.draftUsername = username;
+    ui.auth.submitting = true;
+    ui.auth.error = '';
+    render();
+    try {
+      const res = await client.authLogin({ username, password, remember });
+      await completeAuthSignIn(res);
+    } catch (err) {
+      ui.auth.error = err.message;
+    } finally {
+      ui.auth.submitting = false;
+      render();
+    }
+    return;
+  }
+
+  if (act === 'auth-register') {
+    if (ui.auth.submitting) return;
+    const inviteCode = String(fd.get('inviteCode') || '').trim();
+    const username = String(fd.get('username') || '').trim();
+    const displayName = String(fd.get('displayName') || '').trim();
+    const password = String(fd.get('password') || '');
+    ui.auth.draftInviteCode = inviteCode;
+    ui.auth.draftUsername = username;
+    ui.auth.draftDisplayName = displayName;
+    ui.auth.submitting = true;
+    ui.auth.error = '';
+    render();
+    try {
+      const res = await client.authRegister({
+        inviteCode,
+        username,
+        ...(displayName ? { displayName } : {}),
+        password,
+      });
+      await completeAuthSignIn(res);
+      toast('注册成功，欢迎来到 Nian');
+    } catch (err) {
+      ui.auth.error = err.message;
+    } finally {
+      ui.auth.submitting = false;
+      render();
+    }
+    return;
+  }
+
+  if (act === 'update-account-name') {
+    const displayName = String(fd.get('displayName') || '').trim();
+    if (!displayName) return;
+    try {
+      const res = await client.updateAuthMe({ displayName });
+      if (res.user) ui.auth.user = res.user;
+      renderNav();
+      renderModal();
+      toast('显示名称已更新');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'change-account-password') {
+    const currentPassword = String(fd.get('currentPassword') || '');
+    const newPassword = String(fd.get('newPassword') || '');
+    const confirmPassword = String(fd.get('confirmPassword') || '');
+    if (newPassword !== confirmPassword) {
+      toast('两次输入的新密码不一致');
+      return;
+    }
+    try {
+      const res = await client.changePassword({ currentPassword, newPassword });
+      form.reset();
+      await ensureAccountLoaded();
+      toast(res.revokedOthers ? `密码已更新，已下线 ${res.revokedOthers} 台其他设备` : '密码已更新');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'create-invite') {
+    const note = String(fd.get('note') || '').trim();
+    const maxUses = Math.max(1, Math.min(100, Number(fd.get('maxUses') || 1)));
+    const daysRaw = String(fd.get('expiresInDays') || '').trim();
+    const expiresInDays = daysRaw ? Math.max(1, Math.min(365, Number(daysRaw))) : null;
+    try {
+      const res = await client.createAdminInvite({
+        note,
+        maxUses,
+        ...(expiresInDays ? { expiresInDays } : {}),
+      });
+      ui.account.latestInviteCode = res.invite?.code || '';
+      ui.account.invites = res.invites || [];
+      ui.auth.registrationEnabled = true;
+      renderModal();
+      toast('邀请码已生成，请及时复制（仅展示这一次）');
+    } catch (err) {
+      toast(err.message);
+    }
   }
 });
 
@@ -2600,8 +3152,10 @@ window.addEventListener('resize', () => {
     if (ui.route === 'follow' && ui.followTab === 'ledger') {
       ui.albumPage = 0;
       render();
+      return;
     }
   }
+  syncOverlayScrollLock();
 });
 
 if (window.matchMedia) {
@@ -2612,20 +3166,109 @@ if (window.matchMedia) {
 
 window.addEventListener('hashchange', syncRouteFromHash);
 
-async function boot() {
-  syncRouteFromHash();
+async function completeAuthSignIn(authRes) {
+  const targetHash = ui.intendedHash || '#/today';
+  const initial = await client.getState();
+  resetSessionViewState();
+  ui.intendedHash = null;
+  Object.assign(ui.auth, {
+    checked: true,
+    authenticated: true,
+    setupRequired: false,
+    legacyDataPresent: false,
+    user: authRes?.user || ui.auth.user,
+    error: '',
+    submitting: false,
+    draftUsername: '',
+    draftDisplayName: '',
+    draftInviteCode: '',
+  });
+  applyServerState(initial);
+  if (location.hash !== targetHash) {
+    history.replaceState?.(null, '', targetHash);
+  }
+  const h = (targetHash || '#/today').replace(/^#\//, '');
+  ui.route = ['today', 'follow', 'signals', 'me'].includes(h) ? h : 'today';
+  if (ui.route === 'signals') await ensureSignalsLoaded(true);
+}
+
+async function handleUnauthorized(message = '登录已失效，请重新登录', refreshStatus = true) {
+  if (handlingUnauthorized) return;
+  handlingUnauthorized = true;
   try {
+    const currentHash = location.hash;
+    if (currentHash && !['#/login', '#/register'].includes(currentHash)) {
+      ui.intendedHash = currentHash;
+    }
+    resetSessionViewState();
+    ui.auth.authenticated = false;
+    ui.auth.user = null;
+    ui.auth.error = message;
+    ui.auth.submitting = false;
+    if (refreshStatus) {
+      try {
+        const status = await client.getAuthStatus();
+        Object.assign(ui.auth, {
+          checked: true,
+          authenticated: Boolean(status.authenticated),
+          setupRequired: Boolean(status.setupRequired),
+          legacyDataPresent: Boolean(status.legacyDataPresent),
+          registrationEnabled: Boolean(status.registrationEnabled),
+          allowRemote: Boolean(status.allowRemote),
+          user: status.user || null,
+          mode: status.setupRequired ? 'setup' : 'login',
+        });
+      } catch {
+        ui.auth.checked = true;
+        ui.auth.mode = 'login';
+      }
+    } else {
+      ui.auth.checked = true;
+      ui.auth.mode = ui.auth.setupRequired ? 'setup' : 'login';
+    }
+    if (!ui.auth.authenticated && !['#/login', '#/register'].includes(location.hash)) {
+      history.replaceState?.(null, '', '#/login');
+    }
+    render();
+  } finally {
+    handlingUnauthorized = false;
+  }
+}
+
+async function boot() {
+  setUnauthorizedHandler((msg) => {
+    handleUnauthorized(msg || '登录已失效，请重新登录', true);
+  });
+  render();
+  try {
+    const status = await client.getAuthStatus();
+    Object.assign(ui.auth, {
+      checked: true,
+      authenticated: Boolean(status.authenticated),
+      setupRequired: Boolean(status.setupRequired),
+      legacyDataPresent: Boolean(status.legacyDataPresent),
+      registrationEnabled: Boolean(status.registrationEnabled),
+      allowRemote: Boolean(status.allowRemote),
+      user: status.user || null,
+    });
+    if (!ui.auth.authenticated) {
+      const h = (location.hash || '').replace(/^#\//, '');
+      if (h && !['login', 'register'].includes(h)) ui.intendedHash = location.hash;
+      ui.auth.mode = status.setupRequired ? 'setup' : (h === 'register' ? 'register' : 'login');
+      if (!['#/login', '#/register'].includes(location.hash)) {
+        history.replaceState?.(null, '', '#/login');
+      }
+      render();
+      return;
+    }
     const initial = await client.getState();
     applyServerState(initial);
-    if (ui.route === 'signals') {
-      await ensureSignalsLoaded(true);
-    } else {
-      render();
-    }
+    syncRouteFromHash();
   } catch (err) {
-    state.bootstrapped = true;
+    ui.auth.checked = true;
+    ui.auth.authenticated = false;
+    ui.auth.error = err.message || '连接本机服务失败，请刷新重试';
     render();
-    toast(err.message || '连接本机服务失败，请刷新重试');
   }
 }
 

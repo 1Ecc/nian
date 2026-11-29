@@ -1,12 +1,11 @@
 # 交接文档
 
-更新于 **2026-11-28**。近期已完成：
+更新于 **2026-11-29**。近期已完成：
 1. **`05-设置与连接` v2.2 Spec 与接口契约定稿**（[prd.md](docs/spec/05-设置与连接/prd.md)、[design.md](docs/spec/05-设置与连接/design.md)、[前后端接口契约.md](docs/global/delivery/前后端接口契约.md)）；
-2. **`prototype/v2/` 全量去黑话与数据一致性打磨完成**；
-3. **Codex 后端局部重构、安全收口与 `v2.2` 缺口补齐**（状态机与跟进事务收敛、仅允许本机回环监听与同源/Referer 校验、公网抓取防御、0600 推送配置、`settings`、`cards/:id/refine|forge`、`export/:kind/:id/launch`，`npm test` 86 项全部通过）；
-4. **正式端 `web/` 全面升级至 `v2.2` 并接入真实 `/api/*` 后端**：完成「小念 Nian」品牌升级、内联 3 步首次建档（`!state.profileReady`）、四主空间与 5 Tab 设置真联动；已在临时隔离端口（`4182`）完成全流程浏览器验收并重启本地常驻服务（`http://localhost:4180/`）完成只读巡检。
+2. **正式端 `web/` 全面升级至 `v2.2` 并接入真实 `/api/*` 后端**：完成「Nian（小念）」品牌升级、3 步首次建档、四主空间与 5 Tab 设置真联动，本地提交基线 `a95d8ee` 并在 `http://localhost:4180/` 运行中；
+3. **`06-账号与认证`（`v2.3` / `ADR-0005`）前后端全栈在独立 worktree `../Nian-auth`（分支 `feat/account-auth`）落地并验收**：由 Codex 完成方案 B SQLite `user_id` 隔离、老库与 `.secrets/` 无损认领、邀请码注册与设备会话管理、`member` 禁用宿主 CLI 与远程开关守卫（`npm test` 97/97 通过），由 Antigravity 完成 `#/login` 认证屏、`401` 全局拦截与「设置 → 账号与安全」Tab 并通过 `127.0.0.1:4183` 端到端浏览器验收。
 
-下一步为 **ecc 日常真用 `http://localhost:4180/`**，后续按实际使用手感迭代 Prompt 质量、按需填写微信推送密钥，以及在未来开放外网访问前再补齐 `R40` 口令鉴权。
+下一步为 **ecc 复核 `feat/account-auth` 分支改动并确认是否合入 `main` 及重启本地 `4180` 常驻服务完成主人账号认领**。
 
 接手前请按顺序先读本文，再读 [docs/AGENTS.md](docs/AGENTS.md)、[docs/spec/INDEX.md](docs/spec/INDEX.md)、[docs/global/product/产品定义.md](docs/global/product/产品定义.md) 与 [docs/global/product/形态与定位决策.md](docs/global/product/形态与定位决策.md)。
 
@@ -35,7 +34,7 @@
 | **v2.2 原型（`prototype/v2/`）** | **运行中（端口 4181）** | `node scripts/preview-v2.mjs`（`http://127.0.0.1:4181`），已完成文字去黑话与交互/视觉打磨，保留作纯前端演示样本 |
 | **板块 `01-今日` ~ `04-我`** | **均已上线 `web/` + `server/`** | 今日（翻页卡组 / 叫醒 / 野卡 / 改一改 / 统一开工指令）、跟进（在试 / 在等 / 战绩 14 勋章 / 分享长图）、信号（4 段漏斗 / 5 类杠杆 / 捞回 / 预告）、我（7 维度对话 / 条件边界 / 新发现轻确认）全部真链打通 |
 | **板块 `05-设置与连接`** | **Spec 定稿并上线** | `docs/spec/05-设置与连接/`（`review`）；支持外观与时间、模型连接（本机订阅 + BYOK）、信号源管理、Server酱/企微配置与测试、安全数据导出 |
-| **板块 `06-账号与认证`** | **Spec 已出稿待审定（准备派 Codex）** | [docs/spec/06-账号与认证/](docs/spec/06-账号与认证/README.md)（`v2.3`）+ [ADR-0005](docs/spec/ADR/0005-multi-user-account-and-auth-isolation.md)：方案 B 全 SQLite `user_id` 多账号隔离 + 邀请码准入 + `scrypt`/`HttpOnly` 会话 + `PAIBAN_ALLOW_REMOTE=1` 可按开关开放手机/反代访问 |
+| **板块 `06-账号与认证`** | **已在 `feat/account-auth` 完成开发与 E2E，待合入验收** | [docs/spec/06-账号与认证/](docs/spec/06-账号与认证/README.md)（`v2.3`）+ [ADR-0005](docs/spec/ADR/0005-multi-user-account-and-auth-isolation.md)（`accepted`）：方案 B 全 SQLite `user_id` 多账号隔离 + 邀请码准入 + `scrypt`/`HttpOnly` 会话 + `#/login` 与「账号与安全」Tab + `PAIBAN_ALLOW_REMOTE=1` 开关（`npm test` 97/97 通过，已验通 `4183`） |
 | **Git 仓库与数据隔离** | 已连远端 `origin` | `https://github.com/1Ecc/paiban.git`（分支 `main`）；已清理 `data/` 运行库跟踪并通过 `.gitignore` 隔离 |
 
 ---
@@ -110,8 +109,8 @@ paiban/
 > - **后端与智能底座**（`server/` 接口与业务逻辑、SQLite v2.0 迁移、日批与 Prompt 链路、导包与鉴权、`npm test`）后期交由 **Codex** 按契约实现；
 > - 跨板块总台账见 [docs/global/delivery/README.md](docs/global/delivery/README.md)。
 
-1. **【当前主推】「06-账号与认证」设计与两阶段实现（Worktree + Codex 后端 → 前端接入）**：
-   - 待 ecc 确认 [docs/spec/06-账号与认证/](docs/spec/06-账号与认证/README.md) 与基线处理方式后，新建独立 `git worktree` 派 **Codex** 完成方案 B 多账号隔离、`server/auth.js`、老库零丢认领迁移及测试，随后由 Antigravity 对接 `web/` 登录与 `设置 → 账号与安全` 并端到端验收。
+1. **【待 ecc 决策合入】合入 `feat/account-auth` 至 `main` 并认领本机主人账号**：
+   - 复核 `/Users/ecc/workspace/Nian-auth` 分支 `feat/account-auth` 后决定是否合并至 `main`；合入后重启 `4180` 服务，首次打开 `#/login` 即可一键认领迁移原有本机 `data/paiban.db` 与 `.secrets/` 至第一位主人账号。
 2. **【品牌视觉专项待办】独立设计 `Nian` 字体标（Logo）与伴随角色形象**：
    - 明确拆分为两件独立设计：品牌字体标（`Nian`）+ 类似 Muse 小人的独立伴随角色形象；待后续专项构思与打磨。
 3. **【日常真用闭环】连续使用正式端 `http://localhost:4180/` 与按需调优 Prompt**：

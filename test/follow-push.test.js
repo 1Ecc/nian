@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as follow from '../server/follow.js';
-import { createServer } from '../server/index.js';
 import { createFixtureLlm } from '../server/llm/index.js';
 import { createAnthropicLlm } from '../server/llm/anthropic.js';
 import { runDaily } from '../server/pipeline/run.js';
@@ -9,9 +8,10 @@ import { SiftOutput } from '../server/pipeline/schemas.js';
 import { buildMorning, morningPush } from '../server/push.js';
 import { minusMinutes } from '../server/scheduler.js';
 import { buildState } from '../server/state.js';
-import { cardDraft, item, requestInProcess, seedItems, setup } from './helpers.js';
+import { createServer, cardDraft, item, requestInProcess, seedItems, setup, TEST_USER } from './helpers.js';
 
 const DAY = '2026-11-12';
+const cardId = rank => `${DAY}-c${rank}-${TEST_USER.id}`;
 
 async function withCards(extraConfig = {}) {
   const { db, config } = setup(extraConfig);
@@ -26,10 +26,10 @@ async function withCards(extraConfig = {}) {
 
 test('三种拍板各有去向，改主意会清干净', async () => {
   const { db, config, llm } = await withCards();
-  follow.decide(db, `${DAY}-c1`, 'try', DAY);
-  follow.decide(db, `${DAY}-c2`, 'wait', DAY);
-  follow.decide(db, `${DAY}-c3`, 'pass', DAY);
-  follow.setReason(db, `${DAY}-c1`, '投入小');
+  follow.decide(db, cardId(1), 'try', DAY);
+  follow.decide(db, cardId(2), 'wait', DAY);
+  follow.decide(db, cardId(3), 'pass', DAY);
+  follow.setReason(db, cardId(1), '投入小');
   let s = buildState({ db, config, llm, day: DAY });
   assert.equal(s.trying.length, 1);
   assert.equal(s.trying[0].steps.length, 3);
@@ -37,24 +37,24 @@ test('三种拍板各有去向，改主意会清干净', async () => {
   assert.equal(s.ledger.entries[0].tag, '待对账');
   assert.equal(s.cards[0].decision.reason, '投入小');
 
-  follow.decide(db, `${DAY}-c1`, 'pass', DAY); // 改拍
-  follow.undo(db, `${DAY}-c2`);
+  follow.decide(db, cardId(1), 'pass', DAY); // 改拍
+  follow.undo(db, cardId(2));
   s = buildState({ db, config, llm, day: DAY });
   assert.equal(s.trying.length, 0);
   assert.equal(s.waiting.length, 0);
   assert.equal(s.cards[1].decision, null);
-  assert.throws(() => follow.decide(db, `${DAY}-c1`, 'maybe', DAY), /三个选项/);
+  assert.throws(() => follow.decide(db, cardId(1), 'maybe', DAY), /三个选项/);
 });
 
 test('试做到期会来问结果，结果记进对账；前几天没拍的卡留三天', async () => {
   const { db, config, llm } = await withCards();
-  follow.decide(db, `${DAY}-c1`, 'try', DAY);
+  follow.decide(db, cardId(1), 'try', DAY);
   let s = buildState({ db, config, llm, day: '2026-11-18' });
   assert.equal(s.trying[0].due, true, '第 7 天到期');
   assert.equal(s.backlog.length, 0, '过了三天的旧卡不再出现');
   s = buildState({ db, config, llm, day: '2026-11-13' });
   assert.equal(s.backlog.filter((c) => !c.decision).length, 2);
-  follow.setTrialResult(db, `t-${DAY}-c1`, 'stop', '2026-11-18');
+  follow.setTrialResult(db, `t-${cardId(1)}`, 'stop', '2026-11-18');
   s = buildState({ db, config, llm, day: '2026-11-18' });
   assert.equal(s.ledger.entries[0].tag, '试过，停了');
   assert.equal(s.trying[0].due, false);
@@ -80,7 +80,7 @@ test('晨间推送：有卡才推，没有够格的事不推，一天只推一�
 
   // 没有卡、也没有到期的事：不推，并记下原因
   const empty = setup();
-  empty.db.run(`INSERT INTO runs (day, stage, started_at, stats) VALUES (?, 'done', ?, ?)`, DAY, 'x', JSON.stringify({ scanned: 120 }));
+  empty.db.run(`INSERT INTO user_runs (user_id, day, stage, started_at, stats) VALUES ($user,?, 'done', ?, ?)`, DAY, 'x', JSON.stringify({ scanned: 120 }));
   const skipped = await morningPush({ db: empty.db, config: cfg, day: DAY, fetchImpl });
   assert.match(skipped.skipped, /没有够格的事/);
   assert.equal(sent.length, 1);
@@ -149,9 +149,9 @@ test('接口：读状态、拍板、挡跨站请求、不许读 web 目录之外
   const state = await (await request('/api/state')).json();
   assert.equal(state.cards.length, 3);
   assert.equal(state.maxCards, 3);
-  const after = await (await post(`/api/cards/${DAY}-c1/decide`, { v: 'try' })).json();
+  const after = await (await post(`/api/cards/${cardId(1)}/decide`, { v: 'try' })).json();
   assert.equal(after.cards[0].decision.v, 'try');
-  assert.equal((await post(`/api/cards/${DAY}-c1/decide`, { v: 'try' }, { Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await post(`/api/cards/${cardId(1)}/decide`, { v: 'try' }, { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await post('/api/cards/nope/decide', { v: 'try' })).status, 404);
   assert.equal((await request('/..%2Fpackage.json')).status, 404);
   assert.equal((await request('/')).status, 200);

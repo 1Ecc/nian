@@ -108,6 +108,7 @@ export function createLlm(config, deps = {}) {
     case 'codex': return createSubscriptionLlm(config, deps);
     case 'cli': return config.llm.credentialSource === 'subscription' ? createSubscriptionLlm(config, deps) : createCliLlm(config, deps);
     case 'manual': return createManualLlm(config);
+    case 'fixture': // 仅由测试显式注入实际适配器。
     case 'none': return createNoLlm();
     default: throw new Error(`不认识的模型接入方式：${config.llm.provider}`);
   }
@@ -118,21 +119,44 @@ export function createLlm(config, deps = {}) {
  * 对外仍是同一个对象，流水线和接口不用关心它换没换。
  */
 export function createSwitchableLlm(config, deps = {}) {
-  let current;
-  const reload = () => {
-    const runtime = activeRuntime(config);
-    const next = createLlm({ ...config, llm: { ...runtime } }, deps);
-    // 每次调用捕获这套配置，进行中的请求不会读到后来切换的密钥。
-    const models = new Map([['sift', runtime.siftModel], ['learn', runtime.learnModel],
-      ['me-dialog', runtime.refineModel], ['refine', runtime.refineModel]]);
-    current = { ...next, json: req => next.json({ ...req, model: models.get(req.step) || runtime.translateModel }) };
-    Object.assign(config.llm, runtime);
+  const users = new Map();
+  function switchable(user) {
+    let current;
+    const reload = () => {
+      const scoped = user ? { ...config, user, dataDir: path.join(config.dataDir, 'users', user.id) } : config;
+      const runtime = activeRuntime(scoped);
+      const next = createLlm({ ...scoped, llm: { ...runtime } }, deps);
+      // 每次调用捕获这套配置，进行中的请求不会读到后来切换的密钥。
+      const models = new Map([['sift', runtime.siftModel], ['learn', runtime.learnModel],
+        ['me-dialog', runtime.refineModel], ['refine', runtime.refineModel]]);
+      current = { ...next, json: req => next.json({ ...req, model: models.get(req.step) || runtime.translateModel }) };
+
+    };
+    const get = () => { if (!current) reload(); return current; };
+    return {
+      userId: user?.id,
+      get name() { return get().name; },
+      get live() { return get().live; },
+      json: (req) => get().json(req),
+      reload,
+    };
+  }
+
+  const legacy = switchable(config.user);
+  const forUser = (user) => {
+    if (config.user?.id === user.id && config.user.role === user.role) return legacy;
+    const cached = users.get(user.id);
+    if (cached?.role === user.role) return cached.llm;
+    const llm = switchable(user);
+    users.set(user.id, { role: user.role, llm });
+    return llm;
   };
-  reload();
-  return {
-    get name() { return current.name; },
-    get live() { return current.live; },
-    json: (req) => current.json(req),
-    reload,
+  return { forUser,
+    reloadForUser: userId => users.get(userId)?.llm.reload(),
+    get name() { return legacy.name; },
+    get live() { return legacy.live; },
+    json: req => legacy.json(req),
+    reload: () => legacy.reload(),
   };
+
 }

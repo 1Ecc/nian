@@ -16,13 +16,13 @@ export class UserError extends Error {
 const VERDICTS = new Set(['try', 'wait', 'pass']);
 
 function cardOf(db, cardId) {
-  const row = db.get('SELECT * FROM cards WHERE id = ?', cardId);
+  const row = db.get('SELECT * FROM cards WHERE user_id = $user AND id = ?', cardId);
   if (!row) throw new UserError('没有这张卡', 404);
   return { ...row, body: JSON.parse(row.body) };
 }
 
 function trialOf(db, id) {
-  const trial = db.get('SELECT * FROM trials WHERE id = ?', id);
+  const trial = db.get('SELECT * FROM trials WHERE user_id = $user AND id = ?', id);
   if (!trial) throw new UserError('没有这件在试的事', 404);
   return trial;
 }
@@ -44,9 +44,9 @@ function weeklyHours(card) {
 
 // 一张卡拍板后产生的记录都用卡的 id 关联，改主意时据此清掉。
 function clearOutcome(db, cardId, keepTrial = false) {
-  if (!keepTrial) db.run('DELETE FROM trials WHERE id = ? AND result IS NULL', `t-${cardId}`);
-  db.run('DELETE FROM waits WHERE card_id = ? AND closed_at IS NULL', cardId);
-  db.run(`DELETE FROM ledger WHERE id = ? AND tag = '待对账' AND reopened_at IS NULL`, `l-${cardId}`);
+  if (!keepTrial) db.run('DELETE FROM trials WHERE user_id = $user AND id = ? AND result IS NULL', `t-${cardId}`);
+  db.run('DELETE FROM waits WHERE user_id = $user AND card_id = ? AND closed_at IS NULL', cardId);
+  db.run(`DELETE FROM ledger WHERE user_id = $user AND id = ? AND tag = '待对账' AND reopened_at IS NULL`, `l-${cardId}`);
 }
 
 function insertTrial(db, { id, cardId, card, today }) {
@@ -54,8 +54,8 @@ function insertTrial(db, { id, cardId, card, today }) {
   const planSteps = test.steps?.length ? test.steps : card.blueprint?.steps;
   const steps = planSteps?.length ? planSteps : ['用新方案跑通最小验证'];
   db.run(
-    `INSERT INTO trials (id, card_id, goal, title, steps, pass, stop, total_days, start_day, weekly_hours, tier, serial)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO trials (user_id, id, card_id, goal, title, steps, pass, stop, total_days, start_day, weekly_hours, tier, serial)
+     VALUES ($user,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, cardId, card.goal || '', card.title, JSON.stringify(steps.map((t) => ({ t, done: false }))),
     test.pass || card.blueprint?.passLine || '最小验证能完整跑通',
     test.stop || card.blueprint?.stopLine || '达到预计投入仍未跑通就停', test.days || 7, today,
@@ -69,36 +69,36 @@ export function decide(db, cardId, verdict, today) {
     const { body: b } = cardOf(db, cardId);
     const waitId = b.slot === 'awaken' ? b.waitId : null;
     const trialId = `t-${cardId}`;
-    const trial = db.get('SELECT result FROM trials WHERE id = ?', trialId);
+    const trial = db.get('SELECT result FROM trials WHERE user_id = $user AND id = ?', trialId);
     if (trial && trial.result !== null) throw new UserError('该试做已结算，不能重新打开', 409);
     const keepTrial = verdict === 'try' && Boolean(trial);
     clearOutcome(db, cardId, keepTrial);
     db.run(
-      `INSERT INTO decisions (card_id, verdict, reason, decided_at) VALUES (?, ?, '', ?)
-       ON CONFLICT(card_id) DO UPDATE SET verdict = excluded.verdict, reason = '', decided_at = excluded.decided_at
-       WHERE NOT (? AND decisions.verdict = excluded.verdict)`,
+      `INSERT INTO decisions (user_id, card_id, verdict, reason, decided_at) VALUES ($user,?, ?, '', ?)
+       ON CONFLICT(card_id) DO UPDATE SET verdict = excluded.verdict, reason = '', decided_at = excluded.decided_at WHERE decisions.user_id=$user
+       AND NOT (? AND decisions.verdict = excluded.verdict)`,
       cardId, verdict, nowIso(), Number(keepTrial),
     );
     if (verdict === 'try') {
       if (!keepTrial) insertTrial(db, { id: trialId, cardId, card: b, today });
-      if (waitId && !keepTrial) db.run("UPDATE waits SET closed_at = ?, status = '接住了，开始试', status_day = ? WHERE id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL)", nowIso(), today, waitId, cardId);
+      if (waitId && !keepTrial) db.run("UPDATE waits SET closed_at = ?, status = '接住了，开始试', status_day = ? WHERE user_id = $user AND (id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL))", nowIso(), today, waitId, cardId);
     } else if (verdict === 'wait') {
       if (waitId) {
-        db.run("UPDATE waits SET closed_at = NULL, hit = 0, status = '又等一阵', status_day = ? WHERE id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL)", today, waitId, cardId);
+        db.run("UPDATE waits SET closed_at = NULL, hit = 0, status = '又等一阵', status_day = ? WHERE user_id = $user AND (id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL))", today, waitId, cardId);
       } else {
         const waitFor = b.waitFor || '出现更强的证据';
         db.run(
-          `INSERT OR REPLACE INTO waits (id, card_id, title, wait_for, start_day, status, status_day, missing_items_json)
-           VALUES (?, ?, ?, ?, ?, '今天开始盯', ?, ?)`,
+          `INSERT OR REPLACE INTO waits (user_id, id, card_id, title, wait_for, start_day, status, status_day, missing_items_json)
+           VALUES ($user,?, ?, ?, ?, ?, '今天开始盯', ?, ?)`,
           `w-${cardId}`, cardId, b.title, waitFor, today, today, JSON.stringify([waitFor]),
         );
       }
     } else {
       db.run(
-        `INSERT INTO ledger (id, card_id, verdict, title, day, outcome, tag) VALUES (?, ?, 'pass', ?, ?, ?, '待对账') ON CONFLICT(id) DO NOTHING`,
+        `INSERT INTO ledger (user_id, id, card_id, verdict, title, day, outcome, tag) VALUES ($user,?, ?, 'pass', ?, ?, ?, '待对账') ON CONFLICT(id) DO NOTHING`,
         `l-${cardId}`, cardId, b.title, today, '一个月后告诉你，这件事后来怎样了。',
       );
-      if (waitId) db.run("UPDATE waits SET closed_at = ?, status = '这次不做了', status_day = ? WHERE id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL)", nowIso(), today, waitId, cardId);
+      if (waitId) db.run("UPDATE waits SET closed_at = ?, status = '这次不做了', status_day = ? WHERE user_id = $user AND (id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL))", nowIso(), today, waitId, cardId);
     }
     feedback(db, 'decide', 'card', cardId, { verdict });
   });
@@ -108,9 +108,9 @@ export function undo(db, cardId) {
   const card = cardOf(db, cardId);
   db.tx(() => {
     clearOutcome(db, cardId);
-    const removed = db.run('DELETE FROM decisions WHERE card_id = ?', cardId);
+    const removed = db.run('DELETE FROM decisions WHERE user_id = $user AND card_id = ?', cardId);
     if (removed.changes && card.body.slot === 'awaken' && card.body.waitId) {
-      db.run("UPDATE waits SET closed_at = NULL, hit = 1, status = '等的条件有动静了', status_day = ? WHERE id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL)", card.day, card.body.waitId, cardId);
+      db.run("UPDATE waits SET closed_at = NULL, hit = 1, status = '等的条件有动静了', status_day = ? WHERE user_id = $user AND (id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL))", card.day, card.body.waitId, cardId);
     }
   });
 }
@@ -118,19 +118,19 @@ export function undo(db, cardId) {
 export function setReason(db, cardId, reason) {
   db.tx(() => {
     const text = clip(reason, 120);
-    const changed = db.run('UPDATE decisions SET reason = ? WHERE card_id = ?', text, cardId);
+    const changed = db.run('UPDATE decisions SET reason = ? WHERE user_id = $user AND card_id = ?', text, cardId);
     if (!changed.changes) throw new UserError('这张卡还没拍板', 409);
     feedback(db, 'reason', 'card', cardId, { reason: text });
   });
 }
 
 export function setStep(db, trialId, index, done) {
-  const trial = db.get('SELECT steps FROM trials WHERE id = ?', trialId);
+  const trial = db.get('SELECT steps FROM trials WHERE user_id = $user AND id = ?', trialId);
   if (!trial) throw new UserError('没有这件在试的事', 404);
   const steps = JSON.parse(trial.steps);
   if (!steps[index]) throw new UserError('没有这一步');
   steps[index].done = Boolean(done);
-  db.run('UPDATE trials SET steps = ? WHERE id = ?', JSON.stringify(steps), trialId);
+  db.run('UPDATE trials SET steps = ? WHERE user_id = $user AND id = ?', JSON.stringify(steps), trialId);
 }
 
 /** 续期只改试做天数。成了或没成会结束试做并记入对账。 */
@@ -139,31 +139,31 @@ export function setTrialResult(db, trialId, result, today, submittedImpact) {
   if (result === 'extend') {
     db.tx(() => {
       if (trialOf(db, trialId).result !== null) throw new UserError('该试做已结算，不能再延长', 409);
-      db.run('UPDATE trials SET total_days = MIN(60, total_days + 7) WHERE id = ? AND result IS NULL', trialId);
+      db.run('UPDATE trials SET total_days = MIN(60, total_days + 7) WHERE user_id = $user AND id = ? AND result IS NULL', trialId);
     });
     return;
   }
   db.tx(() => {
     const trial = trialOf(db, trialId);
     const ledgerId = `l-${trialId}`;
-    const entry = db.get('SELECT serial, evidence_url, svg_icon FROM ledger WHERE id = ?', ledgerId);
+    const entry = db.get('SELECT serial, evidence_url, svg_icon FROM ledger WHERE user_id = $user AND id = ?', ledgerId);
     if (entry && trial.result === result) return;
     const win = result === 'go';
-    const card = win && db.get('SELECT body FROM cards WHERE id = ?', trial.card_id);
+    const card = win && db.get('SELECT body FROM cards WHERE user_id = $user AND id = ?', trial.card_id);
     const cardImpact = card && JSON.parse(card.body).impact;
     const impact = win
       ? ([submittedImpact, cardImpact].find((value) => typeof value === 'string' && value.trim())?.trim() || trial.pass)
       : '';
-    db.run('UPDATE trials SET result = ?, result_at = ? WHERE id = ?', result, nowIso(), trialId);
+    db.run('UPDATE trials SET result = ?, result_at = ? WHERE user_id = $user AND id = ?', result, nowIso(), trialId);
     db.run(
-      `INSERT OR REPLACE INTO ledger (id, card_id, verdict, title, day, outcome, tag, serial, impact, badge, svg_icon, saved_hours, evidence_url)
-       VALUES (?, ?, 'try', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO ledger (user_id, id, card_id, verdict, title, day, outcome, tag, serial, impact, badge, svg_icon, saved_hours, evidence_url)
+       VALUES ($user,?, ?, 'try', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ledgerId, trial.card_id, trial.title, today,
       win ? `试了 ${trial.total_days} 天的方案，你说成了，继续做。` : `试过之后你说没成，停了。算成立的标准是：${trial.pass}`,
       win ? '试过，成了' : '试过，停了', entry?.serial ?? null, impact, win ? '做成作品' : '',
       entry?.svg_icon || '', win ? 0 : Math.max(1, Number(trial.weekly_hours) || 3), entry?.evidence_url || '',
     );
-    if (win) numberWorks(db);
+    if (win) numberWorks(db, true);
     feedback(db, win ? 'ledger_win' : 'ledger_stop', 'trial', trialId, { title: trial.title });
   });
 }
@@ -171,24 +171,24 @@ export function setTrialResult(db, trialId, result, today, submittedImpact) {
 /** 不等了：从“在等”放掉，记进对账。 */
 export function dropWait(db, waitId, today) {
   db.tx(() => {
-    const w = db.get('SELECT * FROM waits WHERE id = ? AND closed_at IS NULL', waitId);
+    const w = db.get('SELECT * FROM waits WHERE user_id = $user AND id = ? AND closed_at IS NULL', waitId);
     if (!w) throw new UserError('没有这件在等的事', 404);
-    db.run('UPDATE waits SET closed_at = ? WHERE id = ?', nowIso(), waitId);
+    db.run('UPDATE waits SET closed_at = ? WHERE user_id = $user AND id = ?', nowIso(), waitId);
     db.run(
-      `INSERT OR REPLACE INTO ledger (id, card_id, verdict, title, day, outcome, tag) VALUES (?, ?, 'pass', ?, ?, ?, '待对账')`,
+      `INSERT OR REPLACE INTO ledger (user_id, id, card_id, verdict, title, day, outcome, tag) VALUES ($user,?, ?, 'pass', ?, ?, ?, '待对账')`,
       `l-${waitId}`, w.card_id, w.title, today, `等“${w.wait_for}”没等到，放掉了。一个月后告诉你后来怎样了。`,
     );
-    if (w.card_id) db.run(`UPDATE decisions SET verdict = 'pass' WHERE card_id = ?`, w.card_id);
+    if (w.card_id) db.run(`UPDATE decisions SET verdict = 'pass' WHERE user_id = $user AND card_id = ?`, w.card_id);
     feedback(db, 'drop_wait', 'wait', waitId, {});
   });
 }
 
 export function reopen(db, ledgerId, today) {
   db.tx(() => {
-    const entry = db.get('SELECT * FROM ledger WHERE id = ?', ledgerId);
+    const entry = db.get('SELECT * FROM ledger WHERE user_id = $user AND id = ?', ledgerId);
     if (!entry) throw new UserError('没有这条对账记录', 404);
     const baseId = `t-reopen-${ledgerId}`;
-    const attempts = db.all("SELECT id, result FROM trials WHERE id = ? OR card_id = ? OR (substr(id, 1, ?) = ? AND substr(id, ?) NOT GLOB '*[^0-9]*')",
+    const attempts = db.all("SELECT id, result FROM trials WHERE user_id = $user AND (id = ? OR card_id = ? OR (substr(id, 1, ?) = ? AND substr(id, ?) NOT GLOB '*[^0-9]*'))",
       baseId, entry.card_id, baseId.length + 2, `${baseId}-r`, baseId.length + 3);
     const open = attempts.some(t => t.result === null);
     if (entry.reopened_at && open) return;
@@ -196,11 +196,11 @@ export function reopen(db, ledgerId, today) {
       const taken = new Set(attempts.map(t => t.id));
       let id = baseId;
       for (let n = 2; taken.has(id); n += 1) id = `${baseId}-r${n}`;
-      const original = entry.card_id && db.get('SELECT body FROM cards WHERE id = ?', entry.card_id);
+      const original = entry.card_id && db.get('SELECT body FROM cards WHERE user_id = $user AND id = ?', entry.card_id);
       const card = { title: entry.title, ...cardSnapshot(original?.body) };
       insertTrial(db, { id, cardId: entry.card_id, card, today });
     }
-    db.run('UPDATE ledger SET reopened_at = ? WHERE id = ?', today, ledgerId);
+    db.run('UPDATE ledger SET reopened_at = ? WHERE user_id = $user AND id = ?', today, ledgerId);
     feedback(db, 'reopen', 'ledger', ledgerId, {});
   });
 }
@@ -209,7 +209,7 @@ export function recordLaunch(db, kind, id) {
   if (kind !== 'card' && kind !== 'trial') throw new UserError('开工指令只能从原卡或试做导出');
   db.tx(() => {
     const { title } = kind === 'card' ? cardOf(db, id).body : trialOf(db, id);
-    if (!db.get("SELECT 1 FROM feedback_events WHERE event_type = 'prompt_launch' AND entity_type = ? AND entity_id = ?", kind, id)) {
+    if (!db.get("SELECT 1 FROM feedback_events WHERE user_id = $user AND event_type = 'prompt_launch' AND entity_type = ? AND entity_id = ?", kind, id)) {
       feedback(db, 'prompt_launch', kind, id, { title });
     }
   });
@@ -223,19 +223,19 @@ export function getItem(db, kind, id, today) {
       item = { ...trialView(row, today), result: row.result };
       break;
     case 'wait':
-      row = db.get('SELECT * FROM waits WHERE id = ?', id);
+      row = db.get('SELECT * FROM waits WHERE user_id = $user AND id = ?', id);
       if (!row) throw new UserError('没有这件在等的事', 404);
       item = followWaitView(row, today);
       break;
     case 'ledger':
-      row = db.get('SELECT * FROM ledger WHERE id = ?', id);
+      row = db.get('SELECT * FROM ledger WHERE user_id = $user AND id = ?', id);
       if (!row) throw new UserError('没有这条对账记录', 404);
       item = ledgerView(row);
       break;
     default:
       throw new UserError('未知的跟进条目类型');
   }
-  const card = row.card_id && db.get('SELECT body FROM cards WHERE id = ?', row.card_id);
+  const card = row.card_id && db.get('SELECT body FROM cards WHERE user_id = $user AND id = ?', row.card_id);
   return { kind, item, cardSnapshot: cardSnapshot(card?.body) };
 }
 
@@ -251,7 +251,7 @@ export function addTrialNote(db, trialId, { text, kind = 'progress' }, today) {
     const trial = trialOf(db, trialId);
     const notes = [{ id: randomUUID().slice(0, 8), at: today, kind, text }, ...JSON.parse(trial.notes_json)];
     trial.notes_json = JSON.stringify(notes);
-    db.run('UPDATE trials SET notes_json = ? WHERE id = ?', trial.notes_json, trialId);
+    db.run('UPDATE trials SET notes_json = ? WHERE user_id = $user AND id = ?', trial.notes_json, trialId);
     return { ...trialView(trial, today), result: trial.result };
   });
 }
@@ -274,11 +274,11 @@ export function addWish(db, body, today) {
   if (!waitFor) throw new UserError('请填写还在等的条件');
   const id = randomUUID();
   return db.tx(() => {
-    db.run(`INSERT INTO waits (id, title, wait_for, start_day, status, status_day, origin, ready_items_json, missing_items_json)
-      VALUES (?, ?, ?, ?, '今天种下', ?, 'wish', ?, ?)`, id, title, waitFor, today, today,
+    db.run(`INSERT INTO waits (user_id, id, title, wait_for, start_day, status, status_day, origin, ready_items_json, missing_items_json)
+      VALUES ($user,?, ?, ?, ?, '今天种下', ?, 'wish', ?, ?)`, id, title, waitFor, today, today,
     JSON.stringify(readyItems), JSON.stringify(missingItems));
     feedback(db, 'add_wish', 'wait', id, { title });
-    return followWaitView(db.get('SELECT * FROM waits WHERE id = ?', id), today);
+    return followWaitView(db.get('SELECT * FROM waits WHERE user_id = $user AND id = ?', id), today);
   });
 }
 
@@ -286,13 +286,13 @@ export function editWait(db, id, body, today) {
   const { waitFor, readyItems, missingItems } = waitConditions(body);
   if (waitFor === undefined && readyItems === undefined && missingItems === undefined) throw new UserError('请提供要更新的条件');
   return db.tx(() => {
-    const wait = db.get('SELECT * FROM waits WHERE id = ?', id);
+    const wait = db.get('SELECT * FROM waits WHERE user_id = $user AND id = ?', id);
     if (!wait) throw new UserError('没有这件在等的事', 404);
     if (wait.closed_at !== null) throw new UserError('这件事已经结束守候', 409);
     wait.wait_for = waitFor ?? wait.wait_for;
     if (readyItems !== undefined) wait.ready_items_json = JSON.stringify(readyItems);
     if (missingItems !== undefined) wait.missing_items_json = JSON.stringify(missingItems);
-    db.run('UPDATE waits SET wait_for = ?, ready_items_json = ?, missing_items_json = ? WHERE id = ?',
+    db.run('UPDATE waits SET wait_for = ?, ready_items_json = ?, missing_items_json = ? WHERE user_id = $user AND id = ?',
       wait.wait_for, wait.ready_items_json, wait.missing_items_json, id);
     return followWaitView(wait, today);
   });
@@ -302,8 +302,8 @@ export function exportPlan(db, kind, id) {
   if (kind !== 'card' && kind !== 'trial') throw new UserError('开工指令只能从原卡或试做导出');
   const trial = kind === 'trial' ? trialOf(db, id) : null;
   const card = trial
-    ? cardSnapshot(db.get('SELECT body FROM cards WHERE id = ?', trial.card_id)?.body) ?? {}
-    : cardSnapshot(db.get('SELECT body FROM cards WHERE id = ?', id)?.body);
+    ? cardSnapshot(db.get('SELECT body FROM cards WHERE user_id = $user AND id = ?', trial.card_id)?.body) ?? {}
+    : cardSnapshot(db.get('SELECT body FROM cards WHERE user_id = $user AND id = ?', id)?.body);
   if (!card) throw new UserError('没有这张卡', 404);
 
   const title = clip(trial ? trial.title : card.title, 120) || '小念开工计划';

@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createAuth, isPublicAuth, resolveSession } from './auth.js';
 import { createApi } from './api.js';
-import { loadConfig } from './config.js';
+import { loadConfig, requestHost, requestProtocol } from './config.js';
 import { openDb } from './db.js';
 import { UserError } from './follow.js';
 import { createSwitchableLlm } from './llm/index.js';
@@ -24,7 +25,7 @@ function readBody(req) {
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new UserError('请求太大了', 413)); req.destroy(); return; }
+      if (size > MAX_BODY) { reject(new UserError('请求太大了', 413)); return; }
       chunks.push(c);
     });
     req.on('end', () => {
@@ -53,12 +54,17 @@ function serveStatic(webDir, pathname, res) {
 
 export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
   const api = createApi({ db, config, llm, ctx, now });
-  const publicUrl = URL.canParse(config.publicUrl) ? new URL(config.publicUrl) : null;
-  const publicOrigin = ['http:', 'https:'].includes(publicUrl?.protocol) ? publicUrl.origin : null;
+  const auth = createAuth({ db, config });
+  const publicOrigins = new Set([config.publicUrl, ...(config.publicUrls ?? [])]
+    .filter(value => URL.canParse(value)).map(value => new URL(value))
+    .filter(url => ['http:', 'https:'].includes(url.protocol)).map(url => url.origin));
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://local');
+    let cookies;
+    const requestContext = { req, setCookie: value => { cookies = value; } };
     const send = (status, data) => {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+        ...(cookies && { 'Set-Cookie': cookies }) });
       res.end(JSON.stringify(data));
     };
     try {
@@ -67,21 +73,37 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
         if (serveStatic(config.webDir, url.pathname, res)) return undefined;
         return send(404, { error: '没有这个页面' });
       }
-      const readOnly = req.method === 'GET' || req.method === 'HEAD';
+      const method = req.method === 'HEAD' ? 'GET' : req.method;
+      const readOnly = method === 'GET';
+      const publicRoute = isPublicAuth(req.method, url.pathname);
+      const adminRoute = url.pathname.startsWith('/api/admin/');
+      let session = resolveSession(db, config, requestContext, { touch: readOnly });
+      if (!publicRoute && !session) return send(401, { error: '请先登录' });
+      if (adminRoute && session.user.role !== 'owner') return send(403, { error: '仅管理员可执行此操作' });
       if (!readOnly) {
-        // 还没有登录机制，先挡住别的网页跨站发来的写请求：只收同源的 JSON 请求。
-        const { origin, referer, host } = req.headers;
+        // 浏览器写入须来自本站。无来源头的本机客户端仍须提交 JSON。
+        const { origin, referer } = req.headers;
+        const host = requestHost(req, config);
         if (origin !== undefined || referer !== undefined) {
           const from = origin ?? (URL.canParse(referer) ? new URL(referer).origin : '');
-          const sameHost = host && (from === `http://${host}` || from === `https://${host}`);
-          if (!sameHost && from !== publicOrigin) {
+          const expected = `${requestProtocol(req, config)}://${host}`;
+          const sameHost = host && URL.canParse(expected) && from === new URL(expected).origin;
+          if (!sameHost && !publicOrigins.has(from)) {
             return send(403, { error: '不接受跨站请求' });
           }
         }
         if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') return send(415, { error: '只接受 JSON' });
       }
       const body = readOnly ? {} : await readBody(req);
-      return send(200, await api(req.method === 'HEAD' ? 'GET' : req.method, url.pathname, Object.fromEntries(url.searchParams), body));
+      // 等待请求体期间，会话可能已被改密、停用或退出。
+      if (!readOnly && session) session = resolveSession(db, config, requestContext);
+      if (!publicRoute && !session) return send(401, { error: '请先登录' });
+      if (adminRoute && session.user.role !== 'owner') return send(403, { error: '仅管理员可执行此操作' });
+      Object.assign(requestContext, session);
+      if (adminRoute || url.pathname.startsWith('/api/auth/')) {
+        return send(200, await auth(method, url.pathname, body, requestContext));
+      }
+      return send(200, await api(method, url.pathname, Object.fromEntries(url.searchParams), body, requestContext));
     } catch (err) {
       if (err instanceof UserError) return send(err.status, { error: err.message });
       log(`接口出错 ${req.method} ${url.pathname}：${err.stack || err.message}`);
@@ -90,21 +112,31 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
   });
 }
 
+const loopback = host => ['127.0.0.1', '::1', '[::1]', 'localhost'].includes(host);
+export function validateBindSafety({ config, db }) {
+  if (loopback(config.host)) return;
+  if (!config.allowRemote) {
+    throw new Error('小念仅允许监听本机回环地址，开放远程访问须设置 PAIBAN_ALLOW_REMOTE=1');
+  }
+  if (!db?.get("SELECT 1 FROM users WHERE role='owner' AND disabled=0 LIMIT 1")) {
+    throw new Error('请先在本机回环地址完成管理员初始化后再开放远程访问');
+  }
+}
+
 // 直接运行本文件时启动服务；被测试引用时不启动。
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const config = loadConfig();
-  if (!['127.0.0.1', '::1', '[::1]', 'localhost'].includes(config.host)) {
-    throw new Error('小念仅允许监听本机回环地址，请将 PAIBAN_HOST 设为 127.0.0.1、::1 或 localhost');
-  }
+  if (!config.allowRemote) validateBindSafety({ config });
   const host = config.host === '[::1]' ? '::1' : config.host;
   const db = openDb(path.join(config.dataDir, 'paiban.db'));
+  validateBindSafety({ config, db });
   seedSources(db);
   const llm = createSwitchableLlm(config);
   const log = (msg) => console.log(`[${new Date().toISOString()}] ${msg}`);
   const server = createServer({ config, db, llm, log });
   server.listen(config.port, host, () => {
     const displayHost = host === '::1' ? '[::1]' : host === '127.0.0.1' ? 'localhost' : host;
-    log(`小念已启动：http://${displayHost}:${config.port}（模型：${llm.name}）`);
+    log(`小念已启动：http://${displayHost}:${config.port}`);
     if (config.scheduler) startScheduler({ db, config, llm, log });
   });
   const stop = () => server.close(() => { db.close(); process.exit(0); });

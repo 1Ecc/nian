@@ -2,7 +2,10 @@
 // 密钥只写不读：接口永远不把密钥返回给页面，只说“已填”。
 import fs from 'node:fs';
 import path from 'node:path';
-import { endpoint, rejectCliCommand } from './connections.js';
+import { UserError } from '../follow.js';
+import { secretsRoot, writeSecret } from '../secrets.js';
+import { assertSubscriptionAccess } from './subscriptions.js';
+import { activeRuntime, activateConnection, endpoint, rejectCliCommand, saveConnection } from './connections.js';
 
 /** 常见的 OpenAI 兼容服务。模型名各家常变，不预填，由用户照服务商控制台里的名字填。 */
 export const PRESETS = [
@@ -16,7 +19,7 @@ export const PRESETS = [
 ];
 
 const PROVIDERS = new Set(['anthropic', 'openai', 'cli', 'manual', 'none']);
-const file = (config) => path.join(config.root, '.secrets', 'llm.json');
+const file = (config) => path.join(secretsRoot(config), 'llm.json');
 
 export function loadSettings(config) {
   try {
@@ -42,8 +45,10 @@ export function applySettings(config) {
 }
 
 export function saveSettings(config, input) {
+  assertSubscriptionAccess(config.user, input);
   rejectCliCommand(input.cliCommand);
-  const prev = loadSettings(config) || {};
+  const member = config.user?.role === 'member';
+  const prev = member ? {} : loadSettings(config) || {};
   const provider = PROVIDERS.has(input.provider) ? input.provider : 'none';
   const str = (v, max) => String(v ?? '').trim().slice(0, max);
   const baseUrl = String(input.baseUrl ?? '').trim() ? endpoint(input.baseUrl) : '';
@@ -57,9 +62,16 @@ export function saveSettings(config, input) {
     siftModel: str(input.siftModel, 100),
     translateModel: str(input.translateModel, 100),
   };
-  fs.mkdirSync(path.dirname(file(config)), { recursive: true });
-  fs.writeFileSync(file(config), JSON.stringify(next, null, 2), { mode: 0o600 });
-  fs.chmodSync(file(config), 0o600);
+  if (member) {
+    if (['anthropic', 'openai'].includes(provider)) {
+      const id = saveConnection(config, { ...next, mode: 'byok', providerId: provider });
+      activateConnection(config, id);
+    } else if (provider === 'none') {
+      activateConnection(config, null);
+    } else {
+      throw new UserError('成员账号仅支持自有 API 密钥', 403);
+    }
+  } else writeSecret(file(config), next);
   return next;
 }
 
@@ -69,10 +81,10 @@ function safeEndpoint(value) {
 
 /** 给页面看的版本：不含密钥。 */
 export function publicSettings(config) {
-  const l = config.llm;
+  const l = config.user ? activeRuntime(config) : config.llm;
   return {
     provider: l.provider,
-    hasKey: Boolean(l.apiKey || (l.provider === 'anthropic' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN))),
+    hasKey: Boolean(l.apiKey || (config.user?.role !== 'member' && l.credentialSource !== 'connection' && l.provider === 'anthropic' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN))),
     baseUrl: safeEndpoint(l.baseUrl),
     cliCommand: '',
     siftModel: l.siftModel || '',

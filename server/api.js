@@ -5,10 +5,13 @@ import * as follow from './follow.js';
 import { UserError } from './follow.js';
 import { createLlm, LlmError, LlmPending } from './llm/index.js';
 import { publicSettings, saveSettings } from './llm/settings.js';
-import { activateConnection, prepareConnection, publicConnections, removeConnection, saveConnection } from './llm/connections.js';
+import { activateConnection, hasConnectionsFile, prepareConnection, publicConnections, removeConnection, saveConnection } from './llm/connections.js';
+import { assertSubscriptionAccess } from './llm/subscriptions.js';
+import { userContext, userModels } from './user-context.js';
+import { visibleSources } from './visibility.js';
 import { z } from 'zod';
 import { getProfile, saveProfile, cleanProfile } from './profile.js';
-import { runDaily } from './pipeline/run.js';
+import { runDailyForUser } from './pipeline/run.js';
 import { ProfileDraft } from './pipeline/schemas.js';
 import { sourceFromText } from './pipeline/sources.js';
 import { buildMorning, channels, PUSH_TITLE, sendAll } from './push.js';
@@ -28,6 +31,14 @@ function pathParam(value) {
 }
 
 export function createApi({ db, config, llm, ctx = {}, now = () => new Date() }) {
+  const base = { db, config, llm: userModels(config, llm, ctx.llmDeps) };
+  return async (method, pathname, query, body, { user } = {}) => {
+    if (!user) throw new UserError('请先登录', 401);
+    return userApi({ ...userContext(base, user), ctx, now })(method, pathname, query, body);
+  };
+}
+
+function userApi({ db, config, llm, ctx, now, user }) {
   const today = () => dayOf(now(), config.tz);
   const state = () => buildState({ db, config, llm, day: today() });
 
@@ -50,7 +61,7 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
   };
 
   const modelAction = (fn) => {
-    try { return fn(); } catch (err) { throw new UserError(err.message); }
+    try { return fn(); } catch (err) { if (err instanceof UserError) throw err; throw new UserError(err.message); }
   };
 
   /** 路由表：[方法, 路径正则, 处理函数]。处理函数返回要序列化的对象。 */
@@ -135,20 +146,25 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
       if (text.length < 2) throw new UserError('贴一个账号、链接或关键词');
       const s = sourceFromText(text);
       db.run(
-        'INSERT INTO sources (id, kind, name, descr, config, enabled, builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
-        `u-${crypto.randomUUID().slice(0, 8)}`, s.kind, s.name, s.descr, JSON.stringify(s.config), s.enabled, nowIso(),
+        'INSERT INTO sources (id, kind, name, descr, config, enabled, builtin, created_at, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, $user)',
+        `u-${crypto.randomUUID()}`, s.kind, s.name, s.descr, JSON.stringify(s.config), s.enabled, nowIso(),
       );
       return state();
     }],
     ['POST', /^\/api\/sources\/([\w-]+)\/toggle$/, ([id]) => {
-      const s = db.get('SELECT kind, enabled FROM sources WHERE id = ?', id);
-      if (!s) throw new UserError('没有这个信号源', 404);
-      if (s.kind === 'x-account') throw new UserError('X 账号暂时还盯不了', 409);
-      db.run('UPDATE sources SET enabled = ? WHERE id = ?', s.enabled ? 0 : 1, id);
+      db.tx(() => {
+        const s = db.get(`SELECT kind, enabled, owner_user_id FROM ${visibleSources} WHERE id = ?`, id);
+        if (!s) throw new UserError('没有这个信号源', 404);
+        if (s.kind === 'x-account') throw new UserError('X 账号暂时还盯不了', 409);
+        if (s.owner_user_id) db.run('UPDATE sources SET enabled=? WHERE id=? AND owner_user_id=$user', Number(!s.enabled), id);
+        else db.run(`INSERT INTO user_source_prefs VALUES ($user,?,?,?) ON CONFLICT(user_id,source_id)
+          DO UPDATE SET enabled=excluded.enabled,updated_at=excluded.updated_at`, id, Number(!s.enabled), nowIso());
+      });
       return state();
     }],
     ['DELETE', /^\/api\/sources\/([\w-]+)$/, ([id]) => {
-      db.run('DELETE FROM sources WHERE id = ? AND builtin = 0', id);
+      const deleted = db.run('DELETE FROM sources WHERE id=? AND builtin=0 AND owner_user_id=$user', id);
+      if (!deleted.changes) throw new UserError('没有可删除的信号源', 404);
       return state();
     }],
 
@@ -157,7 +173,7 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
       const urls = text.match(/(?:[a-z][\w+.-]*:\/\/|javascript:|data:|file:)[^\s"'<>）)]+/gi) || [];
       if (urls.some(url => !isPublicHttpUrl(url))) throw new UserError('请使用公开的 HTTP 或 HTTPS 链接');
       if (!text) throw new UserError('贴一个链接，或者一段你看到的话');
-      db.run(`INSERT INTO drops (id, text, created_at, status) VALUES (?, ?, ?, 'new')`, crypto.randomUUID().slice(0, 8), text, nowIso());
+      db.run(`INSERT INTO drops (user_id, id, text, created_at, status) VALUES ($user,?, ?, ?, 'new')`, crypto.randomUUID(), text, nowIso());
       return state();
     }],
 
@@ -184,6 +200,7 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
     })],
     ['PUT', /^\/api\/model-config\/active$/, (_m, body) => modelAction(() => {
       if (body.id !== null && typeof body.id !== 'string') throw new Error('请选择连接，或传入 null 暂停');
+      assertSubscriptionAccess(user, body);
       activateConnection(config, body.id);
       llm.reload?.();
       return { ...publicConnections(config), state: state() };
@@ -221,16 +238,19 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
     // 兼容旧客户端；新连接落盘后拒绝旧写入，避免产生两套配置。
     ['GET', /^\/api\/llm$/, () => publicSettings(config)],
     ['PUT', /^\/api\/llm$/, (_m, body) => {
-      if (fs.existsSync(`${config.root}/.secrets/llm-connections.json`)) throw new UserError('请使用新版模型连接配置', 409);
+      assertSubscriptionAccess(user, body);
+      if (hasConnectionsFile(config)) throw new UserError('请使用新版模型连接配置', 409);
       try {
         saveSettings(config, body);
       } catch (err) {
+        if (err instanceof UserError) throw err;
         throw new UserError(err.message);
       }
       llm.reload?.();
       return { ...publicSettings(config), state: state() };
     }],
-    ['POST', /^\/api\/llm\/test$/, async () => {
+    ['POST', /^\/api\/llm\/test$/, async (_m, body) => {
+      assertSubscriptionAccess(user, body);
       const started = Date.now();
       try {
         const out = await llm.json({
@@ -247,7 +267,7 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
 
     // 现在就刷一次（平时由定时器在推送时间前自动跑）
     ['POST', /^\/api\/run$/, async () => {
-      await runDaily({ db, config, llm, day: today(), ctx });
+      await runDailyForUser({ db, config, user, llm, day: today(), ctx });
       return state();
     }],
 

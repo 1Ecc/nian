@@ -5,11 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createServer } from '../server/index.js';
 import { createFixtureLlm } from '../server/llm/index.js';
 import { fetchPublicText, publicLookup } from '../server/pipeline/drop-page.js';
 import { runDaily } from '../server/pipeline/run.js';
-import { requestInProcess, setup } from './helpers.js';
+import { createServer, requestInProcess, setup } from './helpers.js';
 
 const DAY = '2026-11-27';
 
@@ -48,15 +47,17 @@ test('服务启动拒绝非回环地址，接受四种回环写法', t => {
 test('API 写请求优先校验 Origin，缺省时核对 Referer，读请求无需来源校验', async t => {
   const context = fixture(t, { publicUrl: 'https://nian.example:8443' });
   const server = createServer(context);
-  const post = headers => requestInProcess(server, '/api/drops', {
+  const post = (headers, encrypted = false) => requestInProcess(server, '/api/drops', {
+    encrypted,
     method: 'POST', body: '{"text":"一条线索"}', headers: { 'Content-Type': 'application/json', ...headers },
   });
   for (const referer of ['http://malicious.example/path', 'https://nian.example/', '://invalid', 'file:///x', '']) {
     assert.equal((await post({ referer })).status, 403);
   }
   for (const referer of ['http://localhost:4180/path', 'https://localhost:4180/path', 'https://nian.example:8443/dashboard?x=1']) {
-    assert.equal((await post({ referer })).status, 200);
+    assert.equal((await post({ referer }, referer.startsWith('https://localhost'))).status, 200);
   }
+  assert.equal((await post({ origin: 'http://localhost:4180' }, true)).status, 403);
   assert.equal((await post({ origin: 'http://foreign.example', referer: 'http://localhost:4180/' })).status, 403);
   assert.equal((await post({ origin: '', referer: 'http://localhost:4180/' })).status, 403);
   assert.equal((await post({ origin: 'https://nian.example:8443', referer: 'http://foreign.example/' })).status, 200);

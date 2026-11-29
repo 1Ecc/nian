@@ -13,7 +13,7 @@
 ## 阶段 1 · V2-M1（安全边界、Schema 迁移、认知层升级与真链路闭环）
 
 ### 总验收清单
-- [ ] **BE-01** 多账号 `user_id` 隔离、邀请码认证、会话守卫与远程开关（见 `docs/spec/06-账号与认证/`，待 Spec 定稿后派 Codex 在独立 worktree 实现）
+- [x] **BE-01** 多账号 `user_id` 隔离、邀请码认证、会话守卫与远程开关（见 `docs/spec/06-账号与认证/`，已由 Codex 在独立 worktree `feat/account-auth` 完成并通过全量回归）
 - [x] **BE-02** SQLite Schema 平滑升级 v2.2（`server/db.js` 零丢数据迁移）
 - [~] **BE-03** 品牌推送同步与设置/首次建档闭环（默认推送标题已改为「小念」；自动 7 天回溯待后续按需补齐）
 - [x] **BE-04** 「筛与拆」升级：造物配方客观拆解与正在成形（预告）（R42, R45）
@@ -24,7 +24,7 @@
 ### 详细规格与验收标准
 | 编号 | 任务名 | 对应需求 | 涉及模块 / 表 / 接口 | 验收标准与测试要求 | 状态 |
 |---|---|---|---|---|---|
-| **BE-01** | 多账号隔离、会话认证与远程开关（`06-账号与认证`） | R40 | `server/auth.js`, `server/db.js`, `server/index.js`, `server/api.js`, `server/scheduler.js`, `server/llm/connections.js` | 详见 [06-账号与认证/design.md](../../spec/06-账号与认证/design.md) 与 [ADR-0005](../../spec/ADR/0005-multi-user-account-and-auth-isolation.md)：方案 B SQLite `user_id` 隔离、老库 `.secrets/` 无损认领、`scrypt`+`HttpOnly` 会话、邀请码与成员禁用、`member` 禁宿主 CLI、`PAIBAN_ALLOW_REMOTE=1` 绑定校验与完整回归测试（由 Codex 在独立 worktree 实现） | `[ ]` |
+| **BE-01** | 多账号隔离、会话认证与远程开关（`06-账号与认证`） | R40 | `server/auth.js`, `server/db.js`, `server/index.js`, `server/api.js`, `server/scheduler.js`, `server/llm/connections.js`, `server/secrets.js`, `server/visibility.js`, `server/user-context.js` | 详见 [06-账号与认证/design.md](../../spec/06-账号与认证/design.md) 与 [ADR-0005](../../spec/ADR/0005-multi-user-account-and-auth-isolation.md)：方案 B SQLite `user_id` 隔离、老库 `.secrets/` 无损认领、`scrypt`+`HttpOnly` 会话、邀请码与成员禁用、`member` 禁宿主 CLI、`PAIBAN_ALLOW_REMOTE=1` 绑定校验与完整回归测试（`npm test` 97/97 通过） | `[x]` |
 | **BE-02** | SQLite Schema 平滑升级 v2.2 | R42–R56 | `server/db.js` | 兼容现有 `data/paiban.db`（零丢数据），幂等扩展 `shifts`/`cards`/`trials`/`waits`/`ledger` 并新建 `card_chats`/`feedback_events`/`me_dimensions`/`me_dimension_events`/`learned_proposals`/`me_dialog_sessions`，含完整迁移测试 | `[x]` |
 | **BE-03** | 品牌推送同步与建档触发 | R28, R45 | `server/push.js`, `server/profile.js` | 推送标题改为「小念」，确认建档后可立即运行扫描；独立 7 天回溯多日流水线按后续需要优化 | `[~]` |
 | **BE-04** | 「筛与拆」升级：造物配方与正在成形预告 | R6, R42, R45 | `server/pipeline/prompts/sift.md`, `server/pipeline/sift.js`, `server/pipeline/schemas.js` | 支持 `stage`（`formed`/`emerging`）、`missingEvidence` 与客观 `recipe` 校验、防编造 URL 清洗与 `test/signals-v2.test.js` 全覆盖 | `[x]` |

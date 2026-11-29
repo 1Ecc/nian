@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { saveItemState, saveShiftState } from '../server/visibility.js';
 import { openDb } from '../server/db.js';
-import { createServer } from '../server/index.js';
 import { createFixtureLlm } from '../server/llm/index.js';
 import { shiftDay } from '../server/util.js';
-import { cardDraft, item, requestInProcess, seedItems, setup } from './helpers.js';
+import { createServer, cardDraft, item, requestInProcess, seedItems, setup } from './helpers.js';
 
 const DAY = '2026-11-27';
 const AT = `${DAY}T02:00:00.000Z`;
@@ -50,13 +50,13 @@ function fixture(t) {
 function seedCard(db, rank, extra = {}) {
   const id = `c${rank}`;
   const body = cardDraft(`S${rank}`, { signals: [], ...extra });
-  db.run('INSERT INTO cards (id, day, rank, body, created_at) VALUES (?, ?, ?, ?, ?)', id, DAY, rank, JSON.stringify(body), AT);
+  db.run('INSERT INTO cards (user_id, id, day, rank, body, created_at) VALUES ($user,?, ?, ?, ?, ?)', id, DAY, rank, JSON.stringify(body), AT);
   return id;
 }
 
 function seedTrial(db, id, cardId = null) {
-  db.run(`INSERT INTO trials (id, card_id, goal, title, steps, pass, stop, total_days, start_day)
-    VALUES (?, ?, '做内容', '独立试做', '[{"t":"独立步骤","done":false}]', '能发布', '超时即停', 7, ?)`, id, cardId, DAY);
+  db.run(`INSERT INTO trials (user_id, id, card_id, goal, title, steps, pass, stop, total_days, start_day)
+    VALUES ($user,?, ?, '做内容', '独立试做', '[{"t":"独立步骤","done":false}]', '能发布', '超时即停', 7, ?)`, id, cardId, DAY);
 }
 
 test('跟进迁移可重复打开旧库并保留历史数据、补发旧作品编号', (t) => {
@@ -243,9 +243,9 @@ test('state.follow 字段完整、读取真实统计，并完整保留旧版顶�
   await write('/api/cards/c2/decide', { v: 'pass' });
   seedItems(db, DAY, [item(1), item(2), item(3), item(4)]);
   for (const [n, fate] of [[1, 'dup'], [2, 'weak'], [3, 'offtopic'], [4, 'shift']]) {
-    db.run('UPDATE items SET fate=? WHERE id=?', fate, `aihot:e${n}`);
+    saveItemState(db, `aihot:e${n}`, fate, '');
   }
-  db.run("INSERT INTO drops (id,text,created_at,status) VALUES ('sample','一条线索',?,'new')", AT);
+  db.run("INSERT INTO drops (user_id, id,text,created_at,status) VALUES ($user,'sample','一条线索',?,'new')", AT);
   db.run("UPDATE ledger SET tag='放对了', evidence_url=? WHERE id='l-c2'", link);
   const state = await json('/api/state');
   const legacy = ['day', 'maxCards', 'llm', 'profile', 'profileReady', 'run', 'cards', 'backlog', 'emptyNote', 'seenAt',
@@ -333,14 +333,15 @@ test('结算编号递增、重试稳定，停掉计入省时，捡回更新勋�
 
 test('其余勋章读取真实事件和守候状态，放早的记录会中断连续避坑', async (t) => {
   const { db, badge, json } = fixture(t);
-  db.run(`INSERT INTO waits (id,title,wait_for,start_day,status_day,hit)
-    VALUES ('w','等到协议发布','协议',?,?,1)`, shiftDay(DAY, -3), DAY);
-  db.run("INSERT INTO shifts (id,day,title,shift,sent_to_wait_id) VALUES ('s',?,'方案成熟','新证据','w')", DAY);
+  db.run(`INSERT INTO waits (user_id, id,title,wait_for,start_day,status_day,hit)
+    VALUES ($user,'w','等到协议发布','协议',?,?,1)`, shiftDay(DAY, -3), DAY);
+  db.run("INSERT INTO shifts (id,day,title,shift) VALUES ('s',?,'方案成熟','新证据')", DAY);
+  saveShiftState(db, 's', { sent_to_wait_id: 'w' }, AT);
   for (const type of ['cut_4h', 'prompt_launch']) {
-    db.run('INSERT INTO feedback_events VALUES (?,?,?, ?,?,?)', type, type, 'card', 'c1', '{"title":"做一个样机"}', AT);
+    db.run('INSERT INTO feedback_events (user_id,id,event_type,entity_type,entity_id,payload_json,created_at) VALUES ($user,?,?,?,?,?,?)', type, type, 'card', 'c1', '{"title":"做一个样机"}', AT);
   }
   for (let n = 0; n < 6; n += 1) {
-    db.run("INSERT INTO ledger (id,verdict,title,day,tag) VALUES (?,'pass',?,?,?)",
+    db.run("INSERT INTO ledger (user_id, id,verdict,title,day,tag) VALUES ($user,?,'pass',?,?,?)",
       `p${n}`, `回看 ${n}`, shiftDay(DAY, n - 7), n === 1 ? '放早了' : '放对了');
   }
   let state = await json('/api/state');
@@ -350,7 +351,7 @@ test('其余勋章读取真实事件和守候状态，放早的记录会中断�
   }
   assert.equal(badge(state, 'five-pass').progress, 4);
   assert.equal(badge(state, 'five-pass').unlockedAt, null);
-  db.run("INSERT INTO ledger (id,verdict,title,day,tag) VALUES ('last','pass','第五次',?,'放对了')", DAY);
+  db.run("INSERT INTO ledger (user_id, id,verdict,title,day,tag) VALUES ($user,'last','pass','第五次',?,'放对了')", DAY);
   state = await json('/api/state');
   assert.equal(badge(state, 'five-pass').sourceTitle, '第五次');
   assert.equal(badge(state, 'five-pass').unlockedAt, DAY);
@@ -390,7 +391,7 @@ test('重复试做保留进度和身份，结算后拒绝改拍或续期', async
 
 test('捡回无原卡记录创建默认试做，保留历史结果并复用开放试做', async t => {
   const { db, write, setDay } = fixture(t);
-  db.run("INSERT INTO ledger (id, verdict, title, day) VALUES ('orphan', 'pass', '早期念头', ?)", DAY);
+  db.run("INSERT INTO ledger (user_id, id, verdict, title, day) VALUES ($user,'orphan', 'pass', '早期念头', ?)", DAY);
   const route = '/api/ledger/orphan/reopen';
   let state = await write(route, {});
   const oldId = 't-reopen-orphan';
@@ -407,7 +408,7 @@ test('捡回无原卡记录创建默认试做，保留历史结果并复用开�
 
   seedCard(db, 3);
   await write('/api/cards/c3/decide', { v: 'try' });
-  db.run("INSERT INTO ledger (id, card_id, verdict, title, day) VALUES ('existing', 'c3', 'pass', '另一个回看条目', ?)", DAY);
+  db.run("INSERT INTO ledger (user_id, id, card_id, verdict, title, day) VALUES ($user,'existing', 'c3', 'pass', '另一个回看条目', ?)", DAY);
   state = await write('/api/ledger/existing/reopen', {});
   assert.deepEqual(state.follow.trials.filter(t => t.cardId === 'c3').map(t => t.id), ['t-c3']);
 });

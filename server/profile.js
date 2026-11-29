@@ -32,6 +32,7 @@ export function cleanProfile(input, base = EMPTY) {
 export function getProfile(db, config) {
   const saved = db.kvGet('profile');
   if (saved) return { ...EMPTY, ...saved };
+  if (db.user?.role === 'member') return { ...EMPTY };
   const seedFile = path.join(config.dataDir, 'profile.seed.json');
   if (fs.existsSync(seedFile)) {
     try {
