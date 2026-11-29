@@ -163,10 +163,16 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false }) {
       run.stage = 'sifting';
       saveRun(db, run);
     }
-    if (!run.stats.sift) {
+    if (!run.stats.sift || !run.stats.siftPrivate) {
       run.stage = 'sifting';
-      run.stats.sift = await siftDay({ db, llm, config, day });
-      saveRun(db, run);
+      for (const [scope, key] of [['public', 'sift'], ['private', 'siftPrivate']]) {
+        if (run.stats[key]) continue;
+        await siftDay({ db, llm, config, day, scope, onComplete: stats => {
+          const next = { ...run.stats, [key]: stats };
+          saveRun(db, { ...run, stats: next });
+          run.stats = next;
+        } });
+      }
     }
     if (!run.stats.translate) {
       run.stage = 'translating';

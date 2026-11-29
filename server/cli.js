@@ -30,7 +30,7 @@ function report(run) {
   }
   console.log(`  看了 ${f.scanned} 条 → 重复 ${f.dup}、低分 ${f.weak}、无关 ${f.offtopic}、待筛 ${f.pending} → 和“能做什么”有关 ${f.relevant} 条 → 归并成 ${f.shifts} 个变化 → 写成 ${f.cards} 张卡`);
   if (run.stats.pending?.request) console.log(`  等模型结果：\n    请求 ${run.stats.pending.request}\n    结果 ${run.stats.pending.response}`);
-  for (const step of ['sift', 'translate']) {
+  for (const step of ['sift', 'siftPrivate', 'translate']) {
     const u = run.stats[step]?.usage;
     if (u) console.log(`  ${step}：输入 ${u.input} token，输出 ${u.output} token（${run.stats[step].model}）`);
   }
