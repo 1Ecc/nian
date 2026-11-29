@@ -14,7 +14,7 @@ export const COPY = {
     altitude: '高度 · 跨界',
     depth: '深度 · 单人破壁',
     breadth: '广度 · 跨界组合',
-    wildcard: '破圈野卡',
+    wildcard: '额外的奇想',
     avoid: '避坑 · 敢说不',
   },
   decisionLabel: {
@@ -128,7 +128,7 @@ export const COPY = {
     { key: 'wont', label: '不做的', hint: '明确排斥的方向，推卡时硬过滤' },
     { key: 'limits', label: '限制的', hint: '现实节奏与客观环境约束' },
   ],
-  dropGuide: '刷到一条线索，或心里刚冒出个念头？丢给我。可以选择下次日批帮你评估，或直接种进「在等」替你守着。',
+  dropGuide: '刷到一条线索，或心里刚冒出个念头？丢给我。可以选择明天早上自动筛选时优先评估，或直接放进「在等」替你守着。',
   signalKinds: [
     { id: '作品', label: '作品', tooltip: '有人已经打样跑通，可直接看配方借鉴', sub: '有人打样跑通' },
     { id: '能力', label: '能力', tooltip: '模型新解锁了以前做不到的本事', sub: '模型新解锁的本事' },
@@ -142,7 +142,7 @@ export const COPY = {
     weak: { label: '低分 · 略过', short: '低分' },
     dup: { label: '重复 · 略过', short: '重复' },
   },
-  emptyToday: (scanned) => `今天替你看了 ${scanned} 条，没有够格打扰你的事，所以早上没叫你。去信号页看看过程？`,
+  emptyToday: (scanned) => `今天替你看了 ${scanned} 条，没有够格打扰你的事，所以早上没叫你。去信号页看看筛选过程？`,
   closingBanner: (count, durationText) => `今天的 ${count} 件事拍完了，用时 ${durationText}。`,
   morningMessage: (scanned, mainCount, due, awakened) => {
     const parts = [];
@@ -152,11 +152,4 @@ export const COPY = {
     if (due > 0) parts.push(`另有 ${due} 件试做到期了，等你说结果。`);
     return parts.join('');
   },
-  launchTargets: [
-    { id: 'claude-code', name: 'Claude Code', tag: 'CLAUDE.md + prompt.md' },
-    { id: 'codex', name: 'Codex', tag: 'AGENTS.md + 任务说明' },
-    { id: 'cursor', name: 'Cursor', tag: 'Rules + 分步任务指令' },
-    { id: 'muse', name: 'Muse / 豆包 / 通用', tag: '单段开工简报' },
-    { id: 'bundle', name: '分享长图', tag: '生成可保存的分享长图' },
-  ],
 };

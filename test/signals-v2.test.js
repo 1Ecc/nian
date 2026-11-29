@@ -163,7 +163,7 @@ test('雷达拒绝无效参数与不可取的链接；HTTP 写入核对同源和
     return new Promise(resolve => server.emit('request', req, { writeHead(status) { this.status = status; }, end() { resolve(this.status); } }));
   }
   assert.equal(await post('http://foreign.example', 'application/json', '{}'), 403);
-  assert.equal(await post('https://localhost:4180', 'application/json', '{}'), 403);
+  assert.equal(await post('https://localhost:4180', 'application/json', '{"text":"HTTPS 同源"}'), 200);
   assert.equal(await post('http://localhost:4180', 'application/jsonp', '{}'), 415);
   assert.equal(await post('http://localhost:4180', 'application/json', '[]'), 400);
   assert.equal(await post('http://localhost:4180', 'application/json', '{"text":"可核对的想法"}'), 200);

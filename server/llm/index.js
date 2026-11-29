@@ -49,7 +49,7 @@ function createManualLlm(config) {
     async json({ day, step, scope, system, shared = '', user, schema }) {
       const dir = path.join(config.dataDir, 'llm', day);
       const scopedStep = step === 'sift' && ['public', 'private'].includes(scope) ? `${step}-${scope}` : step;
-      const inputSpecific = scopedStep !== step || ['me-dialog', 'learn'].includes(step);
+      const inputSpecific = scopedStep !== step || ['me-dialog', 'learn', 'refine'].includes(step);
       const name = inputSpecific ? `${scopedStep}-${createHash('sha256').update(system + user).digest('hex').slice(0, 20)}` : step;
       const reqFile = path.join(dir, `${name}.request.md`);
       const resFile = path.join(dir, `${name}.response.json`);

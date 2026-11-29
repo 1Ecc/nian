@@ -11,6 +11,8 @@ import {
 import {
   computeEnergySummary,
   esc,
+  getDueTrials,
+  getRefineCapsules,
   getTodayDeck,
   renderBadgeModal,
   renderDueModal,
@@ -18,13 +20,14 @@ import {
   renderFollowView,
   renderMeChatPane,
   renderMeView,
+  renderOnboardingModal,
   renderSignalsView,
   renderTodayRefinePane,
   renderTodayView,
   safeUrl,
 } from './views.js';
 
-const STORAGE_KEY = 'nian_v2_proto_state_v5';
+const STORAGE_KEY = 'nian_v2_proto_state_v6';
 
 function loadState() {
   try {
@@ -122,7 +125,10 @@ function renderNav() {
 
   document.getElementById('mobile-nav').innerHTML = COPY.nav.map((n) => `
     <a class="mobile-tab ${route === n.id ? 'active' : ''}" href="${n.hash}">
-      ${ICONS[n.id]}
+      <span class="mobile-tab-ico-wrap">
+        ${ICONS[n.id]}
+        ${badges[n.id] ? `<span class="mobile-tab-badge">${badges[n.id]}</span>` : ''}
+      </span>
       <span>${esc(n.label)}</span>
     </a>
   `).join('');
@@ -142,11 +148,11 @@ function renderModal() {
             <div class="modal-body">
               <p class="muted" style="font-size:13px;">${esc(COPY.dropGuide)}</p>
               <textarea class="input" name="text" rows="4" placeholder="贴一个链接，或者记下一句一闪而过的念头…" required></textarea>
-              <label style="display:flex;gap:8px;align-items:center;font-size:13px;">
-                <input type="radio" name="dest" value="daily" checked> 放入下次日批优先评估
+              <label style="display:flex;gap:8px;align-items:center;font-size:13.5px;">
+                <input type="radio" name="dest" value="daily" checked> 放入明天早上自动筛选优先评估
               </label>
-              <label style="display:flex;gap:8px;align-items:center;font-size:13px;">
-                <input type="radio" name="dest" value="wish"> 直接种进「跟进 → 在等」替我守着条件
+              <label style="display:flex;gap:8px;align-items:center;font-size:13.5px;">
+                <input type="radio" name="dest" value="wish"> 直接放进「跟进 → 在等」替我守着条件
               </label>
             </div>
             <div class="modal-foot">
@@ -161,14 +167,14 @@ function renderModal() {
   }
 
   if (m.type === 'due') {
-    const d = (state.today.dueTrials || []).find((x) => x.id === m.id);
+    const d = getDueTrials(state).find((x) => x.id === m.id);
     if (!d) { root.innerHTML = ''; return; }
     root.innerHTML = renderDueModal(d);
     return;
   }
 
   if (m.type === 'morning') {
-    const due = state.today.dueTrials.filter((d) => !d.resolved).length;
+    const due = getDueTrials(state).length;
     const mainCount = state.today.cards.filter((c) => (c.slot || 'main') === 'main').length;
     const aw = state.today.cards.filter((c) => c.slot === 'awaken').length;
     const text = COPY.morningMessage(state.today.scannedCount, mainCount, due, aw);
@@ -519,7 +525,7 @@ function renderModal() {
             ${s.recipe?.tools?.length ? `
               <section class="me-detail-sec">
                 <div class="sig-modal-sec-head">
-                  <h3 class="me-detail-k">客观造物配方</h3>
+                  <h3 class="me-detail-k">用到的东西</h3>
                   <span class="faint mono" style="font-size:12px;">${esc(s.recipe.effort)} · ${esc(s.recipe.cost)}</span>
                 </div>
                 <div class="sig-recipe-list">
@@ -641,21 +647,28 @@ function renderModal() {
     return;
   }
 
+  if (m.type === 'onboarding') {
+    root.innerHTML = renderOnboardingModal(state, m);
+    return;
+  }
+
   if (m.type === 'settings') {
     const s = state.settings;
-    const st = s.activeTab || 'general';
+    const st = ['general', 'sources', 'models', 'push', 'data'].includes(s.activeTab) ? s.activeTab : 'general';
     root.innerHTML = `
       <div class="backdrop" data-action="close-modal-backdrop">
         <div class="modal wide" role="dialog" aria-modal="true" aria-label="设置">
-          <div class="modal-head"><strong>设置</strong><button class="btn ghost sm" type="button" data-action="close-modal">完成</button></div>
+          <div class="modal-head">
+            <strong>设置</strong>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
           <div class="settings-layout">
             <div class="settings-menu">
               ${[
-                ['general', '通用与外观'],
+                ['general', '常规与外观'],
                 ['sources', '信号源'],
                 ['models', '模型连接'],
-                ['push', '推送渠道'],
-                ['agents', '开工与分享'],
+                ['push', '推送通知'],
                 ['data', '数据与隐私'],
               ].map(([id, label]) => `
                 <button type="button" class="settings-tab ${st === id ? 'active' : ''}" data-action="settings-tab" data-tab="${id}">${label}</button>
@@ -680,17 +693,25 @@ function renderSettingsPane(tab) {
             <button type="button" class="btn sm ${s.theme === v ? 'primary' : ''}" data-action="set-theme" data-val="${v}">${label}</button>
           `).join('')}
         </div>
-        <div class="faint" style="font-size:12px;margin-bottom:6px;">克制强调色</div>
+        <div class="faint" style="font-size:12px;margin-bottom:6px;">强调色</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${[['amber', '琥珀金'], ['ink', '曜石黑'], ['teal', '远山青'], ['indigo', '靛蓝']].map(([v, label]) => `
-            <button type="button" class="btn sm ${s.accent === v ? 'primary' : ''}" data-action="set-accent" data-val="${v}">${label}</button>
+          ${[
+            ['amber', '琥珀金', '#B8862D'],
+            ['ink', '曜石黑', '#18181B'],
+            ['teal', '远山青', '#0F766E'],
+            ['indigo', '靛蓝', '#4338CA'],
+          ].map(([v, label, hex]) => `
+            <button type="button" class="btn sm ${s.accent === v ? 'primary' : ''}" data-action="set-accent" data-val="${v}">
+              <span class="accent-swatch" style="background:${hex};" aria-hidden="true"></span>
+              <span>${label}</span>
+            </button>
           `).join('')}
         </div>
       </div>
       <div>
         <h3 style="margin-bottom:8px;">晨间主动开口时间</h3>
         <input type="time" class="input" style="width:160px;" value="${esc(s.pushTime)}" data-action="set-push-time">
-        <p class="faint" style="font-size:12px;margin-top:6px;">日批将在推送前 40 分钟静默完成刷、筛与推演。</p>
+        <p class="faint" style="font-size:12.5px;margin-top:6px;">每天会在推送前 40 分钟安静完成抓取与筛选。</p>
       </div>
     `;
   }
@@ -701,7 +722,7 @@ function renderSettingsPane(tab) {
       <div>
         <div class="card-top" style="margin-bottom:8px;">
           <h3>信号源管理</h3>
-          <span class="faint" style="font-size:12px;">每天日批从这里采集，单个源异常不影响其余</span>
+          <span class="faint" style="font-size:12.5px;">每天会自动从这里抓取并筛选，单个源出问题不影响其余</span>
         </div>
         <form class="refine-form" style="margin-bottom:12px;" data-action="add-source">
           <input class="input" name="src" placeholder="添加 RSS 地址、关键词或 @X账号" required>
@@ -735,8 +756,8 @@ function renderSettingsPane(tab) {
     return `
       <div>
         <div class="card-top" style="margin-bottom:10px;">
-          <h3>模型连接（订阅 CLI + BYOK）</h3>
-          <span class="faint" style="font-size:12px;">平台不代管额度，不自动跨连接扣费</span>
+          <h3>模型连接（本机订阅与自有密钥）</h3>
+          <span class="faint" style="font-size:12.5px;">只走你自己的连接，平台不代管额度</span>
         </div>
         <div style="display:grid;gap:10px;">
           ${s.connections.map((c) => `
@@ -758,7 +779,7 @@ function renderSettingsPane(tab) {
                   ` : ''}
                 </div>
               </div>
-              <div class="faint mono" style="font-size:12px;">写卡：${esc(c.translateModel)} · 归并：${esc(c.siftModel || '跟随写卡')} · 过两招：${esc(c.refineModel || '跟随写卡')}</div>
+              <div class="faint mono" style="font-size:12px;">写卡：${esc(c.translateModel)} · 归并：${esc(c.siftModel || '跟随写卡')} · 改一改：${esc(c.refineModel || '跟随写卡')} · 归纳：${esc(c.learnModel || '跟随写卡')}</div>
               <div class="faint" style="font-size:12px;">测试状态：${esc(c.lastTested)}</div>
             </div>
           `).join('')}
@@ -768,20 +789,22 @@ function renderSettingsPane(tab) {
       <form class="panel" style="padding:14px;" data-action="save-conn">
         <strong>${editing ? `编辑连接：${esc(editing.name)}` : '新增 / 测试连接草稿'}</strong>
         <input type="hidden" name="id" value="${esc(editing?.id || '')}">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div class="settings-form-grid">
           <input class="input" name="name" placeholder="连接名称" value="${esc(editing?.name || '')}" required>
           <select class="input" name="provider">
             <option value="claude-cli" ${editing?.provider === 'claude-cli' ? 'selected' : ''}>本机 Claude Code 订阅</option>
             <option value="codex-cli" ${editing?.provider === 'codex-cli' ? 'selected' : ''}>本机 Codex CLI 订阅</option>
-            <option value="openai" ${editing?.provider === 'openai' ? 'selected' : ''}>OpenAI 兼容 BYOK</option>
-            <option value="anthropic" ${editing?.provider === 'anthropic' ? 'selected' : ''}>Anthropic BYOK</option>
+            <option value="openai" ${editing?.provider === 'openai' ? 'selected' : ''}>OpenAI 兼容自有密钥</option>
+            <option value="anthropic" ${editing?.provider === 'anthropic' ? 'selected' : ''}>Anthropic 自有密钥</option>
           </select>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <div class="settings-form-grid">
           <input class="input" name="translateModel" placeholder="写卡模型（如 claude-sonnet-4-5）" value="${esc(editing?.translateModel || '')}" required>
           <input class="input" name="siftModel" placeholder="归并模型（留空跟随写卡）" value="${esc(editing?.siftModel || '')}">
+          <input class="input" name="refineModel" placeholder="改一改模型（留空跟随写卡）" value="${esc(editing?.refineModel || '')}">
+          <input class="input" name="learnModel" placeholder="归纳模型（留空跟随写卡）" value="${esc(editing?.learnModel || '')}">
         </div>
-        <input class="input" type="password" name="apiKey" placeholder="API Key（仅写不读；重新打开保持留空，订阅路径可留空）">
+        <input class="input" type="password" name="apiKey" placeholder="API Key（只写不读；重新打开保持留空，本机订阅可留空）">
         <div style="display:flex;gap:8px;justify-content:flex-end;">
           <button class="btn sm" type="button" data-action="test-conn-draft">测试草稿</button>
           <button class="btn primary sm" type="submit">保存连接</button>
@@ -793,11 +816,11 @@ function renderSettingsPane(tab) {
   if (tab === 'push') {
     return `
       <div>
-        <h3 style="margin-bottom:8px;">微信与浏览器通知通道</h3>
+        <h3 style="margin-bottom:8px;">微信与推送通知</h3>
         <div class="panel" style="padding:14px;">
           <div class="card-top"><span>Server酱 SendKey</span><span class="pill ${s.pushChannels.serverchanConfigured ? 'live' : ''}">${s.pushChannels.serverchanConfigured ? `已配置 (${esc(s.pushChannels.serverchanMask)})` : '未配置'}</span></div>
-          <div class="card-top"><span>企业微信群机器人</span><span class="pill">${s.pushChannels.wecomConfigured ? '已配置' : '未配置'}</span></div>
-          <div class="card-top"><span>浏览器 Web Push</span><button class="btn sm" type="button" data-action="toggle-webpush">${s.pushChannels.webPushEnabled ? '已开启' : '申请通知权限'}</button></div>
+          <div class="card-top"><span>企业微信群机器人</span><span class="pill ${s.pushChannels.wecomConfigured ? 'live' : ''}">${s.pushChannels.wecomConfigured ? '已配置' : '未配置'}</span></div>
+          <div class="card-top"><span>浏览器通知（Web Push）</span><span class="pill">二期规划</span></div>
           <div><button class="btn primary sm" type="button" data-action="send-test-push">发送一条测试推送</button></div>
         </div>
       </div>
@@ -812,22 +835,14 @@ function renderSettingsPane(tab) {
     `;
   }
 
-  if (tab === 'agents') {
-    return `
-      <div>
-        <h3 style="margin-bottom:6px;">开工指令与分享规格</h3>
-        <p class="muted" style="font-size:13px;margin-bottom:12px;">当前统一导出标准结构的 <code>xxx.md</code> 开工文档与分享长图，可直接交给任意外部 AI 编程/写作助手使用，无需单独区分工具阵地。</p>
-      </div>
-    `;
-  }
-
   return `
     <div>
-      <h3 style="margin-bottom:6px;">数据主权与本地存储</h3>
-      <p class="muted" style="font-size:13px;margin-bottom:12px;">全部档案、跟进记录、定稿方案与反馈事件均存在你自己的本机仓库里。凭据仅存于 0600 权限文件中，绝不上传第三方。</p>
+      <h3 style="margin-bottom:6px;">数据主权与本地访问范围</h3>
+      <p class="muted" style="font-size:13.5px;margin-bottom:12px;">全部档案、跟进记录、定稿方案与对话记录均存在你自己的本机仓库里；凭据仅存于 0600 权限文件中，绝不进导出文件。</p>
+      <p class="faint" style="font-size:12.5px;margin-bottom:14px;">当前服务仅绑定本机回环地址（127.0.0.1），暂不开放手机或公网远程访问。</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn primary sm" type="button" data-action="export-state-json">导出全量档案 JSON</button>
-        <button class="btn danger sm" type="button" data-action="reset-demo">重置原型演示状态</button>
+        <button class="btn primary sm" type="button" data-action="export-state-json">导出全部数据（JSON）</button>
+        <button class="btn danger sm" type="button" data-action="reset-demo">重置演示状态</button>
       </div>
     </div>
   `;
@@ -886,24 +901,40 @@ function findLaunchSourceCard(cardId) {
 }
 
 function applyRefineRound(card, key, customText) {
-  const userText = customText || COPY.refineCapsules.find((c) => c.key === key)?.label || '优化这个方案';
+  const capsules = getRefineCapsules(card);
+  const userText = customText || capsules.find((c) => c.key === key)?.label || '优化这个方案';
   card.refineMessages.push({ role: 'user', content: userText });
 
   let reply = '';
   let patch = { ...(card.draftPatch || {}) };
 
-  if (key === 'cut_4h' || /4\s*小时|砍|压缩/.test(userText)) {
-    reply = '好，砍掉后端和持久化配置。只留单页 + 1 个真实样本演示，周六下午 3.5 小时就能跑出能录屏的效果。';
-    patch = {
-      ...patch,
-      cost: '周六 3.5 小时 · ¥0',
-      yours: `极致收窄：${card.title.replace(/把|用/, '只做最小单页验证 — ')}（跳过登录与后台配置）`,
-      test: {
-        steps: ['搭纯本地单页与 1 个核心脚本', '直接拿 1 组真实数据跑通主路径', '录 90 秒演示发给目标对象确认反馈'],
-        pass: '90 秒录屏能一次性讲清价值并获得“继续做”回复',
-        stop: '超过 4 小时核心链路仍报错就立刻收手',
-      },
-    };
+  if (key === 'cut_4h' || /1\s*小时|4\s*小时|砍|压缩/.test(userText)) {
+    const isShort = Number(card.weeklyHours) > 0 && Number(card.weeklyHours) <= 4;
+    if (isShort) {
+      reply = '好，压到 1 小时最小验证：只拿 1 个现成例子跑通核心链路并录 60 秒视频，不用搭完整前端或配置。';
+      patch = {
+        ...patch,
+        cost: '1 小时 · ¥0',
+        yours: `1 小时最小验证：${card.title}（只测最核心那一步）`,
+        test: {
+          steps: ['准备 1 个现成最小样例', '跑通单步核心能力并截图/录屏', '发给 1 位目标对象看是否真能省麻烦'],
+          pass: '1 小时内拿到可演示片段与明确反馈',
+          stop: '超过 75 分钟核心步骤仍卡死即收手',
+        },
+      };
+    } else {
+      reply = '好，砍掉后端和持久化配置。只留单页 + 1 个真实样本演示，周六下午 3.5 小时就能跑出能录屏的效果。';
+      patch = {
+        ...patch,
+        cost: '周六 3.5 小时 · ¥0',
+        yours: `极致收窄：${card.title.replace(/把|用/, '只做最小单页验证 — ')}（跳过登录与后台配置）`,
+        test: {
+          steps: ['搭纯本地单页与 1 个核心脚本', '直接拿 1 组真实数据跑通主路径', '录 90 秒演示发给目标对象确认反馈'],
+          pass: '90 秒录屏能一次性讲清价值并获得“继续做”回复',
+          stop: '超过 4 小时核心链路仍报错就立刻收手',
+        },
+      };
+    }
   } else if (key === 'critique' || /冷水|风险|挑剔/.test(userText)) {
     reply = '如果挑剔的用户只看前 30 秒，他们不会关心你用了多牛的模型，只在乎“比我平时手动做到底省了什么麻烦”。建议把止损线写得更硬。';
     patch = {
@@ -1025,7 +1056,7 @@ function openConditionsChat() {
     messages: [
       {
         role: 'assistant',
-        content: `目前记着你每周约 ${c.invest.hoursPerWeek} 小时、每月 ¥${c.invest.budgetPerMonth} 预算，手头有 ${c.have.length} 项牌面。最近条件或边界有什么变化吗？`,
+        content: `目前记着你每周约 ${c.invest.hoursPerWeek} 小时、每月 ¥${c.invest.budgetPerMonth} 预算，手头有 ${c.have.length} 项现有条件。最近条件或边界有什么变化吗？`,
         options: [
           '最近时间变紧了，每周只能腾出 4 小时左右',
           '我新掌握了一项工具或资源，想放进「你有的」',
@@ -1283,7 +1314,13 @@ function syncRouteFromHash() {
   const h = (location.hash || '#/today').replace(/^#\//, '');
   const valid = ['today', 'follow', 'signals', 'me'];
   const nextRoute = valid.includes(h) ? h : 'today';
+  const prevRoute = state.ui.route;
   if (nextRoute !== 'today') clearTodayAutoAdvance();
+  if (prevRoute && prevRoute !== nextRoute) {
+    state.ui.modal = null;
+    state.ui.todayRefineId = null;
+    state.ui.meChat = null;
+  }
   state.ui.route = nextRoute;
   render();
 }
@@ -1313,6 +1350,30 @@ document.addEventListener('click', (e) => {
   if (act === 'open-morning') { state.ui.modal = { type: 'morning' }; renderModal(); return; }
   if (act === 'enter-from-morning') { state.ui.modal = null; location.hash = '#/today'; syncRouteFromHash(); return; }
   if (act === 'open-settings') { state.ui.modal = { type: 'settings' }; renderModal(); return; }
+  if (act === 'open-onboarding') {
+    const litIds = (state.me.dimensions || []).filter((d) => d.lit).map((d) => d.id);
+    state.ui.modal = { type: 'onboarding', step: 1, dims: litIds.length ? litIds : ['interest', 'career'] };
+    renderModal();
+    return;
+  }
+  if (act === 'ob-toggle-dim') {
+    const m = state.ui.modal;
+    if (m?.type === 'onboarding') {
+      const dim = el.dataset.dim;
+      const list = m.dims || [];
+      m.dims = list.includes(dim) ? list.filter((x) => x !== dim) : [...list, dim].slice(0, 3);
+      renderModal();
+    }
+    return;
+  }
+  if (act === 'ob-next') {
+    const m = state.ui.modal;
+    if (m?.type === 'onboarding') {
+      m.step = Number(el.dataset.step) || 1;
+      renderModal();
+    }
+    return;
+  }
   if (act === 'reset-demo') { sessionStorage.removeItem(STORAGE_KEY); state = loadState(); syncRouteFromHash(); toast('已恢复初始演示数据'); return; }
 
   if (act === 'today-prev') { stepTodaySlide(-1); return; }
@@ -1600,41 +1661,42 @@ document.addEventListener('click', (e) => {
   }
 
   if (act === 'resolve-due') {
-    const d = state.today.dueTrials.find((x) => x.id === id);
-    if (d) {
-      d.resolved = true;
-      const tr = state.follow.trials.find((x) => x.id === d.id);
+    const tr = state.follow.trials.find((x) => x.id === id);
+    const d = getDueTrials(state).find((x) => x.id === id);
+    if (tr || d) {
+      const title = tr?.title || d.title;
+      const snapshot = tr?.cardSnapshot || null;
       if (el.dataset.r === 'win') {
         if (tr) tr.result = 'win';
         const serialNum = (state.follow.ledger.wins || []).length + 1;
         state.follow.ledger.wins.unshift({
           id: `win-${Date.now()}`,
           serial: `#${String(serialNum).padStart(2, '0')}`,
-          title: d.title,
+          title,
           date: '今天',
           badge: '做成作品',
-          impact: '已按成立标准收口完成',
+          impact: tr?.pass || '已按成立标准收口完成',
           svgIcon: '<path d="M12 3l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8Z"/>',
-          cardSnapshot: tr?.cardSnapshot || null,
+          cardSnapshot: snapshot,
         });
         if (state.follow?.ledger?.stats) state.follow.ledger.stats.worksCount = state.follow.ledger.wins.length;
-        bumpBadge('ach-first-win', d.title, d.id);
-        bumpBadge('ach-dual-track', d.title, d.id);
+        bumpBadge('ach-first-win', title, id);
+        bumpBadge('ach-dual-track', title, id);
         toast(COPY.winCongrats);
       } else if (el.dataset.r === 'stop') {
         if (tr) tr.result = 'stop';
+        const savedHours = Math.max(2, Math.round((tr?.weeklyHours || 2) * 2));
         state.follow.ledger.stops.unshift({
           id: `st-${Date.now()}`,
-          title: d.title,
+          title,
           when: '今天安全止损',
-          saved: '果断收手，省下时间留给更值得的事',
-          cardSnapshot: tr?.cardSnapshot || null,
+          saved: `果断收手，省下约 ${savedHours}h 留给更值得的事`,
+          savedHours,
+          cardSnapshot: snapshot,
         });
-        if (state.follow?.ledger?.stats) state.follow.ledger.stats.savedHours = (state.follow.ledger.stats.savedHours || 0) + 4;
-        bumpBadge('ach-clean-stop', d.title, d.id);
+        bumpBadge('ach-clean-stop', title, id);
         toast(COPY.stopComfort);
       } else {
-        d.total = Math.min(60, (d.total || 7) + 7);
         if (tr) tr.total = Math.min(60, (tr.total || 7) + 7);
         toast('已延长 7 天，继续在「跟进」里盯着');
       }
@@ -1723,7 +1785,7 @@ document.addEventListener('click', (e) => {
       s.prioritized = !s.prioritized;
       save();
       render();
-      toast(s.prioritized ? '已记下：明天日批优先为你评估这条变化' : '已取消明日优先标记');
+      toast(s.prioritized ? '已记下：明天自动筛选优先为你评估这条' : '已取消明日优先标记');
     }
     return;
   }
@@ -1789,11 +1851,13 @@ document.addEventListener('click', (e) => {
       unlocked = bumpBadge('ach-dual-track', tr.title, winId) || unlocked;
       toast(unlocked ? `${COPY.winCongrats} 点亮勋章「${unlocked}」` : COPY.winCongrats);
     } else {
+      const savedHours = Math.max(2, Math.round((tr.weeklyHours || 3) * 2));
       state.follow.ledger.stops.unshift({
         id: `st-${Date.now()}`,
         title: tr.title,
         when: '今天止损停掉',
-        saved: '果断收手，省下精力留给更值得的事',
+        saved: `果断收手，省下约 ${savedHours}h 精力留给更值得的事`,
+        savedHours,
         cardSnapshot: tr.cardSnapshot || null,
       });
       if (state.follow?.ledger?.stats) {
@@ -1933,8 +1997,8 @@ document.addEventListener('click', (e) => {
     if (it) {
       it.rescued = !it.rescued;
       if (it.rescued) {
-        state.signals.drops.unshift({ id: `dr-${Date.now()}`, text: `【捞回】${it.title}`, when: '刚刚', status: '下次日批优先处理并记录纠偏' });
-        toast('已捞回，下次日批优先看');
+        state.signals.drops.unshift({ id: `dr-${Date.now()}`, text: `【捞回】${it.title}`, when: '刚刚', status: '下次自动筛选优先处理并记录纠偏' });
+        toast('已捞回，下次自动筛选优先看');
       } else {
         toast('已取消捞回');
       }
@@ -2223,8 +2287,22 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (act === 'export-state-json') {
-    downloadTextFile(`nian-backup-${state.today.day}.json`, JSON.stringify(state, null, 2));
-    toast('已导出全量 JSON 备份');
+    const cleanExport = {
+      exportedAt: new Date().toISOString(),
+      brand: 'nian',
+      today: state.today,
+      follow: state.follow,
+      signals: state.signals,
+      me: state.me,
+      settings: {
+        theme: state.settings.theme,
+        accent: state.settings.accent,
+        pushTime: state.settings.pushTime,
+        language: state.settings.language,
+      },
+    };
+    downloadTextFile(`nian-backup-${state.today.day}.json`, JSON.stringify(cleanExport, null, 2));
+    toast('已导出个人数据 JSON（不含任何密钥）');
   }
 });
 
@@ -2293,8 +2371,8 @@ document.addEventListener('submit', (e) => {
       });
       toast('已直接种进「跟进 → 在等」');
     } else {
-      state.signals.drops.unshift({ id: `dr-${Date.now()}`, text, when: '刚刚', status: '已排入下次日批优先评估' });
-      toast('小念收下了，下次日批先看这条');
+      state.signals.drops.unshift({ id: `dr-${Date.now()}`, text, when: '刚刚', status: '已排入明天早上优先评估' });
+      toast('小念收下了，明天自动筛选先看这条');
     }
     state.ui.modal = null;
     save();
@@ -2366,7 +2444,7 @@ document.addEventListener('submit', (e) => {
       lastCount: 0,
       weekFetched: 0,
       weekCards: 0,
-      note: isX ? 'X 账号实时盯防需接付费数据源' : '已加入下次日批抓取',
+      note: isX ? 'X 账号实时盯防需接付费数据源' : '已加入下次自动筛选',
     });
     save();
     render();
@@ -2430,6 +2508,47 @@ document.addEventListener('submit', (e) => {
     return;
   }
 
+  if (act === 'ob-step2') {
+    const m = state.ui.modal;
+    if (m?.type === 'onboarding') {
+      m.hours = Math.max(1, Number(fd.get('hours') || 10));
+      m.budget = Math.max(0, Number(fd.get('budget') || 0));
+      m.haveText = String(fd.get('haveText') || '').trim();
+      m.wontText = String(fd.get('wontText') || '').trim();
+      m.step = 3;
+      renderModal();
+    }
+    return;
+  }
+
+  if (act === 'ob-finish') {
+    const m = state.ui.modal;
+    if (m?.type === 'onboarding') {
+      const splitItems = (txt) => String(txt || '').split(/[；;\n]+/).map((s) => s.trim()).filter(Boolean).map((text) => ({ text }));
+      const dimsPicked = m.dims || ['interest'];
+      (state.me.dimensions || []).forEach((d) => {
+        if (dimsPicked.includes(d.id) && !d.lit) {
+          d.lit = true;
+          d.updatedAt = Date.now();
+          d.summary = d.summary || '刚开始点亮这个方向，先从最小可验证机会看起';
+          d.about = d.about || '刚完成首次建档，期待借 AI 做出低投入高反馈的作品或突破。';
+        }
+      });
+      state.me.confirmed = true;
+      state.me.conditions.invest = { hoursPerWeek: Number(m.hours || 10), budgetPerMonth: Number(m.budget || 500) };
+      state.follow.slots.weeklyBudgetHours = Number(m.hours || 10);
+      if (m.haveText) state.me.conditions.have = splitItems(m.haveText);
+      if (m.wontText) state.me.conditions.wont = splitItems(m.wontText);
+      state.settings.pushTime = String(fd.get('pushTime') || '08:00');
+      state.ui.modal = null;
+      save();
+      location.hash = '#/today';
+      syncRouteFromHash();
+      toast('建档完成，已为你回看近 7 天最值得拍板的机会');
+    }
+    return;
+  }
+
   if (act === 'save-conn') {
     const connId = String(fd.get('id') || '').trim();
     const payload = {
@@ -2439,8 +2558,8 @@ document.addEventListener('submit', (e) => {
       type: String(fd.get('provider') || '').includes('cli') ? 'subscription' : 'byok',
       translateModel: String(fd.get('translateModel') || '').trim(),
       siftModel: String(fd.get('siftModel') || '').trim(),
-      refineModel: '',
-      learnModel: '',
+      refineModel: String(fd.get('refineModel') || '').trim(),
+      learnModel: String(fd.get('learnModel') || '').trim(),
       active: false,
       lastTested: '尚未测试（密钥已隔离留空）',
     };

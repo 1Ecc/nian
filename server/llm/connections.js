@@ -9,15 +9,22 @@ const location = (config) => path.join(config.root, '.secrets', 'llm-connections
 const empty = () => ({ version: 2, activeConnectionId: null, connections: [], models: [], subscriptions: [], credentials: {} });
 const clean = (v, max = 300) => String(v ?? '').trim().slice(0, max);
 
-function endpoint(value) {
-  const raw = clean(value, 1000);
+export function endpoint(value) {
+  const raw = String(value ?? '').trim();
   let url;
   try { url = new URL(raw); } catch { throw new Error('接口地址要是完整的 http:// 或 https:// 地址'); }
-  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('接口地址只接受 http(s)，不能包含账号、查询参数或片段');
+  if (raw.length > 1000 || !/^https?:\/\//i.test(raw) || url.username || url.password || /[?#]/.test(raw)) throw new Error('接口地址只接受 http(s)，不能包含账号、查询参数或片段');
   return url.toString().replace(/\/+$/, '');
 }
 
+export function rejectCliCommand(value) {
+  if (value != null && value !== '') {
+    throw new Error('订阅模式由本机内置适配器自动定位命令行，不支持自定义可执行路径');
+  }
+}
+
 function buildConnection(state, input, id, { legacy = false } = {}) {
+  if (!legacy) rejectCliCommand(input.cliCommand);
   const prev = state.connections.find((c) => c.id === id);
   if (!['byok', 'subscription'].includes(input.mode)) throw new Error('请选择订阅连接或自带密钥');
   const provider = getProvider(input.providerId);
@@ -125,7 +132,7 @@ function runtimeFor(config, state, connection) {
   const provider = getProvider(connection.providerId);
   return {
     ...config.llm, provider: connection.mode === 'subscription' ? (connection.providerId === 'openai' ? 'codex' : 'cli') : provider.protocol,
-    apiKey: state.credentials[connection.id]?.apiKey || '', baseUrl: connection.baseUrl, cliCommand: connection.cliCommand,
+    apiKey: state.credentials[connection.id]?.apiKey || '', baseUrl: connection.baseUrl, cliCommand: '',
     credentialSource: connection.mode === 'subscription' ? 'subscription' : connection.credentialSource,
     ...connectionModels(state, connection),
   };
@@ -142,7 +149,7 @@ export function publicConnections(config) {
   const state = readConnections(config);
   return {
     version: 2, activeConnectionId: state.activeConnectionId, providers: PROVIDERS, subscriptionAdapters: SUBSCRIPTION_ADAPTERS,
-    connections: state.connections.map((c) => ({ ...c, ...connectionModels(state, c), hasKey: Boolean(state.credentials[c.id]?.apiKey || c.providerId === 'anthropic' && c.credentialSource === 'environment' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)),
+    connections: state.connections.map((c) => ({ ...c, cliCommand: '', ...connectionModels(state, c), hasKey: Boolean(state.credentials[c.id]?.apiKey || c.providerId === 'anthropic' && c.credentialSource === 'environment' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)),
       subscription: state.subscriptions.find((s) => s.id === c.subscriptionId) || null })),
   };
 }

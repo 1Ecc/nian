@@ -1,946 +1,2632 @@
-// 拍板 Web 端。零依赖：所有数据来自 /api，页面状态只留界面上的开合和筛选条件。
-// 形态沿用 prototype/a：今日、跟进、信号、我；另有第一次使用时的建档页。
-(() => {
-  'use strict';
+import { client } from './api.js';
+import { COPY } from './copy.js';
+import {
+  buildPromptMarkdown,
+  downloadTextFile,
+  renderShareCardDataUrl,
+  slugifyFilename,
+} from './share-card.js';
+import {
+  cardDecision,
+  computeEnergySummary,
+  esc,
+  formatAt,
+  getDueTrials,
+  getTodayDeck,
+  renderBadgeModal,
+  renderDueModal,
+  renderFollowDetailModal,
+  renderFollowView,
+  renderMeChatPane,
+  renderMeView,
+  renderSignalsView,
+  renderTodayRefinePane,
+  renderTodayView,
+} from './views.js';
 
-  const $ = (sel, root = document) => root.querySelector(sel);
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
-  ));
-  const num = (n) => Number(n || 0).toLocaleString('en-US');
-  const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
-
-  const VERDICTS = {
-    try: { label: '试一下', mark: '试' },
-    wait: { label: '再等等', mark: '等' },
-    pass: { label: '不做', mark: '放' },
+function createEmptyState() {
+  return {
+    brand: 'nian',
+    bootstrapped: false,
+    day: '',
+    maxCards: 3,
+    llm: { provider: 'none', live: false },
+    profileReady: true,
+    run: null,
+    seenAt: null,
+    finishedAt: null,
+    today: { day: '', scannedCount: 0, qualifiedCount: 0, status: '', emptyNote: '', seenAt: null, finishedAt: null, cards: [], dueTrials: [], backlogCards: [] },
+    follow: { slots: { maxSlots: 1, usedSlots: 0, weeklyBudgetHours: 6, usedWeeklyHours: 0, remainingWeeklyHours: 6 }, trials: [], waits: [], drops: [], stats: { worksCount: 0, decidedCount: 0, filteredNoise: 0, savedHours: 0 }, achievements: [], works: [], records: [] },
+    sources: [],
+    signals: { funnel: { today: {}, week: {} }, shifts: 0, emerging: 0, sources: [], drops: [] },
+    me: { dimensions: [], conditions: { invest: { hoursPerWeek: 6, budgetPerMonth: 300 }, have: [], wont: [], limits: [] }, pendingDiscoveries: [] },
+    settings: { theme: 'light', accent: 'amber', pushTime: '08:00', language: 'zh-CN', pushChannels: { serverchanConfigured: false, serverchanMask: '', wecomConfigured: false, webPushEnabled: false }, pushLogs: [] },
   };
-  const REASONS = {
-    try: ['投入小，试了再说', '和我的目标对得上', '我一直想做这个'],
-    wait: ['证据还不够', '最近没时间', '想看别人先跑通'],
-    pass: ['不适合我', '投入太大', '不感兴趣'],
+}
+
+let state = createEmptyState();
+
+const ui = {
+  route: 'today',
+  todayIndex: 0,
+  todayRefineId: null,
+  busyRefineId: null,
+  refineSessions: {},
+  openSections: {},
+  todayDir: null,
+  wildSkipped: false,
+  wildForceOpen: false,
+  freshStampId: null,
+  followTab: 'trials',
+  waitFilter: 'all',
+  waitQuery: '',
+  recordFilter: 'all',
+  recordQuery: '',
+  recordOnlyReopen: false,
+  albumTab: 'badges',
+  albumPage: 0,
+  followDetail: null,
+  followDetailLoading: false,
+  launchTab: 'prompt',
+  launchData: null,
+  launchLoading: false,
+  signalTab: 'shifts',
+  funnelRange: 'today',
+  shiftFilter: 'all',
+  fateFilter: 'all',
+  itemQuery: '',
+  openExcerpts: {},
+  signalsData: { key: '', loading: false, loadingMore: false, items: [], itemsTotal: 0, shifts: [], emerging: [], cards: [], shiftCache: {} },
+  shiftLoading: false,
+  jumpCardId: null,
+  justForgedId: null,
+  justLitDimId: null,
+  meChat: null,
+  busyMeChat: false,
+  busySummarize: false,
+  runningNow: false,
+  modal: null,
+  settingsTab: 'appearance',
+  modelConfig: null,
+  modelConfigLoading: false,
+  modelDraft: null,
+  modelTestResult: null,
+  modelTesting: false,
+  editingConnId: null,
+  deleteArmedConnId: null,
+  onboarding: { step: 1, dims: ['interest', 'career'], note: '', submitting: false },
+};
+
+let seenMarkedDay = '';
+let runPollTimer = null;
+let todayAdvanceTimer = null;
+let itemSearchTimer = null;
+
+function applyTheme() {
+  const s = state.settings || {};
+  const theme = s.theme || 'light';
+  const resolved = theme === 'system'
+    ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+    : theme;
+  document.documentElement.setAttribute('data-theme', resolved);
+  document.documentElement.setAttribute('data-accent', s.accent || 'amber');
+}
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+function applyServerState(payload) {
+  const next = payload?.state || payload;
+  if (!next || !next.today) return;
+  state = { ...next, bootstrapped: true };
+  if (!state.settings) state.settings = createEmptyState().settings;
+
+  // 首次建档表单默认值随种子同步
+  if (!state.profileReady && !ui.onboarding._touched) {
+    const lit = (state.me?.dimensions || []).filter((d) => d.lit).map((d) => d.id);
+    if (lit.length) ui.onboarding.dims = lit.slice(0, 3);
+    ui.onboarding.hours = state.me?.conditions?.invest?.hoursPerWeek ?? 8;
+    ui.onboarding.budget = state.me?.conditions?.invest?.budgetPerMonth ?? 300;
+    ui.onboarding.haveText = (state.me?.conditions?.have || []).map((x) => x.text).join('；');
+    ui.onboarding.wontText = (state.me?.conditions?.wont || []).map((x) => x.text).join('；');
+    ui.onboarding.limitsText = (state.me?.conditions?.limits || []).map((x) => x.text).join('；');
+    ui.onboarding.pushTime = state.settings.pushTime || '08:00';
+  }
+
+  // 同步精修草稿与对话缓存
+  (state.today?.cards || []).forEach((c) => {
+    if (c.draftPatch && ui.refineSessions[c.id]) {
+      ui.refineSessions[c.id].draftPatch = c.draftPatch;
+    }
+  });
+
+  // 标记今日已读时间
+  const hasTodayActivity = (state.today?.cards?.length || 0) > 0 || getDueTrials(state).length > 0;
+  if (state.profileReady && !state.seenAt && hasTodayActivity && seenMarkedDay !== state.day) {
+    seenMarkedDay = state.day;
+    client.markTodaySeen()
+      .then(() => { if (state.today) state.today.seenAt = state.today.seenAt || new Date().toISOString(); state.seenAt = state.seenAt || new Date().toISOString(); })
+      .catch(() => {});
+  }
+
+  scheduleRunPolling();
+}
+
+function scheduleRunPolling() {
+  clearTimeout(runPollTimer);
+  runPollTimer = null;
+  const stage = state.run?.stage;
+  if (stage && ['fetching', 'sifting', 'translating'].includes(stage)) {
+    runPollTimer = setTimeout(async () => {
+      try {
+        const next = await client.getState();
+        applyServerState(next);
+        if (ui.route === 'signals') invalidateSignalsAndLoad();
+        else render();
+      } catch { /* ignore poll errors */ }
+    }, 2500);
+  }
+}
+
+const ICONS = {
+  today: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/></svg>',
+  follow: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+  signals: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16M4 15l4-4 4 3 6-7"/></svg>',
+  me: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>',
+};
+
+function renderNav() {
+  const route = ui.route || 'today';
+  const deck = getTodayDeck(state);
+  const pendingCount = state.profileReady
+    ? deck.coreCards.filter((c) => !cardDecision(c)).length + (deck.coreAllDecided ? deck.wildCards.filter((c) => !cardDecision(c)).length : 0)
+    : 0;
+  const activeTrials = (state.follow?.trials || []).filter((t) => !t.result).length;
+  const badges = { today: pendingCount || '', follow: activeTrials || '', signals: '', me: '' };
+
+  document.getElementById('nav').innerHTML = COPY.nav.map((n) => `
+    <a class="nav-item ${route === n.id ? 'active' : ''}" href="${n.hash}">
+      <span class="nav-left">${ICONS[n.id]}<span>${esc(n.label)}</span></span>
+      ${badges[n.id] ? `<span class="nav-badge">${badges[n.id]}</span>` : ''}
+    </a>
+  `).join('');
+
+  document.getElementById('mobile-nav').innerHTML = COPY.nav.map((n) => `
+    <a class="mobile-tab ${route === n.id ? 'active' : ''}" href="${n.hash}">
+      <span class="mobile-tab-ico-wrap">
+        ${ICONS[n.id]}
+        ${badges[n.id] ? `<span class="mobile-tab-badge">${badges[n.id]}</span>` : ''}
+      </span>
+      <span>${esc(n.label)}</span>
+    </a>
+  `).join('');
+}
+
+function initModelDraft(conn = null) {
+  const cfg = ui.modelConfig;
+  const providers = cfg?.providers || [];
+  if (conn) {
+    ui.modelDraft = {
+      id: conn.id || '',
+      name: conn.name || '',
+      target: `${conn.mode === 'subscription' ? 'sub' : 'byok'}:${conn.providerId || 'openai'}`,
+      baseUrl: conn.baseUrl || '',
+      apiKey: '',
+      translateModel: conn.translateModel || '',
+      siftModel: conn.siftModel || '',
+      refineModel: conn.refineModel || '',
+      learnModel: conn.learnModel || '',
+      hasKey: Boolean(conn.hasKey),
+    };
+  } else {
+    const def = providers.find((p) => p.id === 'deepseek') || providers[0] || { id: 'openai', baseUrl: 'https://api.openai.com/v1' };
+    ui.modelDraft = {
+      id: '',
+      name: '',
+      target: `byok:${def.id}`,
+      baseUrl: def.baseUrl || '',
+      apiKey: '',
+      translateModel: '',
+      siftModel: '',
+      refineModel: '',
+      learnModel: '',
+      hasKey: false,
+    };
+  }
+  ui.modelTestResult = null;
+}
+
+function parseTarget(target) {
+  const [prefix, providerId = 'openai'] = String(target || 'byok:openai').split(':');
+  return { mode: prefix === 'sub' ? 'subscription' : 'byok', providerId };
+}
+
+async function openSettingsModal(tab) {
+  const normalized = tab === 'general' ? 'appearance' : (tab || ui.settingsTab || 'appearance');
+  ui.settingsTab = ['appearance', 'models', 'sources', 'push', 'data'].includes(normalized) ? normalized : 'appearance';
+  ui.modal = { type: 'settings' };
+  renderModal();
+  if (ui.settingsTab === 'models') {
+    await ensureModelConfigLoaded();
+  }
+}
+
+async function ensureModelConfigLoaded(force = false) {
+  if (ui.modelConfig && !force) return;
+  ui.modelConfigLoading = true;
+  if (ui.modal?.type === 'settings' && ui.settingsTab === 'models') renderModal();
+  try {
+    ui.modelConfig = await client.getModelConfig();
+    if (!ui.modelDraft) initModelDraft(null);
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    ui.modelConfigLoading = false;
+    if (ui.modal?.type === 'settings' && ui.settingsTab === 'models') renderModal();
+  }
+}
+
+function readModelDraftFromForm(form) {
+  if (!form) return null;
+  const fd = new FormData(form);
+  const { mode, providerId } = parseTarget(fd.get('target'));
+  return {
+    ...(String(fd.get('id') || '').trim() ? { id: String(fd.get('id')).trim() } : {}),
+    name: String(fd.get('name') || '').trim() || (mode === 'subscription' ? (providerId === 'anthropic' ? 'Claude 订阅' : 'Codex 订阅') : `${providerId} 连接`),
+    mode,
+    providerId,
+    ...(mode === 'byok' ? { baseUrl: String(fd.get('baseUrl') || '').trim() } : {}),
+    ...(mode === 'byok' && String(fd.get('apiKey') || '').trim() ? { apiKey: String(fd.get('apiKey')).trim() } : {}),
+    translateModel: String(fd.get('translateModel') || '').trim(),
+    siftModel: String(fd.get('siftModel') || '').trim(),
+    refineModel: String(fd.get('refineModel') || '').trim(),
+    learnModel: String(fd.get('learnModel') || '').trim(),
   };
-  const NAV = [['today', '今日'], ['follow', '跟进'], ['signals', '信号'], ['me', '我']];
-  const ICONS = {
-    today: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.5l2.5 2.5 4.5-5.5"/>',
-    follow: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
-    signals: '<circle cx="12" cy="12" r="1.6"/><path d="M8.2 15.8a5.4 5.4 0 0 1 0-7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.3 18.7a9.5 9.5 0 0 1 0-13.4M18.7 5.3a9.5 9.5 0 0 1 0 13.4"/>',
-    me: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1.2-3.4 3.8-5 7-5s5.8 1.6 7 5"/>',
-    chevron: '<path d="M6 9l6 6 6-6"/>',
-    close: '<path d="M6 6l12 12M18 6L6 18"/>',
-  };
-  const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+}
 
-  // 去向的说法，信号页用
-  const FATES = {
-    shift: '和你能做的事有关',
-    offtopic: '无关，略过',
-    weak: '来源评分低，略过',
-    dup: '重复，略过',
-    new: '还没筛',
-  };
-
-  let S = null;                       // 服务端给的状态
-  const ui = {
-    open: {},                         // 卡片 id → 是否展开依据
-    fresh: null,                      // 刚拍板的卡，用来播一次盖章动画
-    asking: {},                       // 在试的事 id → 是否在问结果
-    busy: '',                         // 正在进行的耗时操作
-    sig: { range: 1, tab: 'shifts', fate: '', source: '', q: '', items: null, total: 0, shifts: null, openShift: {}, shiftItems: {} },
-    llm: null,                        // 模型配置（服务端给的，不含密钥）
-    llmForm: null,                    // 模型配置的草稿
-    llmTest: '',
-    llmTestOk: false,
-    deletingConnection: null,
-    showKey: false,                      // 最近一次连通性测试的结果
-    start: null,                      // 建档页的草稿
-    draftText: '',
-    questions: [],
-  };
-
-  // ---------- 接口 ----------
-
-  async function api(method, path, body) {
-    const res = await fetch(path, {
-      method,
-      headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
-      body: method === 'GET' ? undefined : JSON.stringify(body || {}),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || '出错了，稍后再试');
-    return data;
+function findLaunchSourceCard(cardId) {
+  const fromToday = (state.today?.cards || []).find((c) => c.id === cardId);
+  if (fromToday) return fromToday;
+  const fromTrial = (state.follow?.trials || []).find((t) => t.id === cardId);
+  if (fromTrial) {
+    return {
+      id: fromTrial.id,
+      serial: fromTrial.serial || '#NIAN-TRIAL',
+      title: fromTrial.title,
+      goal: fromTrial.goal,
+      yours: '',
+      recipe: { tools: [] },
+      test: { steps: (fromTrial.steps || []).map((s) => s.t), pass: fromTrial.pass, stop: fromTrial.stop },
+    };
   }
+  return state.today?.cards?.[0] || { id: cardId, title: '开工方案', test: { steps: [] } };
+}
 
-  /** 调一个会返回整份状态的接口，然后重画。失败时提示，不改状态。 */
-  async function act(method, path, body, okMsg) {
-    try {
-      const out = await api(method, path, body);
-      if (out && out.day) S = out;
-      if (okMsg) toast(okMsg);
-      return true;
-    } catch (err) {
-      toast(err.message);
-      return false;
-    } finally {
-      render();
-    }
-  }
+function renderModal() {
+  const root = document.getElementById('modal-root');
+  const m = ui.modal;
+  if (!m) { root.innerHTML = ''; return; }
 
-  // ---------- 时间 ----------
-
-  function ago(iso) {
-    if (!iso) return '';
-    const ms = Date.now() - Date.parse(iso);
-    if (!Number.isFinite(ms)) return '';
-    const h = Math.floor(ms / 3600000);
-    if (h < 1) return '刚刚';
-    if (h < 24) return `${h} 小时前`;
-    const d = Math.floor(h / 24);
-    if (d < 7) return `${d} 天前`;
-    return iso.slice(5, 10);
-  }
-
-  function elapsed() {
-    const s = Math.max(1, Math.round((Date.parse(S.finishedAt) - Date.parse(S.seenAt || S.finishedAt)) / 1000));
-    const m = Math.floor(s / 60);
-    return m ? `${m} 分 ${s % 60} 秒` : `${s} 秒`;
-  }
-
-  function pushLabel(t = S.profile.pushTime) {
-    const [h, m] = String(t || '08:00').split(':');
-    return `${Number(h)}:${m}`;
-  }
-
-  const leftCount = () => S.cards.filter((c) => !c.decision).length;
-  const dateLabel = () => new Date(`${S.day}T12:00:00`).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' });
-
-  // ---------- 今日 ----------
-
-  // 没有卡的几种情况：还没刷、正在刷、等模型、没刷成、今天确实没有够格的事。
-  function todayStatus() {
-    const run = S.run;
-    const scanned = run ? num(run.scanned) : '0';
-    const runBtn = (label) => `<button type="button" class="btn" data-action="run" ${ui.busy === 'run' ? 'disabled' : ''}>${ui.busy === 'run' ? '<span class="spin"></span>正在刷，大约一两分钟' : label}</button>`;
-    if (ui.busy === 'run' || (run && ['fetching', 'sifting', 'translating'].includes(run.stage) && Date.now() - Date.parse(run.startedAt) < 10 * 60000)) {
-      return ['它正在替你刷。', '刷完、筛完、写成卡，大约一两分钟。', runBtn('刷新')];
-    }
-    if (!run) {
-      return ['今天的卡还没准备好。', `它每天在 ${pushLabel()} 之前刷完。等不及的话，可以现在就让它刷一次。`, runBtn('现在就刷一次')];
-    }
-    if (run.stage === 'failed') {
-      return ['今天没刷成。', `原因：${esc(run.error || '未知')}。已经刷到的 ${scanned} 条还在，可以再试一次。`, runBtn('再试一次')];
-    }
-    if (run.stage === 'awaiting-llm') {
-      const why = S.llm.provider === 'none'
-        ? '还没接上模型，所以只做到了“刷”和去重，没法归并和写卡。接上之后会从这里继续。'
-        : S.llm.provider === 'manual' ? '现在是手动模式，在等写卡的结果放回来。' : esc(run.note);
-      return [`今天替你看了 ${scanned} 条，还没写成卡。`, `${why} <a href="#/signals">先看看它刷到了什么</a>`, S.llm.live || S.llm.provider === 'manual' ? runBtn('继续') : ''];
-    }
-    return ['今天没有够格的事。', `替你看了 ${scanned} 条，都略过了，所以早上没有打扰你。${esc(S.emptyNote)} <a href="#/signals">看它略过了什么</a>`, ''];
-  }
-
-  function todayHead() {
-    const total = S.cards.length;
-    const left = leftCount();
-    let lead;
-    let sub;
-    if (!total) {
-      const [l, s, btn] = todayStatus();
-      return `<header class="head"><p class="eyebrow">${esc(dateLabel())}</p><h1 class="lead">${l}</h1><p class="sub">${s}</p>${btn ? `<div class="row">${btn}</div>` : ''}</header>`;
-    }
-    const scanned = num(S.run?.scanned);
-    if (left === 0) {
-      lead = `今天的 ${total} 件事拍完了。`;
-      sub = `用时 ${elapsed()}。今天不用再刷了，明天 ${pushLabel()} 见。<a href="#/follow">去看跟进</a>`;
-    } else if (left < total) {
-      lead = `还剩 <span class="accent">${left}</span> 件等你拍板。`;
-      sub = `今天替你看了 ${scanned} 条，其余的都替你略过了。`;
-    } else {
-      lead = `今天替你看了 ${scanned} 条，<br>值得你拍板的有 <span class="accent">${total}</span> 件。`;
-      sub = '其余的都替你略过了。<a href="#/signals">看它是怎么筛的</a>';
-    }
-    return `<header class="head"><p class="eyebrow">${esc(dateLabel())}</p><h1 class="lead">${lead}</h1><p class="sub">${sub}</p></header>`;
-  }
-
-  // 试做到期：它来问结果
-  function dueHTML(it) {
-    return `<article class="item due">
-      <div class="card-meta"><span>到期了</span><span>${esc(it.goal)}</span></div>
-      <h3 class="item-title">《${esc(it.title)}》试了 ${it.total} 天，结果怎样？</h3>
-      <dl class="facts"><div><dt>当时定的成立标准</dt><dd>${esc(it.pass)}</dd></div><div><dt>止损线</dt><dd>${esc(it.stop)}</dd></div></dl>
-      <div class="row"><button type="button" class="btn" data-action="result" data-id="${esc(it.id)}" data-r="go">成了，继续做</button><button type="button" class="btn ghost" data-action="result" data-id="${esc(it.id)}" data-r="stop">没成，停掉</button></div>
-    </article>`;
-  }
-
-  function signalLi(s) {
-    const url = safeUrl(s.url);
-    const text = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(s.text)}</a>` : esc(s.text);
-    return `<li><span class="src" title="${esc(s.from || s.src)}">${esc(s.src)}</span><span>${text}</span><span class="when">${esc(ago(s.at))}</span></li>`;
-  }
-
-  function detailHTML(c) {
-    const li = (arr) => arr.map((t) => `<li>${esc(t)}</li>`).join('');
-    return `<div class="detail">
-      <section class="sec"><h3>发生了什么<span class="from">点开可以核对原文</span></h3><ul class="signals">${c.signals.map(signalLi).join('')}</ul></section>
-      <section class="sec"><h3>什么变得可能了</h3><p>${esc(c.shift)}</p></section>
-      <section class="sec"><h3>${esc(c.yoursTitle)}</h3><p>${esc(c.yours)}</p></section>
-      <section class="sec"><h3>${esc(c.fitTitle)}<span class="from">来自你的档案</span></h3><ul class="ticks">${li(c.fit)}</ul></section>
-      <section class="sec"><h3>${esc(c.test.title)}</h3><ol class="steps">${li(c.test.steps)}</ol>
-        <dl class="facts plain"><div><dt>算成立</dt><dd>${esc(c.test.pass)}</dd></div><div><dt>止损线</dt><dd>${esc(c.test.stop)}</dd></div></dl></section>
-      <section class="sec"><h3>反方意见</h3><ul class="ticks">${li(c.against)}</ul></section>
-    </div>`;
-  }
-
-  function decidedHTML(c) {
-    const d = c.decision;
-    const after = {
-      try: `已放进「跟进」，试做方案备好了。${c.test.days} 天后来问你结果。`,
-      wait: `它会继续盯着。等到“${esc(c.waitFor)}”，再来叫你。`,
-      pass: '记下了。一个月后告诉你，放过的这件事后来怎样了。',
-    }[d.v];
-    const reason = d.reason
-      ? `<p class="after">你的理由：${esc(d.reason)}</p>`
-      : `<div class="reasons"><span class="reasons-label">留一句理由，它会更懂你（可以跳过）</span>
-          ${REASONS[d.v].map((r) => `<button type="button" class="chip" data-action="reason" data-id="${esc(c.id)}" data-r="${esc(r)}">${esc(r)}</button>`).join('')}
-          <form class="reason-form" data-form="reason" data-id="${esc(c.id)}"><input name="r" aria-label="自己写一句理由" placeholder="或者自己写一句" autocomplete="off" maxlength="120"><button class="chip" type="submit">记下</button></form>
-        </div>`;
-    return `<article class="card decided" id="card-${esc(c.id)}" tabindex="-1">
-      <div class="stamp ${ui.fresh === c.id ? 'stamp-in' : ''}" role="img" aria-label="已拍板：${VERDICTS[d.v].label}">${VERDICTS[d.v].mark}</div>
-      <div class="card-meta"><span>${esc(c.goal)}</span><span>已拍板：${VERDICTS[d.v].label}</span></div>
-      <h2 class="card-title">${esc(c.title)}</h2>
-      <p class="after">${after}</p>
-      ${reason}
-      <div class="decided-actions"><button type="button" class="link" data-action="undo" data-id="${esc(c.id)}">改主意</button></div>
-    </article>`;
-  }
-
-  function cardHTML(c) {
-    if (c.decision) return decidedHTML(c);
-    const open = !!ui.open[c.id];
-    return `<article class="card" id="card-${esc(c.id)}" tabindex="-1">
-      <div class="card-meta"><span>${esc(c.goal)}</span>${c.flag ? `<span class="flag">${esc(c.flag)}</span>` : ''}</div>
-      <h2 class="card-title">${esc(c.title)}</h2>
-      <p>${esc(c.hook)}</p>
-      <dl class="facts">
-        <div><dt>要投入</dt><dd>${esc(c.cost)}</dd></div>
-        <div><dt>它的建议：${VERDICTS[c.suggest].label}</dt><dd>${esc(c.suggestWhy)}</dd></div>
-      </dl>
-      <button type="button" class="more" data-action="toggle" data-id="${esc(c.id)}" aria-expanded="${open}">${open ? '收起依据' : '看依据'}${icon('chevron')}</button>
-      ${open ? detailHTML(c) : ''}
-      <div class="verdicts" role="group" aria-label="拍板">
-        ${Object.keys(VERDICTS).map((k) => `<button type="button" class="v ${k === c.suggest ? 'v-primary' : ''}" data-action="decide" data-id="${esc(c.id)}" data-v="${k}">${VERDICTS[k].label}</button>`).join('')}
-      </div>
-    </article>`;
-  }
-
-  function todayView() {
-    if ([...S.cards, ...S.backlog].some((c) => !c.decision) && !S.seenAt) {
-      S.seenAt = new Date().toISOString();
-      api('POST', '/api/today/seen').catch(() => {});
-    }
-    const backlog = S.backlog.length
-      ? `<h2 class="section-h">前几天没拍的<span class="count">${S.backlog.filter((c) => !c.decision).length} 件</span></h2><p class="section-sub">过了三天还没拍，它就不再拿出来了。</p>${S.backlog.map(cardHTML).join('')}`
-      : '';
-    return todayHead() + S.trying.filter((t) => t.due).map(dueHTML).join('') + S.cards.map(cardHTML).join('') + backlog;
-  }
-
-  // ---------- 跟进 ----------
-
-  function tryHTML(it) {
-    const pct = Math.round((it.day / it.total) * 100);
-    let tail;
-    if (it.result === 'go') {
-      tail = '<p class="note">成了。已经记进对账。之后它会少拿同类的“要不要试”来问你，多给你下一步。</p>';
-    } else if (it.result === 'stop') {
-      tail = '<p class="note">停了。已记进对账，同类的事以后少推给你。</p>';
-    } else if (ui.asking[it.id] || it.due) {
-      tail = `<div class="row"><button type="button" class="btn" data-action="result" data-id="${esc(it.id)}" data-r="go">成了，继续做</button><button type="button" class="btn ghost" data-action="result" data-id="${esc(it.id)}" data-r="stop">没成，停掉</button></div>`;
-    } else {
-      tail = `<div class="row"><button type="button" class="btn" data-action="handoff" data-id="${esc(it.id)}">交给 AI 开工</button><button type="button" class="btn ghost" data-action="ask" data-id="${esc(it.id)}">有结果了</button></div>`;
-    }
-    return `<article class="item ${it.due ? 'due' : ''}">
-      <div class="card-meta"><span>${esc(it.goal)}</span><span>第 ${it.day} 天，共 ${it.total} 天</span>${it.fromToday ? '<span class="flag">今天开始</span>' : ''}${it.due ? '<span class="flag">到期了</span>' : ''}</div>
-      <h3 class="item-title">${esc(it.title)}</h3>
-      <div class="bar" role="img" aria-label="第 ${it.day} 天，共 ${it.total} 天"><span style="width:${pct}%"></span></div>
-      <ul class="check">${it.steps.map((s, i) => `<li><label><input type="checkbox" data-change="step" data-id="${esc(it.id)}" data-i="${i}" ${s.done ? 'checked' : ''} ${it.result ? 'disabled' : ''}><span>${esc(s.t)}</span></label></li>`).join('')}</ul>
-      <dl class="facts"><div><dt>算成立</dt><dd>${esc(it.pass)}</dd></div><div><dt>止损线</dt><dd>${esc(it.stop)}</dd></div></dl>
-      ${tail}
-    </article>`;
-  }
-
-  function waitHTML(it) {
-    const now = it.since ? `已盯 ${it.since} 天。${esc(it.status)}` : esc(it.status);
-    return `<article class="item ${it.hit ? 'due' : ''}">
-      ${it.hit ? '<div class="card-meta"><span>条件出现了</span></div>' : ''}
-      <h3 class="item-title">${esc(it.title)}</h3>
-      <dl class="facts"><div><dt>等什么</dt><dd>${esc(it.waitFor)}</dd></div><div><dt>现在</dt><dd>${now}</dd></div></dl>
-      <div class="row"><button type="button" class="btn ghost" data-action="drop-wait" data-id="${esc(it.id)}">不等了，放掉</button></div>
-    </article>`;
-  }
-
-  function ledgerHTML(e) {
-    let tail = '';
-    if (e.reopened) tail = '<span class="d">已记下，下次写卡时重新考虑</span>';
-    else if (e.v === 'pass') tail = `<button type="button" class="btn ghost" data-action="reopen" data-id="${esc(e.id)}">重新考虑</button>`;
-    return `<li><span class="mini-stamp" aria-hidden="true">${VERDICTS[e.v].mark}</span>
-      <div class="grow"><p class="t">${esc(e.title)}<span class="tagline">${esc(e.tag)}</span></p><p class="d">${esc(e.when.slice(5))}　${esc(e.outcome)}</p></div>${tail}</li>`;
-  }
-
-  function followView() {
-    const L = S.ledger;
-    const active = S.trying.filter((t) => !t.result).length;
-    return `<header class="head"><h1 class="lead">跟进</h1><p class="sub">拍完板的事，它替你盯着。</p></header>
-      <h2 class="section-h">在试<span class="count">${active} 件</span></h2>
-      ${S.trying.map(tryHTML).join('') || '<p class="empty">现在没有在试的事。</p>'}
-      <h2 class="section-h">在等<span class="count">${S.waiting.length} 件</span></h2>
-      <p class="section-sub">条件出现之前，它不会拿这些事打扰你。每天刷完，它会对照一遍。</p>
-      ${S.waiting.map(waitHTML).join('') || '<p class="empty">现在没有在等的事。</p>'}
-      <h2 class="section-h">对账<span class="count">${esc(L.month)}</span></h2>
-      <p class="section-sub">当时的判断，后来怎样了。放过的事满一个月，它会回头告诉你放得对不对。</p>
-      <div class="cells c3">${L.stats.map((s) => `<div><p class="n">${esc(s.n)}</p><p class="l">${esc(s.l)}</p></div>`).join('')}</div>
-      ${L.entries.length ? `<ul class="list">${L.entries.map(ledgerHTML).join('')}</ul>` : '<p class="empty">还没有记录。你拍过的每一次板都会记在这里。</p>'}`;
-  }
-
-  // ---------- 信号 ----------
-
-  const sigQuery = (extra = {}) => {
-    const q = new URLSearchParams({ range: String(ui.sig.range), ...extra });
-    return q.toString();
-  };
-
-  async function loadSignals() {
-    const g = ui.sig;
-    try {
-      if (g.tab === 'shifts') {
-        g.shifts = (await api('GET', `/api/signals/shifts?${sigQuery()}`)).shifts;
-      } else {
-        const extra = {};
-        if (g.fate) extra.fate = g.fate;
-        if (g.source) extra.source = g.source;
-        if (g.q) extra.q = g.q;
-        const out = await api('GET', `/api/signals/items?${sigQuery(extra)}`);
-        g.items = out.items;
-        g.total = out.total;
-      }
-    } catch (err) {
-      toast(err.message);
-    }
-    if (route() === 'signals') render();
-  }
-
-  function itemWhy(it) {
-    if (it.fate === 'shift' && it.shift) {
-      const tail = it.shift.fate === 'card' ? '<span class="fate-card">写成了卡</span>' : it.shift.fate === 'skipped' ? `没写成卡：${esc(it.shift.reason)}` : '等着写卡';
-      return `归入变化 <b>${esc(it.shift.title)}</b>，${tail}`;
-    }
-    return `${FATES[it.fate] || it.fate}${it.reason ? `：${esc(it.reason)}` : ''}`;
-  }
-
-  function itemLi(it) {
-    const url = safeUrl(it.url);
-    const canRescue = !it.rescued && (it.fate === 'offtopic' || it.fate === 'weak');
-    return `<li>
-      <div class="top"><span class="src">${esc(it.from || it.source)}</span><span>${esc(ago(it.at) || it.day.slice(5))}</span>${it.score != null ? `<span>来源评分 ${Math.round(it.score)}</span>` : ''}</div>
-      <p class="t">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>` : esc(it.title)}</p>
-      <p class="why">${itemWhy(it)}</p>
-      ${canRescue ? `<div class="acts"><button type="button" class="link" data-action="rescue" data-id="${esc(it.id)}">这条我想看，捞回来</button></div>` : ''}
-      ${it.rescued ? '<p class="why">你捞回来的，下一次优先处理。</p>' : ''}
-    </li>`;
-  }
-
-  function shiftLi(s) {
-    const open = !!ui.sig.openShift[s.id];
-    const items = ui.sig.shiftItems[s.id];
-    const fate = s.fate === 'card'
-      ? `<span class="fate-card">写成了卡：${esc(s.cardTitle)}</span>`
-      : s.fate === 'skipped' ? `没写成卡：${esc(s.reason)}` : '等着写卡';
-    return `<li>
-      <div class="top"><span class="kind">${esc(s.kind)}</span><span>${esc(s.day.slice(5))}</span><span>${s.count} 条依据</span><span>对：${esc(s.who)}</span></div>
-      <p class="t">${esc(s.title)}</p>
-      <p>${esc(s.shift)}</p>
-      <p class="why">${fate}</p>
-      <div class="acts"><button type="button" class="link" data-action="shift-items" data-id="${esc(s.id)}" aria-expanded="${open}">${open ? '收起依据' : '看依据'}</button></div>
-      ${open ? `<div class="sub">${items ? items.map((it) => { const u = safeUrl(it.url); return `<span><span class="src">${esc(it.from)}</span> ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(it.title)}</a>` : esc(it.title)}</span>`; }).join('') : '正在取…'}</div>` : ''}
-    </li>`;
-  }
-
-  function signalsView() {
-    const g = ui.sig;
-    const f = g.range === 1 ? S.funnel.today : S.funnel.week;
-    const span = g.range === 1 ? '今天' : '近 7 天';
-    const pipes = [
-      ['它', '刷', '盯着你配置的信号源', false],
-      ['它', '筛', '去重，归并成“什么变得可能了”', false],
-      ['它', '译', '对照你的档案，写成你的版本', false],
-      ['你', '拍板', '三选一：试、等、放', true],
-      ['它', '跟', '陪你试，替你盯，到期对账', false],
-    ];
-    const cell = (n, label, tab, fate, on) => `<button type="button" data-action="sig-view" data-tab="${tab}" data-fate="${fate}" aria-pressed="${on}"><p class="n">${num(n)}</p><p class="l">${label}</p></button>`;
-    const chip = (fate, label, n) => `<button type="button" class="chip" data-action="sig-view" data-tab="items" data-fate="${fate}" aria-pressed="${g.tab === 'items' && g.fate === fate}">${label}<span class="n">${num(n)}</span></button>`;
-
-    let detail;
-    if (g.tab === 'shifts') {
-      detail = g.shifts === null ? '<p class="empty">正在取…</p>'
-        : g.shifts.length ? `<ul class="rows">${g.shifts.map(shiftLi).join('')}</ul>`
-          : `<p class="empty">${span}还没有归并出变化。${S.llm.live ? '' : '归并要用模型，现在还没接上。'}</p>`;
-    } else {
-      detail = g.items === null ? '<p class="empty">正在取…</p>'
-        : g.items.length ? `<ul class="rows">${g.items.map(itemLi).join('')}${g.total > g.items.length ? `<li class="more-row">共 ${num(g.total)} 条，这里显示前 ${g.items.length} 条。用上面的筛选或搜索缩小范围。</li>` : ''}</ul>`
-          : '<p class="empty">没有符合条件的条目。</p>';
-    }
-
-    return `<header class="head"><h1 class="lead">信号</h1><p class="sub">它替你刷的地方，和它筛的过程。每一条去了哪、为什么，都能查。</p></header>
-      <h2 class="section-h">它怎么工作</h2>
-      <div class="pipeline">${pipes.map(([who, act, what, you]) => `<div class="pipe ${you ? 'you' : ''}"><span class="who">${who}</span><span class="act">${act}</span><span class="what">${what}</span></div>`).join('')}</div>
-
-      <h2 class="section-h">它筛了什么</h2>
-      <div class="seg" role="group" aria-label="时间范围">
-        <button type="button" data-action="sig-range" data-range="1" aria-pressed="${g.range === 1}">今天</button>
-        <button type="button" data-action="sig-range" data-range="7" aria-pressed="${g.range === 7}">近 7 天</button>
-      </div>
-      <div class="cells c4">
-        ${cell(f.scanned, `${span}它看了`, 'items', '', g.tab === 'items' && !g.fate)}
-        ${cell(f.relevant, '和你能做的事有关', 'items', 'shift', g.tab === 'items' && g.fate === 'shift')}
-        ${cell(f.shifts, '归并成的变化', 'shifts', '', g.tab === 'shifts')}
-        ${cell(f.cards, '写成卡交给你', 'shifts', '', false)}
-      </div>
-      <div class="filters" role="group" aria-label="被略过的">
-        <span class="reasons-label">被略过的 ${num(f.dup + f.weak + f.offtopic)} 条，点开看理由：</span>
-        ${chip('offtopic', '无关', f.offtopic)}${chip('weak', '来源评分低', f.weak)}${chip('dup', '重复', f.dup)}${f.pending ? chip('new', '还没筛', f.pending) : ''}
-      </div>
-      ${g.tab === 'items' ? `<div class="filters">
-        <label class="sr" for="sig-source">来源</label>
-        <select id="sig-source" data-change="sig-source"><option value="">全部来源</option>${S.sources.map((s) => `<option value="${esc(s.id)}" ${g.source === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}<option value="drop" ${g.source === 'drop' ? 'selected' : ''}>你丢的</option></select>
-        <form data-form="sig-search"><input name="q" aria-label="在刷到的条目里搜" placeholder="在刷到的条目里搜" value="${esc(g.q)}" autocomplete="off"><button class="chip" type="submit">搜</button></form>
-      </div>` : ''}
-      ${detail}
-
-      <h2 class="section-h">信号源</h2>
-      <p class="section-sub">它每天从这些地方找。你可以关掉，也可以加自己的。</p>
-      <ul class="list">${S.sources.map((s) => `<li class="${s.on ? '' : 'off'}">
-        <div class="grow"><p class="t">${esc(s.name)}</p><p class="d">${esc(s.desc)}${s.scanned ? `　近 7 天 ${num(s.scanned)} 条，进了 ${s.picked} 张卡` : ''}</p>
-          ${s.error ? `<p class="d src-err">上次没抓到：${esc(s.error)}</p>` : s.lastOkAt ? `<p class="d">上次抓取：${esc(ago(s.lastOkAt))}</p>` : ''}</div>
-        ${s.builtin ? '' : `<button type="button" class="btn ghost" data-action="rm-source" data-id="${esc(s.id)}" aria-label="删除信号源：${esc(s.name)}">删除</button>`}
-        ${s.runnable ? `<button type="button" class="switch" role="switch" aria-checked="${s.on}" aria-label="${esc(s.name)}" data-action="switch" data-id="${esc(s.id)}"></button>` : ''}</li>`).join('')}</ul>
-      <form class="add" data-form="source"><input name="s" aria-label="添加信号源" placeholder="贴一个订阅地址、X 账号或关键词" autocomplete="off" required maxlength="300"><button class="btn" type="submit">添加</button></form>
-
-      <h2 class="section-h">你丢进来的</h2>
-      <p class="section-sub">你自己刷到的东西，随手丢给它读。从上面捞回来的条目也在这里。</p>
-      ${S.drops.length ? `<ul class="list">${S.drops.map((d) => `<li><div class="grow"><p class="t">${esc(d.text)}</p><p class="d">${esc(d.status)}</p></div></li>`).join('')}</ul>` : '<p class="empty">还没有。</p>'}
-      <div class="row"><button type="button" class="btn ghost" data-action="open-drop">丢一个给它</button></div>`;
-  }
-
-  // ---------- 我 ----------
-
-  function chipsHTML(list, key, placeholder, scope) {
-    return `<div class="chips">${list.map((t, i) => `<span class="tag">${esc(t)}<button type="button" aria-label="删除：${esc(t)}" data-action="rm-tag" data-scope="${scope}" data-key="${key}" data-i="${i}">${icon('close')}</button></span>`).join('')}</div>
-      <form class="add" data-form="tag" data-scope="${scope}" data-key="${key}"><input name="t" aria-label="${placeholder}" placeholder="${placeholder}" autocomplete="off" required maxlength="60"><button class="btn ghost" type="submit">添加</button></form>`;
-  }
-
-  function meTabs(active) {
-    return `<nav class="me-tabs" aria-label="我的模块"><a href="#/me" ${active === 'profile' ? 'aria-current="page"' : ''}>档案</a><a href="#/me/config" ${active === 'config' ? 'aria-current="page"' : ''}>配置</a></nav>`;
-  }
-
-  function meView() {
-    const me = S.profile;
-    const p = S.push;
-    const lastPush = p.last
-      ? `${esc(p.last.day.slice(5))}：${p.last.channel === 'skip' ? `没有推送。${esc(p.last.body)}` : p.last.channel === 'none' ? `该推的内容是“${esc(p.last.body)}”，但还没配置通道，所以没发出去` : `${p.last.ok ? '已发' : `没发成（${esc(p.last.error || '')}）`}：“${esc(p.last.body)}”`}`
-      : '还没有推送记录。';
-    return `<header class="head"><p class="eyebrow">我</p><h1 class="lead">让它更懂你。</h1><p class="sub">你改一处，下一次的卡就会变。</p></header>${meTabs('profile')}
-      <h2 class="section-h">目标</h2>
-      <p class="section-sub">排在前面的优先。每张卡都会标明它对应哪个目标。</p>
-      ${me.goals.length ? `<ul class="list">${me.goals.map((g, i) => `<li><span class="idx">${i + 1}</span><div class="grow"><p class="t">${esc(g)}</p></div>
-        ${i > 0 ? `<button type="button" class="btn ghost" aria-label="上移：${esc(g)}" data-action="goal-up" data-scope="me" data-i="${i}">上移</button>` : ''}
-        <button type="button" class="btn ghost" aria-label="删除目标：${esc(g)}" data-action="rm-tag" data-scope="me" data-key="goals" data-i="${i}">删除</button></li>`).join('')}</ul>` : '<p class="empty">还没有目标。没有目标，它就不知道什么事值得交给你。</p>'}
-      <form class="add" data-form="tag" data-scope="me" data-key="goals"><input name="t" aria-label="添加一个目标" placeholder="添加一个目标，例如“副业：做内容，积累流量”" autocomplete="off" required maxlength="80"><button class="btn ghost" type="submit">添加</button></form>
-      <h2 class="section-h">能投入的</h2>
-      <div class="fields">
-        <label class="field">每周能投入的时间<span class="in"><input type="number" min="1" max="80" value="${Number(me.hours)}" data-change="num" data-scope="me" data-key="hours">小时</span></label>
-        <label class="field">每月愿意花的钱<span class="in">¥<input type="number" min="0" step="50" value="${Number(me.budget)}" data-change="num" data-scope="me" data-key="budget"></span></label>
-      </div>
-      <h2 class="section-h">你有的</h2>
-      ${chipsHTML(me.have, 'have', '添加一项技能或资源', 'me')}
-      <h2 class="section-h">不做的</h2>
-      ${chipsHTML(me.wont, 'wont', '添加一条底线', 'me')}
-      <h2 class="section-h">它从你的拍板里学到的</h2>
-      <p class="section-sub">这些是它的推断。不对就撤掉，它不会再按这条筛。</p>
-      ${me.learned.length ? `<ul class="list">${me.learned.map((l, i) => `<li class="${l.off ? 'off' : ''}"><div class="grow"><p class="t">${esc(l.t)}</p><p class="d">${esc(l.e)}</p></div>
-        <button type="button" class="btn ghost" data-action="learned" data-i="${i}">${l.off ? '恢复' : '不对'}</button></li>`).join('')}</ul>` : '<p class="empty">还没有。等你拍过十来次板，它会把看出来的偏好写在这里，由你确认或撤掉。现在它已经会在写卡时参考你最近的拍板和理由。</p>'}
-      <h2 class="section-h">它什么时候找你</h2>
-      <p class="section-sub">每天到这个时间它先开口，推一条消息给你，点开就是当天的卡。没有够格的事就不推。</p>
-      <div class="fields">
-        <label class="field">每天推送的时间<span class="in"><input type="time" value="${esc(me.pushTime)}" data-change="time" data-scope="me" data-key="pushTime"></span></label>
-        <div class="field">推送到哪<span class="in" style="font-size:14px">${p.channels.length ? esc(p.channels.map((c) => c.name).join('、')) : '还没配置通道'}</span></div>
-      </div>
-      <p class="note">${p.channels.length ? '' : '现在走微信：把 Server酱的 SendKey 或企业微信群机器人地址放进项目的 .secrets/push.env，重启后生效，步骤见 README。'}最近一次：${lastPush}</p>
-      ${p.channels.length ? '<div class="row"><button type="button" class="btn ghost" data-action="push-test">发一条测试消息</button></div>' : ''}
-      <div class="row"><a class="btn ghost" href="#/start" style="display:inline-flex;align-items:center;text-decoration:none">重新走一遍建档</a></div>`;
-  }
-
-  const providerOf = (id) => ui.llm?.providers.find((p) => p.id === id);
-  const connectionOf = (id) => ui.llm?.connections.find((c) => c.id === id);
-
-  function newConnection(mode, providerId) {
-    const provider = providerOf(providerId || (mode === 'subscription' ? 'openai' : 'deepseek'));
-    ui.llmForm = { name: '', mode, providerId: provider.id, baseUrl: provider.baseUrl, cliCommand: '', apiKey: '', translateModel: '', siftModel: '' };
-    ui.llmTest = '';
-    ui.showKey = false;
-    render();
-    $('#connection-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  function configView() {
-    if (!ui.llm) return `<header class="head"><p class="eyebrow">我</p><h1 class="lead">配置</h1></header>${meTabs('config')}<p class="empty">正在读取模型连接…</p><button class="btn ghost" data-action="llm-reload">重新读取</button>`;
-    const l = ui.llm;
-    const active = connectionOf(l.activeConnectionId);
-    return `<header class="head"><p class="eyebrow">我 / 配置</p><h1 class="lead">模型你来选，卡交给它写。</h1><p class="sub">连接你已有的订阅，或带上自己的密钥。</p></header>
-      ${meTabs('config')}
-      <section class="model-current" aria-label="当前使用的模型">
-        <div class="model-current-top"><span class="eyebrow">写卡的模型</span><span class="connection-status ${active ? 'selected' : ''}"><i></i>${active ? '已启用' : '待连接'}</span></div>
-        <h2>${active ? esc(active.name) : '接上模型，它才开始写卡。'}</h2>
-        <p>${active ? `${esc(providerOf(active.providerId)?.name)} · ${active.mode === 'subscription' ? '你的订阅' : '你的 API 密钥'}${active.mode === 'subscription' ? ' · 本机连接' : ''}` : '它会先把刷到的信息归并成变化，再对照你的档案，写成每天最多三张卡。'}</p>
-        ${active ? `<div class="model-jobs"><div><span>01 / 归并信息</span><strong>${esc(active.siftModel || '订阅默认模型')}</strong></div><div><span>02 / 写决策卡</span><strong>${esc(active.translateModel || '订阅默认模型')}</strong></div></div><div class="row"><button class="text-action" data-action="llm-edit" data-id="${esc(active.id)}">修改连接</button><button class="text-action muted" data-action="llm-pause" ${ui.busy ? 'disabled' : ''}>暂停使用</button></div>` : ''}
-      </section>
-      <div class="section-heading"><h2 class="section-h">两种接入，选你方便的</h2><span class="small-note">额度与费用都在你的账户</span></div>
-      <div class="access-ways">
-        <button class="access-way ${ui.llmForm?.mode === 'subscription' ? 'on' : ''}" data-action="llm-new" data-mode="subscription" ${ui.busy ? 'disabled' : ''}><span class="way-number">01 / 订阅连接</span><b>用我已有的订阅 <span aria-hidden="true">↗</span></b><span>ChatGPT / Codex、Claude。<br>通过本机已登录的工具连接。</span><em>使用你的订阅额度</em></button>
-        <button class="access-way ${ui.llmForm?.mode === 'byok' ? 'on' : ''}" data-action="llm-new" data-mode="byok" ${ui.busy ? 'disabled' : ''}><span class="way-number">02 / 自带密钥 · BYOK</span><b>用我自己的 API Key <span aria-hidden="true">↗</span></b><span>选择服务商，填写密钥和模型。<br>也支持自定义兼容接口。</span><em>由服务商按用量计费</em></button>
-      </div>
-      ${ui.llmForm ? llmFormHTML() : ''}
-      <div class="section-heading"><h2 class="section-h">我的连接 <span class="count">${l.connections.length}</span></h2><span class="small-note">保存多条，随时切换</span></div>
-      ${l.connections.length ? `<ul class="connection-list">${l.connections.map((c) => {
-        const p = providerOf(c.providerId);
-        const using = c.id === l.activeConnectionId;
-        return `<li><div class="connection-row"><span class="provider-mark" aria-hidden="true">${esc(p?.mark)}</span><div class="grow"><p class="connection-title">${esc(c.name)} ${using ? '<span class="kind current-tag">使用中</span>' : ''}</p><p class="connection-detail">${esc(p?.name)} · ${c.mode === 'subscription' ? '订阅 / 本机' : 'BYOK'} · ${esc(c.translateModel || '订阅默认模型')}</p></div></div><div class="connection-actions"><button class="text-action" data-action="llm-edit" data-id="${esc(c.id)}" ${ui.busy ? 'disabled' : ''}>编辑</button>${using ? '' : `<button class="text-action" data-action="llm-use" data-id="${esc(c.id)}" ${ui.busy ? 'disabled' : ''}>使用这条</button><button class="text-action muted" data-action="llm-delete" data-id="${esc(c.id)}" ${ui.busy ? 'disabled' : ''}>${ui.deletingConnection === c.id ? '确认删除' : '删除'}</button>`}</div></li>`;
-      }).join('')}</ul>` : '<div class="connections-empty"><span class="empty-seal" aria-hidden="true">连</span><p>还没有连接</p><span>从上面选一种方式，把你常用的模型接过来。</span></div>'}
-      <footer class="model-footnote"><p>拍板负责筛信息、写决策卡，不提供模型或售卖额度。</p><p>订阅额度由服务商管理；密钥保存在运行拍板的机器上，保存后不再回显。暂停或额度用完时，不会自动切换到付费连接。</p></footer>`;
-  }
-
-  function llmFormHTML() {
-    const d = ui.llmForm;
-    const subscription = d.mode === 'subscription';
-    const provider = providerOf(d.providerId);
-    const adapter = ui.llm.subscriptionAdapters.find((a) => a.providerId === d.providerId);
-    const saved = connectionOf(d.id);
-    const hasKey = saved?.hasKey && saved.providerId === d.providerId && saved.baseUrl === d.baseUrl;
-    const field = (key, label, placeholder, required = false, type = 'text') => `<label class="model-field" for="model-${key}"><span>${label}${required ? ' <span class="accent">*</span>' : ''}</span><input id="model-${key}" name="${key}" type="${type}" value="${esc(d[key])}" placeholder="${esc(placeholder)}" data-input="llm" data-key="${key}" autocomplete="off" spellcheck="false" ${required ? 'required' : ''} maxlength="${key === 'apiKey' ? '4000' : key === 'name' ? '60' : '1000'}"></label>`;
-    const providers = ui.llm.providers.filter((p) => !subscription || ui.llm.subscriptionAdapters.some((a) => a.providerId === p.id));
-    return `<section class="connection-editor" id="connection-editor"><form data-form="model" id="model-form">
-      <div class="editor-heading"><div><p class="eyebrow">${d.id ? '编辑连接' : '添加连接'}</p><h2>${subscription ? '连接你的订阅' : '带上自己的密钥'}</h2></div><button class="icon-button" type="button" data-action="llm-cancel" aria-label="关闭连接编辑器" ${ui.busy ? 'disabled' : ''}>${icon('close')}</button></div>
-      <fieldset ${ui.busy ? 'disabled' : ''}><legend class="sr">连接信息</legend>
-      <div class="model-field"><span>服务商</span><div class="provider-options">${providers.map((p) => `<button type="button" data-action="llm-provider" data-id="${p.id}" aria-pressed="${d.providerId === p.id}">${esc(subscription ? ui.llm.subscriptionAdapters.find((a) => a.providerId === p.id).name : p.name)}</button>`).join('')}</div></div>
-      ${subscription ? `<div class="subscription-note"><strong>在运行拍板的这台机器上登录</strong><p>${esc(adapter.description)}</p><ol><li>安装 ${d.providerId === 'openai' ? 'Codex CLI' : 'Claude Code'}，<a href="${esc(adapter.docsUrl)}" target="_blank" rel="noopener noreferrer">查看官方说明 ↗</a></li><li>在终端运行 <code>${esc(adapter.login)}</code>，用你的订阅账户登录。</li><li>回到这里测试连接，再保存使用。</li></ol><p class="small-note">当前为本机个人实验接入，尚未接入网页官方授权，也不代表已获托管产品供模授权。订阅剩余额度请在服务商处查看。</p></div>` : ''}
-      ${field('name', '连接名称', `例如：我的 ${subscription ? adapter.name + ' 订阅' : provider.name + ' 密钥'}`)}
-      ${subscription ? '' : field('baseUrl', '接口地址 · Base URL', 'https://…/v1', true, 'url') + `<div class="key-field">${field('apiKey', 'API 密钥', hasKey ? '已保存，留空保留原密钥' : '粘贴你自己的 API Key', !hasKey, ui.showKey ? 'text' : 'password')}<button type="button" class="text-action" data-action="llm-key">${ui.showKey ? '隐藏密钥' : '显示密钥'}</button></div>`}
-      <div class="model-field-pair">${field('translateModel', '写卡用的模型', subscription ? '留空使用订阅默认模型' : '填写服务商控制台中的模型名', !subscription)}${field('siftModel', '归并用的模型', '留空则与写卡相同')}</div>
-      <p class="small-note">归并处理的信息较多，可以选成本更低的模型。测试与重试也会消耗你的额度。</p>
-      ${subscription ? `<details class="model-advanced"><summary>高级设置</summary>${field('cliCommand', '本机工具路径', adapter.command + '（或可执行文件的完整路径）')}</details>` : ''}
-      </fieldset>
-      ${ui.llmTest ? `<div class="connection-result ${ui.llmTestOk ? 'ok' : ''}" role="status">${esc(ui.llmTest)}</div>` : ''}
-      <div class="editor-actions"><button type="button" class="btn ghost" data-action="llm-test" ${ui.busy ? 'disabled' : ''}>${ui.busy === 'llm-test' ? '<span class="spin"></span>正在测试' : '测试连接'}</button><div class="row"><button type="submit" class="btn ghost" value="save" ${ui.busy ? 'disabled' : ''}>仅保存</button><button type="submit" class="btn" value="use" ${ui.busy ? 'disabled' : ''}>${ui.busy === 'llm-save' ? '正在保存…' : '保存并使用'}</button></div></div>
-      <p class="small-note">${subscription ? '拍板不读取或保存你的订阅登录凭据。只接受订阅账户登录，不回退到 API 计费。' : '密钥只用于你指定的服务商与地址；切换服务商或地址后需重新填写。'}</p>
-      </form></section>`;
-  }
-
-  async function loadLlm() {
-    try { ui.llm = await api('GET', '/api/model-config'); } catch (err) { toast(err.message); }
-    if (route() === 'me/config') render();
-  }
-
-  async function saveLlm(use) {
-    if (ui.busy || !ui.llmForm || !$('#model-form')?.reportValidity()) return;
-    const draft = { ...ui.llmForm };
-    ui.busy = 'llm-save';
-    render();
-    try {
-      let out = await api('PUT', '/api/model-config/connections', draft);
-      ui.llm = out;
-      S = out.state;
-      ui.llmForm = null;
-      ui.llmTest = '';
-      if (use) {
-        out = await api('PUT', '/api/model-config/active', { id: out.savedId });
-        ui.llm = out;
-        S = out.state;
-      }
-      toast(use ? '已保存，下一次写卡使用这条连接' : '连接已保存');
-    } catch (err) {
-      ui.llmTest = err.message;
-      ui.llmTestOk = false;
-      toast(err.message);
-    } finally { ui.busy = ''; render(); }
-  }
-
-  async function testLlm() {
-    if (ui.busy || !ui.llmForm || !$('#model-form')?.reportValidity()) return;
-    const draft = { ...ui.llmForm };
-    ui.busy = 'llm-test';
-    ui.llmTest = '';
-    render();
-    try {
-      const out = await api('POST', '/api/model-config/test', draft);
-      ui.llmTestOk = out.ok;
-      ui.llmTest = out.ok ? `连接测试通过（${(out.ms / 1000).toFixed(1)} 秒）。${draft.id ? '修改后请保存生效。' : '保存后就能使用。'}` : out.checks.filter((c) => !c.ok).map((c) => `${c.purpose}：${c.error}`).join('；');
-    } catch (err) { ui.llmTestOk = false; ui.llmTest = err.message; }
-    finally { ui.busy = ''; render(); }
-  }
-
-  async function useConnection(id) {
-    if (ui.busy) return;
-    ui.busy = 'llm-use';
-    render();
-    try {
-      const out = await api('PUT', '/api/model-config/active', { id });
-      ui.llm = out;
-      S = out.state;
-      toast(id ? '已切换，下一次写卡使用这条连接' : '已暂停写卡，连接仍然保留');
-    } catch (err) { toast(err.message); }
-    finally { ui.busy = ''; render(); }
-  }
-
-  // ---------- 建档 ----------
-
-  const HINTS = {
-    goals: ['副业：做内容，积累流量', '本职：找到讲得出去的产品方向', '作品：做出一个属于自己的作品', '收入：做一个能收钱的小产品'],
-    have: ['会用 AI 写代码', '懂产品', '会剪视频', '有一批读者或粉丝', '有一台闲置电脑'],
-    wont: ['不露脸', '不碰需要牌照的事', '不做要先垫钱囤货的事', '不影响本职工作'],
-  };
-
-  function startDraft() {
-    if (!ui.start) {
-      const p = S.profile;
-      ui.start = { goals: [...p.goals], hours: p.hours || '', budget: p.budget || '', have: [...p.have], wont: [...p.wont], pushTime: p.pushTime };
-    }
-    return ui.start;
-  }
-
-  function startView() {
-    const d = startDraft();
-    const hints = (key) => `<div class="hints"><span>比如：</span>${HINTS[key].filter((h) => !d[key].includes(h)).map((h) => `<button type="button" class="chip" data-action="hint" data-key="${key}" data-t="${esc(h)}">${esc(h)}</button>`).join('')}</div>`;
-    const ready = d.goals.length && Number(d.hours) > 0;
-    return `<header class="head"><p class="eyebrow">第一次使用</p><h1 class="lead">先让它认识你。</h1>
-      <p class="sub">它靠这份档案，把“别人做了什么”写成“你可以做什么”。五项，两三分钟。之后随时能在「我」里改。</p></header>
-      ${S.profile.fromSeed ? '<p class="note">下面是它根据你之前聊过的内容起草的。不对的地方直接改，空着的补上，再确认。</p>' : ''}
-      ${S.llm.live ? `<section class="step"><h2>不想一项项填？</h2><p>贴一段关于你自己的话，自我介绍、简历片段、聊天记录都行。它整理成草稿，你再改。</p>
-        <form data-form="draft"><label class="sr" for="draft-text">关于你自己的一段话</label><textarea id="draft-text" name="text" placeholder="例如：我在一家硬件公司做产品，想用业余时间做点内容……" maxlength="6000">${esc(ui.draftText)}</textarea>
-        <div class="row" style="margin-top:10px"><button class="btn ghost" type="submit" ${ui.busy === 'draft' ? 'disabled' : ''}>${ui.busy === 'draft' ? '<span class="spin"></span>正在整理' : '让它起草'}</button></div></form>
-        ${ui.questions.length ? `<p>它还想知道：${ui.questions.map(esc).join('；')}</p>` : ''}</section>` : ''}
-
-      <section class="step"><h2><span class="no">1</span>你现在最想要什么？</h2><p>最多三个，排在前面的优先。写成“类别：具体方向”，它会在每张卡上标明对应哪一个。</p>
-        ${d.goals.map((g, i) => `<div class="goal-row"><span class="idx">${i + 1}</span><span class="grow">${esc(g)}</span>
-          ${i > 0 ? `<button type="button" class="btn ghost" aria-label="上移：${esc(g)}" data-action="goal-up" data-scope="start" data-i="${i}">上移</button>` : ''}
-          <button type="button" class="btn ghost" aria-label="删除：${esc(g)}" data-action="rm-tag" data-scope="start" data-key="goals" data-i="${i}">删除</button></div>`).join('')}
-        ${d.goals.length < 3 ? `<form class="add" data-form="tag" data-scope="start" data-key="goals"><input name="t" aria-label="添加一个目标" placeholder="添加一个目标" autocomplete="off" required maxlength="80"><button class="btn ghost" type="submit">添加</button></form>${hints('goals')}` : ''}
-      </section>
-
-      <section class="step"><h2><span class="no">2</span>你能投入多少？</h2><p>它给的每个试做方案，都不会超过这个数。照实填，填多了卡就不准。</p>
-        <div class="fields">
-          <label class="field">每周能投入的时间<span class="in"><input type="number" min="1" max="80" value="${esc(d.hours)}" placeholder="6" data-change="num" data-scope="start" data-key="hours">小时</span></label>
-          <label class="field">每月愿意花的钱<span class="in">¥<input type="number" min="0" step="50" value="${esc(d.budget)}" placeholder="300" data-change="num" data-scope="start" data-key="budget"></span></label>
+  if (m.type === 'drop') {
+    root.innerHTML = `
+      <div class="backdrop" data-action="close-modal-backdrop">
+        <div class="modal narrow" role="dialog" aria-modal="true" aria-label="丢给小念">
+          <div class="modal-head"><strong>丢给小念</strong><button class="btn ghost sm" type="button" data-action="close-modal">关闭</button></div>
+          <form id="drop-form" data-action="submit-drop">
+            <div class="modal-body">
+              <p class="muted" style="font-size:13px;">${esc(COPY.dropGuide)}</p>
+              <textarea class="input" name="text" rows="4" placeholder="贴一个链接（需公开 HTTP/HTTPS），或者记下一句一闪而过的念头…" required></textarea>
+              <label style="display:flex;gap:8px;align-items:center;font-size:13.5px;">
+                <input type="radio" name="dest" value="daily" checked> 放入明天早上自动筛选优先评估
+              </label>
+              <label style="display:flex;gap:8px;align-items:center;font-size:13.5px;">
+                <input type="radio" name="dest" value="wish"> 直接放进「跟进 → 在等」替我守着条件
+              </label>
+            </div>
+            <div class="modal-foot">
+              <button class="btn ghost" type="button" data-action="close-modal">取消</button>
+              <button class="btn primary" type="submit">丢进去</button>
+            </div>
+          </form>
         </div>
-      </section>
-
-      <section class="step"><h2><span class="no">3</span>你手上有什么？</h2><p>技能、设备、账号、人脉都算。它用这些来回答“为什么是你”。</p>
-        ${chipsHTML(d.have, 'have', '添加一项技能或资源', 'start')}${hints('have')}
-      </section>
-
-      <section class="step"><h2><span class="no">4</span>什么事不做？</h2><p>你的底线。碰到这些，它直接略过，不会拿来问你。可以先空着。</p>
-        ${chipsHTML(d.wont, 'wont', '添加一条底线', 'start')}${hints('wont')}
-      </section>
-
-      <section class="step"><h2><span class="no">5</span>它每天什么时候找你？</h2><p>到这个时间它先开口。没有够格的事，就不打扰你。</p>
-        <div class="fields"><label class="field">每天推送的时间<span class="in"><input type="time" value="${esc(d.pushTime)}" data-change="time" data-scope="start" data-key="pushTime"></span></label></div>
-      </section>
-
-      <div class="cta">
-        <button type="button" class="btn" data-action="start-done" ${ready && ui.busy !== 'start' ? '' : 'disabled'}>${ui.busy === 'start' ? '<span class="spin"></span>正在保存' : '就这样，开始替我刷'}</button>
-        <p>${ready ? '还有一项它会自己补：从你的拍板里学到的偏好。那一项不用填，用着用着就有了。' : '至少要有一个目标，并且填上每周能投入的小时数。'}</p>
-      </div>`;
+      </div>
+    `;
+    return;
   }
 
-  // ---------- 渲染与路由 ----------
-
-  const VIEWS = { today: todayView, follow: followView, signals: signalsView, me: meView, 'me/config': configView, start: startView };
-  const route = () => {
-    const r = location.hash.replace(/^#\/?/, '');
-    if (S && !S.profile.confirmed && r !== 'start') return 'start';
-    return VIEWS[r] ? r : 'today';
-  };
-
-  function render() {
-    if (!S) return;
-    const r = route();
-    const left = leftCount() + S.trying.filter((t) => t.due).length;
-    $('#nav').innerHTML = NAV.map(([k, label]) => `<a href="#/${k}" ${(k === r || k === 'me' && r.startsWith('me/')) ? 'aria-current="page"' : ''}>${icon(k)}<span>${label}</span>${k === 'today' && left ? `<span class="badge" aria-label="${left} 件等你">${left}</span>` : ''}</a>`).join('');
-    $('#view').classList.toggle('config-col', r === 'me/config');
-    $('#view').innerHTML = VIEWS[r]();
-    document.title = r === 'start' ? '建档 · 拍板' : `${NAV.find(([k]) => k === r.split('/')[0])[1]} · 拍板`;
-    ui.fresh = null;
+  if (m.type === 'due') {
+    const d = getDueTrials(state).find((x) => x.id === m.id);
+    if (!d) { root.innerHTML = ''; return; }
+    root.innerHTML = renderDueModal(d);
+    return;
   }
 
-  let toastTimer;
-  function toast(msg) {
-    const el = $('#toast');
-    el.textContent = msg;
-    el.classList.add('on');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('on'), 3200);
+  if (m.type === 'launch') {
+    const card = findLaunchSourceCard(m.cardId);
+    const tab = m.tab || ui.launchTab || 'prompt';
+    const exportData = ui.launchData && ui.launchData.id === m.cardId ? ui.launchData : null;
+    const filename = exportData?.filename || slugifyFilename(card.title, card.serial);
+    const markdown = exportData?.markdown || buildPromptMarkdown(card);
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const shareUrl = tab === 'share' ? renderShareCardDataUrl({ kind: 'plan', data: card, isDark }) : '';
+    const pngBase = filename.replace(/\.md$/, '') || 'nian-plan';
+    const isExistingTrial = m.isTrial || (state.follow?.trials || []).some((t) => t.id === card.id || t.cardId === card.id);
+
+    root.innerHTML = `
+      <div class="backdrop" data-action="close-modal-backdrop">
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="开工指令">
+          <div class="modal-head">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              ${COPY.rocketIcon}
+              <strong>开工指令</strong>
+              <span class="faint" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(exportData?.title || card.title)}</span>
+            </div>
+            <button class="btn ghost sm" type="button" data-action="close-modal">关闭</button>
+          </div>
+          <div class="modal-body">
+            <div class="tabs" role="tablist" style="width:fit-content;">
+              <button type="button" class="tab ${tab === 'prompt' ? 'active' : ''}" data-action="select-launch-tab" data-tab="prompt">开工指令（${esc(filename)}）</button>
+              <button type="button" class="tab ${tab === 'share' ? 'active' : ''}" data-action="select-launch-tab" data-tab="share">分享长图</button>
+            </div>
+
+            ${tab === 'share' ? `
+              <div class="share-preview">
+                <img src="${shareUrl}" alt="方案分享长图预览">
+                <a class="btn primary sm" href="${shareUrl}" download="${esc(pngBase)}-plan.png">保存分享长图 PNG</a>
+              </div>
+            ` : `
+              <div>
+                <div class="card-top" style="margin-bottom:8px;">
+                  <span class="faint" style="font-size:12px;">${ui.launchLoading ? '正在从后端生成最新步骤…' : '统一格式，可直接丢给任意 AI 工具或代码助手开干'}</span>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button class="btn sm" type="button" data-action="copy-launch">一键复制指令</button>
+                    <button class="btn sm" type="button" data-action="download-launch">下载 ${esc(filename)}</button>
+                  </div>
+                </div>
+                <pre class="code-preview">${esc(markdown)}</pre>
+              </div>
+            `}
+          </div>
+          <div class="modal-foot">
+            ${isExistingTrial ? `
+              <button class="btn primary" type="button" data-action="close-modal">完成</button>
+            ` : `
+              <button class="btn ghost" type="button" data-action="close-modal">先放着</button>
+              <button class="btn primary" type="button" data-action="confirm-launch" data-id="${esc(card.id)}">开始试做（放入在试）</button>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+    return;
   }
 
-  // ---------- 动作 ----------
+  if (m.type === 'share') {
+    const f = state.follow || {};
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    let title = '分享长图';
+    let downloadName = 'nian-share.png';
+    let data = null;
 
-  const saveProfile = (patch, msg) => act('PUT', '/api/profile', patch, msg);
+    if (m.kind === 'work') {
+      const work = (f.works || []).find((w) => w.ledgerId === m.id || w.id === m.id);
+      if (!work) { root.innerHTML = ''; return; }
+      title = `作品卡片 · ${work.serial || ''}`;
+      downloadName = `${slugifyFilename(work.title, work.serial).replace(/\.md$/, '')}-work.png`;
+      data = { ...work, date: formatAt(work.date) };
+    } else if (m.kind === 'badge') {
+      const badge = (f.achievements || []).find((b) => b.id === m.id);
+      if (!badge) { root.innerHTML = ''; return; }
+      title = `成就勋章 · ${badge.name}`;
+      downloadName = `nian-badge-${badge.id}.png`;
+      data = { ...badge, unlockedAt: formatAt(badge.unlockedAt) };
+    } else {
+      title = '个人战绩长图';
+      downloadName = 'nian-summary.png';
+      data = { stats: f.stats || {}, works: f.works || [], badges: f.achievements || [] };
+    }
 
-  /** 档案里的列表：建档页改草稿，「我」页直接保存。 */
-  function editList(scope, key, fn, msg) {
-    if (scope === 'start') {
-      fn(startDraft()[key]);
-      render();
+    const shareUrl = renderShareCardDataUrl({ kind: m.kind || 'summary', data, isDark });
+    root.innerHTML = `
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+          <div class="modal-head">
+            <strong>${esc(title)}</strong>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="modal-body">
+            <div class="share-preview">
+              <img src="${shareUrl}" alt="${esc(title)}">
+              <a class="btn primary sm" href="${shareUrl}" download="${esc(downloadName)}">保存分享长图 PNG</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (m.type === 'follow-detail') {
+    root.innerHTML = renderFollowDetailModal(state, m, ui);
+    return;
+  }
+
+  if (m.type === 'badge-detail') {
+    root.innerHTML = renderBadgeModal(state, m.id);
+    return;
+  }
+
+  if (m.type === 'wish') {
+    root.innerHTML = `
+      <div class="backdrop" data-action="close-modal-backdrop">
+        <div class="modal narrow" role="dialog" aria-modal="true" aria-label="种一个念头">
+          <div class="modal-head"><strong>+ 种一个念头</strong><button class="btn ghost sm" type="button" data-action="close-modal">关闭</button></div>
+          <form data-action="submit-wish">
+            <div class="modal-body">
+              <p class="muted" style="font-size:13px;">现在做不了没关系，写清楚缺哪块积木，小念替你盯着世界直到条件齐备。</p>
+              <div><label class="faint" style="font-size:12px;">念头 / 梦想</label><input class="input" name="title" placeholder="例如：用本地模型做自己的数字分身播客" required></div>
+              <div><label class="faint" style="font-size:12px;">目前已经就绪的积木（可选）</label><input class="input" name="ready" placeholder="例如：脚本流程已跑通"></div>
+              <div><label class="faint" style="font-size:12px;">还在等的关键积木</label><input class="input" name="missing" placeholder="例如：中文情感合成自然度过关且本地可跑" required></div>
+            </div>
+            <div class="modal-foot">
+              <button class="btn ghost" type="button" data-action="close-modal">取消</button>
+              <button class="btn primary" type="submit">种进「在等」</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (m.type === 'me-dim-detail') {
+    const meta = COPY.dimensions.find((d) => d.id === m.dimId);
+    const dim = (state.me?.dimensions || []).find((d) => d.id === m.dimId);
+    if (!meta || !dim) { root.innerHTML = ''; return; }
+
+    const groups = [];
+    (dim.timeline || []).forEach((item) => {
+      const label = item.dateLabel || formatAt(item.createdAt) || '今天';
+      let g = groups.find((x) => x.date === label);
+      if (!g) { g = { date: label, items: [] }; groups.push(g); }
+      g.items.push(item);
+    });
+
+    root.innerHTML = `
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal me-detail-modal" role="dialog" aria-modal="true" aria-label="${esc(meta.name)}">
+          <div class="me-detail-head">
+            <div class="me-detail-title-wrap">
+              <svg class="me-dim-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${meta.icon}</svg>
+              <strong class="me-detail-title">${esc(meta.name)}</strong>
+            </div>
+            <div class="me-detail-tools">
+              ${!m.editing ? `<button type="button" class="btn sm" data-action="continue-me-chat" data-dim="${esc(dim.id)}">继续聊聊</button>` : ''}
+              <div class="me-menu-wrap">
+                <button type="button" class="icon-circle-btn" data-action="toggle-dim-menu" aria-label="更多操作">···</button>
+                ${m.menuOpen ? `
+                  <div class="me-dropdown" role="menu">
+                    <button type="button" role="menuitem" data-action="edit-dim-manual">${m.editing ? '取消手动编辑' : '手动编辑内容'}</button>
+                    <button type="button" role="menuitem" class="danger-item" data-action="reset-dim" data-dim="${esc(dim.id)}">清空并重新聊</button>
+                  </div>
+                ` : ''}
+              </div>
+              <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+            </div>
+          </div>
+
+          <div class="me-detail-body">
+            ${m.editing ? `
+              <form class="me-manual-form" data-action="save-dim-manual" data-dim="${esc(dim.id)}">
+                <div>
+                  <label class="me-detail-k" for="dim-edit-about">关于你</label>
+                  <textarea id="dim-edit-about" class="input" name="about" rows="3">${esc(dim.about || '')}</textarea>
+                </div>
+                <div>
+                  <label class="me-detail-k" for="dim-edit-goals">目标（每行一条，可留空）</label>
+                  <textarea id="dim-edit-goals" class="input" name="goals" rows="3" placeholder="暂未设定具体目标可留空">${esc((dim.goals || []).join('\n'))}</textarea>
+                </div>
+                <div>
+                  <label class="me-detail-k" for="dim-edit-summary">列表 1 行摘要</label>
+                  <input id="dim-edit-summary" class="input" name="summary" value="${esc(dim.summary || '')}" required>
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:8px;">
+                  <button type="button" class="btn ghost sm" data-action="cancel-dim-manual">取消</button>
+                  <button type="submit" class="btn primary sm">保存修改</button>
+                </div>
+              </form>
+            ` : `
+              <section class="me-detail-sec">
+                <h3 class="me-detail-k">关于你</h3>
+                <p class="me-detail-text">${esc(dim.about || '聊过之后，这里会记录小念对你的了解。')}</p>
+              </section>
+
+              <section class="me-detail-sec">
+                <h3 class="me-detail-k">目标</h3>
+                ${dim.goals?.length ? `
+                  <ul class="me-detail-goals">
+                    ${dim.goals.map((g) => `<li>${esc(g)}</li>`).join('')}
+                  </ul>
+                ` : '<p class="me-detail-empty">暂未设定具体目标，小念会先按上面对你的了解替你留心机会。</p>'}
+              </section>
+
+              <section class="me-detail-sec">
+                <h3 class="me-detail-k">动态</h3>
+                ${groups.length ? groups.map((g) => `
+                  <div class="me-tl-group">
+                    <div class="me-tl-date">${esc(g.date)}</div>
+                    ${g.items.map((it) => `
+                      <div class="me-tl-row">
+                        <span class="me-tl-mark ${it.kind === 'auto' ? 'is-auto' : ''}" aria-hidden="true">${it.kind === 'auto' ? '○' : '✓'}</span>
+                        <div class="me-tl-content">
+                          <div class="me-tl-title">
+                            <span>${esc(it.title)}</span>
+                            ${it.revocable ? `<button type="button" class="me-revoke-btn" data-action="revoke-dim-timeline" data-dim="${esc(dim.id)}" data-tid="${esc(it.id)}">不对</button>` : ''}
+                          </div>
+                          ${it.detail ? `<div class="me-tl-desc">${esc(it.detail)}</div>` : ''}
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                `).join('') : '<p class="me-detail-empty">暂无记录</p>'}
+              </section>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (m.type === 'me-cond-edit') {
+    const key = m.condKey;
+    const meta = COPY.conditionMeta.find((c) => c.key === key) || COPY.conditionMeta[0];
+    const cond = state.me?.conditions || { invest: { hoursPerWeek: 6, budgetPerMonth: 300 }, have: [], wont: [], limits: [] };
+    root.innerHTML = `
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal narrow me-cond-modal" role="dialog" aria-modal="true" aria-label="${esc(meta.label)}">
+          <div class="me-detail-head">
+            <div>
+              <strong class="me-detail-title">${esc(meta.label)}</strong>
+              <div class="faint" style="font-size:12px;margin-top:2px;">${esc(meta.hint)}</div>
+            </div>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="me-detail-body">
+            ${key === 'invest' ? `
+              <form class="me-manual-form" data-action="save-cond-invest">
+                <div>
+                  <label class="me-detail-k" for="cond-hours">每周能腾出的时间（小时）</label>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <input id="cond-hours" class="input" type="number" min="1" max="80" step="0.5" name="hours" value="${Number(cond.invest?.hoursPerWeek ?? 6)}" required>
+                    <button type="button" class="capsule" data-action="preset-invest" data-hours="4">4h</button>
+                    <button type="button" class="capsule" data-action="preset-invest" data-hours="8">8h</button>
+                    <button type="button" class="capsule" data-action="preset-invest" data-hours="14">14h</button>
+                  </div>
+                </div>
+                <div>
+                  <label class="me-detail-k" for="cond-budget">每月愿意投入的预算（¥）</label>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    <input id="cond-budget" class="input" type="number" min="0" step="50" name="budget" value="${Number(cond.invest?.budgetPerMonth ?? 300)}" required>
+                    <button type="button" class="capsule" data-action="preset-invest" data-budget="200">¥200</button>
+                    <button type="button" class="capsule" data-action="preset-invest" data-budget="500">¥500</button>
+                    <button type="button" class="capsule" data-action="preset-invest" data-budget="1200">¥1200</button>
+                  </div>
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+                  <button type="button" class="btn ghost sm" data-action="close-modal">取消</button>
+                  <button type="submit" class="btn primary sm">保存</button>
+                </div>
+              </form>
+            ` : `
+              <div class="me-cond-items">
+                ${(cond[key] || []).length ? (cond[key] || []).map((item, idx) => `
+                  <div class="me-cond-item-row">
+                    <div>
+                      <span>${esc(item.text)}</span>
+                      ${item.fromAuto ? '<span class="me-auto-tag">小念归纳</span>' : ''}
+                    </div>
+                    <button type="button" class="me-rm-btn" data-action="rm-cond-item" data-key="${esc(key)}" data-idx="${idx}" aria-label="移除">×</button>
+                  </div>
+                `).join('') : '<p class="me-detail-empty">还没有写条目，在下面加一条就行。</p>'}
+              </div>
+              <form class="refine-form" data-action="add-cond-item" data-key="${esc(key)}">
+                <input class="input" name="val" placeholder="${key === 'have' ? '例如：熟悉 Python、有 500 个行业群友…' : key === 'wont' ? '例如：不露脸拍口播、不做纯套壳…' : '例如：工作日晚上没整块时间…'}" required>
+                <button type="submit" class="btn primary sm">加上</button>
+              </form>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  if (m.type === 'sig-shift-detail') {
+    const s = ui.signalsData.shiftCache[m.shiftId]
+      || (ui.signalsData.shifts || []).find((x) => x.id === m.shiftId)
+      || (ui.signalsData.emerging || []).find((x) => x.id === m.shiftId);
+    if (!s && !ui.shiftLoading) { root.innerHTML = ''; return; }
+    if (!s && ui.shiftLoading) {
+      root.innerHTML = `
+        <div class="backdrop light" data-action="close-modal-backdrop">
+          <div class="modal sig-detail-modal" role="dialog" aria-modal="true" aria-label="变化详情">
+            <div class="me-detail-head"><strong>读取变化详情…</strong><button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button></div>
+            <div class="me-detail-body"><p class="faint">正在加载依据…</p></div>
+          </div>
+        </div>
+      `;
       return;
     }
-    const next = [...S.profile[key]];
-    fn(next);
-    saveProfile({ [key]: next }, msg);
+    const kindMeta = COPY.signalKinds.find((k) => k.id === s.kind);
+    const isCard = s.fate === 'card' && s.cardId;
+    const todayDay = state.today?.day || state.day;
+    const isTodayCard = isCard && (state.today?.cards || []).some((c) => c.id === s.cardId);
+    root.innerHTML = `
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal sig-detail-modal" role="dialog" aria-modal="true" aria-label="${esc(s.title)}">
+          <div class="me-detail-head">
+            <div class="sig-modal-k">
+              <span class="sig-modal-kind">${esc(s.kind || '变化')}</span>
+              ${kindMeta?.sub ? `<span class="faint">· ${esc(kindMeta.sub)}</span>` : ''}
+            </div>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="me-detail-body">
+            <h2 class="sig-modal-title">${esc(s.title)}</h2>
+
+            <section class="me-detail-sec">
+              <h3 class="me-detail-k">什么变得可能了</h3>
+              <p class="me-detail-text">${esc(s.contrast || s.shift || '')}</p>
+            </section>
+
+            ${s.recipe?.tools?.length ? `
+              <section class="me-detail-sec">
+                <div class="sig-modal-sec-head">
+                  <h3 class="me-detail-k">用到的东西</h3>
+                  <span class="faint mono" style="font-size:12px;">${esc(s.recipe.effort || '—')} · ${esc(s.recipe.cost || '—')}</span>
+                </div>
+                <div class="sig-recipe-list">
+                  ${s.recipe.tools.map((t) => `
+                    <div class="sig-recipe-row">
+                      <span class="sig-recipe-name">${esc(t.name)}</span>
+                      <span class="sig-recipe-role">${esc(t.role)}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </section>
+            ` : ''}
+
+            <section class="me-detail-sec">
+              <h3 class="me-detail-k">原始依据（${(s.evidence || []).length} 条）</h3>
+              <div class="sig-ev-list">
+                ${(s.evidence || []).length ? (s.evidence || []).map((ev) => `
+                  <a class="sig-ev-row" href="${esc(safeUrl(ev.url))}" target="_blank" rel="noopener noreferrer">
+                    <span class="sig-ev-src">${esc(ev.source || ev.from || '来源')}</span>
+                    <span class="sig-ev-title">${esc(ev.title)}</span>
+                    <span class="sig-ev-when">${esc(formatAt(ev.at))} ↗</span>
+                  </a>
+                `).join('') : `<div class="faint" style="font-size:13px;">${ui.shiftLoading ? '正在读取依据…' : '暂无关联条目'}</div>`}
+              </div>
+            </section>
+
+            <div class="sig-modal-foot">
+              ${isCard ? `
+                <div class="sig-modal-fate">已写成推荐卡：<strong>${esc(s.cardTitle || '已推卡')}</strong></div>
+                <button type="button" class="btn primary sm" data-action="open-card-from-signal" data-id="${esc(s.cardId)}" data-today="${isTodayCard || s.day === todayDay ? '1' : '0'}">去看这张卡 →</button>
+              ` : `
+                <div class="sig-modal-fate faint">${esc(s.reason || '未写入本次推荐卡')}</div>
+                <button type="button" class="btn sm ${s.prioritized ? 'primary' : ''}" data-action="prioritize-shift" data-id="${esc(s.id)}">
+                  ${s.prioritized ? '已标记为明日优先 ✓' : '这条我想看，明天优先'}
+                </button>
+              `}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
   }
 
-  async function runNow() {
-    ui.busy = 'run';
-    render();
-    await act('POST', '/api/run');
-    ui.busy = '';
-    ui.sig.items = null;
-    ui.sig.shifts = null;
-    render();
+  if (m.type === 'sig-emerging-detail') {
+    const e = (ui.signalsData.emerging || []).find((x) => x.id === m.emergingId);
+    if (!e) { root.innerHTML = ''; return; }
+    const sentToWait = Boolean(e.sentToWaitId);
+    const evList = e.evidence || [];
+    root.innerHTML = `
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal sig-detail-modal" role="dialog" aria-modal="true" aria-label="${esc(e.title)}">
+          <div class="me-detail-head">
+            <div class="sig-modal-k">
+              <span class="sig-modal-kind">预告</span>
+              <span class="faint">· 观察第 ${e.daysSeen || 1} 天</span>
+            </div>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="me-detail-body">
+            <h2 class="sig-modal-title">${esc(e.title)}</h2>
+            ${(e.contrast || e.shift) ? `<p class="me-detail-text">${esc(e.contrast || e.shift)}</p>` : ''}
+
+            <div class="sig-em-gap-box">
+              <div class="me-detail-k">还缺的关键拼图</div>
+              <p>${esc(e.missingEvidence || '还缺实测样本或关键能力解锁')}</p>
+            </div>
+
+            <section class="me-detail-sec">
+              <h3 class="me-detail-k">已攒到的零星线索（${evList.length} 条）</h3>
+              <div class="sig-ev-list">
+                ${evList.length ? evList.map((cl) => `
+                  <a class="sig-ev-row" href="${esc(safeUrl(cl.url))}" target="_blank" rel="noopener noreferrer">
+                    <span class="sig-ev-src">${esc(cl.source || cl.from || '来源')}</span>
+                    <span class="sig-ev-title">${esc(cl.title)}</span>
+                    <span class="sig-ev-when">${esc(formatAt(cl.at))} ↗</span>
+                  </a>
+                `).join('') : '<div class="faint" style="font-size:13px;">暂未关联原始条目</div>'}
+              </div>
+            </section>
+
+            <div class="sig-modal-foot">
+              <div class="sig-modal-fate faint">信号页只负责发现，长期盯守交给「跟进 · 在等」</div>
+              ${sentToWait ? `
+                <button type="button" class="btn sm" data-action="go-follow-waits">已放入「跟进 · 在等」→</button>
+              ` : `
+                <button type="button" class="btn primary sm" data-action="promote-emerging" data-id="${esc(e.id)}">替我盯着这个 → 放进「在等」</button>
+              `}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
   }
 
-  function handoffText(it) {
-    const me = S.profile;
-    return [
-      `我想用一个 ${it.total} 天的小试验验证这件事：${it.title}`,
-      '',
-      '步骤：',
-      ...it.steps.map((s, i) => `${i + 1}. ${s.t}${s.done ? '（已完成）' : ''}`),
-      '',
-      `算成立的标准：${it.pass}`,
-      `止损线：${it.stop}`,
-      '',
-      `我的情况：每周能投入 ${me.hours} 小时，每月预算 ¥${me.budget}。已有：${me.have.join('、') || '（未填）'}。不做：${me.wont.join('、') || '（未填）'}。`,
-      '',
-      '请从还没完成的第一步开始带我做：先问清你需要我提供什么，再给出这一步的具体产出。不要扩大范围。',
-    ].join('\n');
+  if (m.type === 'sig-card-preview') {
+    const c = (ui.signalsData.cards || []).find((x) => x.id === m.cardId);
+    if (!c) { root.innerHTML = ''; return; }
+    const dec = cardDecision(c);
+    root.innerHTML = `
+      <div class="backdrop light" data-action="close-modal-backdrop">
+        <div class="modal narrow sig-detail-modal" role="dialog" aria-modal="true" aria-label="${esc(c.title)}">
+          <div class="me-detail-head">
+            <div class="sig-modal-k">
+              <span class="sig-modal-kind">${esc(c.day)}</span>
+              <span class="faint">· ${esc(c.goal || '推荐卡')}</span>
+            </div>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="me-detail-body">
+            <h2 class="sig-modal-title">${esc(c.title)}</h2>
+            <p class="me-detail-text">小念当时建议：<strong>${esc(COPY.decisionLabel[c.suggest] || c.suggest)}</strong>（${esc(c.cost)}）— ${esc(c.suggestWhy)}</p>
+            <div class="sig-modal-foot">
+              <span class="sig-modal-fate">你的拍板：<strong>${esc(dec ? (COPY.decisionLabel[dec] || dec) : '尚未拍板')}</strong></span>
+              <button type="button" class="btn sm" data-action="go-follow-ledger">去「跟进」看记录 →</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
   }
 
-  const actions = {
-    toggle(d) { ui.open[d.id] = !ui.open[d.id]; render(); },
-    async decide(d) {
-      ui.fresh = d.id;
-      await act('POST', `/api/cards/${d.id}/decide`, { v: d.v });
-      document.getElementById(`card-${d.id}`)?.focus({ preventScroll: true });
-    },
-    async undo(d) {
-      await act('POST', `/api/cards/${d.id}/undo`);
-      document.getElementById(`card-${d.id}`)?.focus({ preventScroll: true });
-    },
-    reason(d) { act('POST', `/api/cards/${d.id}/reason`, { reason: d.r }); },
-    ask(d) { ui.asking[d.id] = true; render(); },
-    result(d) { act('POST', `/api/trials/${d.id}/result`, { r: d.r }, d.r === 'go' ? '记下了：成了' : '记下了：停掉'); },
-    async handoff(d) {
-      const it = S.trying.find((x) => x.id === d.id);
-      try {
-        await navigator.clipboard.writeText(handoffText(it));
-        toast('开工说明已复制，贴给你常用的 AI 工具就能开始');
-      } catch {
-        toast('没能复制到剪贴板，请检查浏览器权限');
+  if (m.type === 'settings') {
+    const st = ui.settingsTab || 'appearance';
+    root.innerHTML = `
+      <div class="backdrop" data-action="close-modal-backdrop">
+        <div class="modal wide" role="dialog" aria-modal="true" aria-label="设置">
+          <div class="modal-head">
+            <strong>设置</strong>
+            <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+          </div>
+          <div class="settings-layout">
+            <div class="settings-menu">
+              ${[
+                ['appearance', '外观与时间'],
+                ['models', '模型连接'],
+                ['sources', '信号源'],
+                ['push', '推送通知'],
+                ['data', '数据与隐私'],
+              ].map(([id, label]) => `
+                <button type="button" class="settings-tab ${st === id ? 'active' : ''}" data-action="settings-tab" data-tab="${id}">${label}</button>
+              `).join('')}
+            </div>
+            <div class="settings-pane">${renderSettingsPane(st)}</div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+}
+
+function renderSettingsPane(tab) {
+  const s = state.settings || createEmptyState().settings;
+
+  if (tab === 'appearance') {
+    return `
+      <div>
+        <h3 style="margin-bottom:10px;">外观与主题</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+          ${[['light', '暖白亮色'], ['dark', '深邃暗色'], ['system', '跟随系统']].map(([v, label]) => `
+            <button type="button" class="btn sm ${s.theme === v ? 'primary' : ''}" data-action="set-theme" data-val="${v}">${label}</button>
+          `).join('')}
+        </div>
+        <div class="faint" style="font-size:12px;margin-bottom:6px;">强调色</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${[
+            ['amber', '琥珀金', '#B8862D'],
+            ['ink', '曜石黑', '#18181B'],
+            ['teal', '远山青', '#0F766E'],
+            ['indigo', '靛蓝', '#4338CA'],
+          ].map(([v, label, hex]) => `
+            <button type="button" class="btn sm ${s.accent === v ? 'primary' : ''}" data-action="set-accent" data-val="${v}">
+              <span class="accent-swatch" style="background:${hex};" aria-hidden="true"></span>
+              <span>${label}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+      <div>
+        <h3 style="margin-bottom:8px;">晨间主动开口时间</h3>
+        <input type="time" class="input" style="width:160px;" value="${esc(s.pushTime || '08:00')}" data-action="set-push-time">
+        <p class="faint" style="font-size:12.5px;margin-top:6px;">每天会在推送前 40 分钟安静完成抓取与筛选。</p>
+      </div>
+    `;
+  }
+
+  if (tab === 'sources') {
+    const sources = state.sources || state.signals?.sources || [];
+    return `
+      <div>
+        <div class="card-top" style="margin-bottom:8px;">
+          <h3>信号源管理</h3>
+          <span class="faint" style="font-size:12.5px;">每天会自动抓取并筛选，单个源异常不影响其余</span>
+        </div>
+        <form class="refine-form" style="margin-bottom:12px;" data-action="add-source">
+          <input class="input" name="src" placeholder="添加公开 RSS/Atom 链接或关键词" required>
+          <button class="btn primary sm" type="submit">添加</button>
+        </form>
+        <div style="display:grid;gap:8px;">
+          ${sources.map((src) => {
+            const ratioText = src.ratio != null ? `${src.ratio}%` : '—';
+            const dotClass = !src.on ? 'off' : src.error ? 'warn' : 'ok';
+            return `
+              <div class="row-item">
+                <div style="flex:1;min-width:220px;">
+                  <div class="card-badges">
+                    <span class="sig-health-dot ${dotClass}" aria-hidden="true"></span>
+                    <strong>${esc(src.name)}</strong>
+                    <span class="faint" style="font-size:12px;">${esc(src.kind)}</span>
+                  </div>
+                  <div class="muted mono" style="font-size:12px;margin-top:3px;">近 7 天抓取 ${src.scanned || 0} → 进卡 ${src.picked || 0}（产出比 ${ratioText}）</div>
+                  ${src.error ? `<div class="faint" style="font-size:12px;color:var(--danger);margin-top:2px;">最近异常：${esc(src.error)}</div>` : src.desc ? `<div class="faint" style="font-size:12px;margin-top:2px;">${esc(src.desc)}</div>` : ''}
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <button class="btn sm" type="button" data-action="toggle-source" data-id="${esc(src.id)}">${src.on ? '停用' : '启用'}</button>
+                  ${!src.builtin ? `<button class="btn ghost sm" type="button" data-action="delete-source" data-id="${esc(src.id)}">删除</button>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  if (tab === 'models') {
+    const cfg = ui.modelConfig;
+    const conns = cfg?.connections || [];
+    const activeId = cfg?.activeConnectionId || null;
+    const providers = cfg?.providers || [];
+    const subs = cfg?.subscriptionAdapters || [];
+    const draft = ui.modelDraft || { id: '', name: '', target: 'byok:deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', translateModel: '', siftModel: '', refineModel: '', learnModel: '', hasKey: false };
+    const { mode, providerId } = parseTarget(draft.target);
+    const activeSub = mode === 'subscription' ? subs.find((sub) => sub.providerId === providerId) : null;
+    const isEditing = Boolean(draft.id);
+
+    return `
+      <div>
+        <div class="card-top" style="margin-bottom:10px;">
+          <h3>模型连接（本机订阅与自有密钥）</h3>
+          <span class="faint" style="font-size:12.5px;">只走你自己的连接，平台不代管额度</span>
+        </div>
+        ${ui.modelConfigLoading ? '<p class="faint">正在读取模型连接配置…</p>' : `
+          <div style="display:grid;gap:10px;">
+            ${conns.length ? conns.map((c) => {
+              const isActive = c.id === activeId;
+              const isSub = c.mode === 'subscription';
+              const modelLabel = isSub ? (c.translateModel || '使用本机订阅默认模型') : (c.translateModel || '—');
+              return `
+                <div class="model-conn-card ${isActive ? 'active' : ''}">
+                  <div class="model-conn-head">
+                    <div>
+                      <strong>${esc(c.name || c.providerId)}</strong>
+                      <span class="pill ${isActive ? 'live' : ''}" style="margin-left:6px;">${isActive ? '当前使用中' : '未启用'}</span>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      ${isActive
+                        ? `<button class="btn sm" type="button" data-action="pause-conn">暂停</button>`
+                        : `<button class="btn primary sm" type="button" data-action="activate-conn" data-id="${esc(c.id)}">使用这条</button>`}
+                      ${c.id !== 'legacy' ? `<button class="btn sm" type="button" data-action="edit-conn" data-id="${esc(c.id)}">编辑</button>` : ''}
+                      ${!isActive && c.id !== 'legacy' ? `
+                        <button class="btn danger sm" type="button" data-action="del-conn" data-id="${esc(c.id)}">
+                          ${ui.deleteArmedConnId === c.id ? '确认删除？' : '删除'}
+                        </button>
+                      ` : ''}
+                    </div>
+                  </div>
+                  <div class="faint mono" style="font-size:12px;">
+                    ${isSub ? '本机订阅' : 'API 密钥'} · 写卡：${esc(modelLabel)} · 归并：${esc(c.siftModel || '跟随写卡')} · 改一改：${esc(c.refineModel || '跟随写卡')} · 归纳：${esc(c.learnModel || '跟随写卡')}
+                  </div>
+                  ${c.test ? `<div class="faint" style="font-size:12px;">上次测试：${c.test.ok ? '通过' : esc(c.test.error || '失败')}</div>` : ''}
+                </div>
+              `;
+            }).join('') : '<div class="faint" style="font-size:13px;">还没有保存模型连接，在下面新建一条吧。</div>'}
+          </div>
+        `}
+      </div>
+
+      <form id="model-conn-form" class="panel" style="padding:14px;display:grid;gap:10px;" data-action="save-conn">
+        <div class="card-top">
+          <strong>${isEditing ? `编辑连接：${esc(draft.name)}` : '新增 / 测试模型连接'}</strong>
+          ${isEditing ? '<button type="button" class="btn ghost sm" data-action="reset-conn-form">改为新建</button>' : ''}
+        </div>
+        <input type="hidden" name="id" value="${esc(draft.id || '')}">
+        <div class="settings-form-grid">
+          <input class="input" name="name" placeholder="连接名称（如：本机 Claude / DeepSeek）" value="${esc(draft.name || '')}" required>
+          <select class="input" name="target" data-action="conn-target-change">
+            ${subs.map((sub) => `
+              <option value="sub:${esc(sub.providerId)}" ${draft.target === `sub:${sub.providerId}` ? 'selected' : ''}>本机订阅：${esc(sub.name)}</option>
+            `).join('')}
+            ${providers.map((p) => `
+              <option value="byok:${esc(p.id)}" ${draft.target === `byok:${p.id}` ? 'selected' : ''}>自有密钥：${esc(p.name)}</option>
+            `).join('')}
+          </select>
+        </div>
+
+        ${activeSub ? `
+          <div class="faint" style="font-size:12.5px;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface-2);">
+            ${esc(activeSub.description)} 登录命令：<code>${esc(activeSub.login)}</code>
+          </div>
+        ` : `
+          <div class="settings-form-grid">
+            <input class="input" name="baseUrl" placeholder="接口地址（如 https://api.deepseek.com/v1）" value="${esc(draft.baseUrl || '')}">
+            <input class="input" type="password" name="apiKey" value="${esc(draft.apiKey || '')}" placeholder="${isEditing && draft.hasKey ? '已保存密钥，留空保持不变' : 'API Key（只写不读）'}">
+          </div>
+        `}
+
+        <div class="settings-form-grid">
+          <input class="input" name="translateModel" placeholder="${mode === 'subscription' ? '写卡模型（留空用订阅默认）' : '写卡模型（必填）'}" value="${esc(draft.translateModel || '')}" ${mode === 'byok' ? 'required' : ''}>
+          <input class="input" name="siftModel" placeholder="归并模型（留空跟随写卡）" value="${esc(draft.siftModel || '')}">
+          <input class="input" name="refineModel" placeholder="改一改模型（留空跟随写卡）" value="${esc(draft.refineModel || '')}">
+          <input class="input" name="learnModel" placeholder="归纳模型（留空跟随写卡）" value="${esc(draft.learnModel || '')}">
+        </div>
+
+        ${ui.modelTestResult ? `
+          <div class="state-banner ${ui.modelTestResult.ok ? '' : 'warn'}">
+            <div>
+              <div><strong>${ui.modelTestResult.ok ? `连通性测试通过（${ui.modelTestResult.ms || 0}ms）` : '测试未通过'}</strong></div>
+              ${(ui.modelTestResult.checks || []).map((ck) => `
+                <div style="font-size:12px;">${esc(ck.purpose)}（${esc(ck.model)}）：${ck.ok ? '通过' : esc(ck.error || '失败')}</div>
+              `).join('')}
+              ${ui.modelTestResult.error ? `<div style="font-size:12px;">${esc(ui.modelTestResult.error)}</div>` : ''}
+            </div>
+          </div>
+        ` : ''}
+
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button class="btn sm" type="button" data-action="test-conn-draft" ${ui.modelTesting ? 'disabled' : ''}>${ui.modelTesting ? '测试中…' : '测试连接'}</button>
+          <button class="btn primary sm" type="submit">保存连接</button>
+        </div>
+      </form>
+    `;
+  }
+
+  if (tab === 'push') {
+    const ch = s.pushChannels || {};
+    const logs = s.pushLogs || [];
+    return `
+      <form style="display:grid;gap:12px;" data-action="save-push-settings">
+        <div class="card-top">
+          <h3>微信与推送通知</h3>
+          <span class="faint" style="font-size:12px;">仅当今日有新卡、叫醒或到期试做时才会发送</span>
+        </div>
+
+        <div class="push-channel-card">
+          <div class="card-top">
+            <strong>Server酱 SendKey</strong>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span class="pill ${ch.serverchanConfigured ? 'live' : ''}">${ch.serverchanConfigured ? `已配置 (${esc(ch.serverchanMask)})` : '未配置'}</span>
+              ${ch.serverchanConfigured ? '<button type="button" class="btn ghost sm" data-action="clear-push-channel" data-channel="serverchan">清除</button>' : ''}
+            </div>
+          </div>
+          <input class="input" type="password" name="serverchanKey" placeholder="${ch.serverchanConfigured ? '已保存，留空保持不变；填写新值将覆盖' : '填写 SCT... SendKey（只写不读）'}">
+        </div>
+
+        <div class="push-channel-card">
+          <div class="card-top">
+            <strong>企业微信群机器人 Webhook</strong>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span class="pill ${ch.wecomConfigured ? 'live' : ''}">${ch.wecomConfigured ? '已配置' : '未配置'}</span>
+              ${ch.wecomConfigured ? '<button type="button" class="btn ghost sm" data-action="clear-push-channel" data-channel="wecom">清除</button>' : ''}
+            </div>
+          </div>
+          <input class="input" type="password" name="wecomWebhook" placeholder="${ch.wecomConfigured ? '已保存，留空保持不变；填写新 HTTPS Webhook 将覆盖' : 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...' }">
+        </div>
+
+        <div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
+          <label style="display:flex;gap:8px;align-items:center;font-size:13px;">
+            <span>推送时间</span>
+            <input type="time" class="input" name="pushTime" style="width:140px;" value="${esc(s.pushTime || '08:00')}">
+          </label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn sm" type="button" data-action="send-test-push">发送测试消息</button>
+            <button class="btn primary sm" type="submit">保存推送设置</button>
+          </div>
+        </div>
+      </form>
+
+      <div>
+        <h4 style="margin-bottom:8px;">最近推 / 未推日志</h4>
+        ${logs.length ? logs.map((l) => `
+          <div class="row-item">
+            <div><span class="mono faint" style="margin-right:8px;">${esc(l.day)}</span><span>${esc(l.detail || (l.ok ? '推送成功' : l.error || '未推送'))}</span></div>
+          </div>
+        `).join('') : '<div class="faint" style="font-size:13px;">暂无推送记录。</div>'}
+      </div>
+    `;
+  }
+
+  return `
+    <div>
+      <h3 style="margin-bottom:6px;">数据主权与本地访问范围</h3>
+      <p class="muted" style="font-size:13.5px;margin-bottom:12px;">全部档案、跟进记录、定稿方案与对话记录均存在你的本机 SQLite 与 0600 凭据文件中；导出文件自动剥离全部 API Key、推送密钥与带鉴权链接。</p>
+      <p class="faint" style="font-size:12.5px;margin-bottom:14px;">当前服务仅绑定本机回环地址（127.0.0.1），暂不开放手机或公网远程访问。</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn primary sm" type="button" data-action="export-state-json">导出全部数据（JSON）</button>
+      </div>
+    </div>
+  `;
+}
+
+function signalsQueryKey() {
+  return [ui.signalTab, ui.funnelRange, ui.shiftFilter, ui.fateFilter, ui.itemQuery].join('|');
+}
+
+async function ensureSignalsLoaded(force = false) {
+  const key = signalsQueryKey();
+  const sd = ui.signalsData;
+  if (!force && sd.key === key) return;
+  sd.key = key;
+  sd.loading = true;
+  render();
+
+  const range = ui.funnelRange || 'today';
+  try {
+    if (ui.signalTab === 'items') {
+      const res = await client.getSignalItems({
+        range,
+        ...(ui.fateFilter && ui.fateFilter !== 'all' ? { fate: ui.fateFilter } : {}),
+        ...(ui.itemQuery?.trim() ? { q: ui.itemQuery.trim() } : {}),
+        limit: 40,
+        offset: 0,
+      });
+      if (sd.key === key) {
+        sd.items = res.items || [];
+        sd.itemsTotal = Number(res.total || sd.items.length);
       }
-    },
-    'drop-wait'(d) { act('POST', `/api/waits/${d.id}/drop`, {}, '放掉了，已记进对账'); },
-    reopen(d) { act('POST', `/api/ledger/${d.id}/reopen`, {}, '记下了，下次写卡时重新考虑'); },
-    run() { runNow(); },
+    } else if (ui.signalTab === 'shifts') {
+      const res = await client.getSignalShifts({
+        range,
+        stage: 'formed',
+        ...(ui.shiftFilter && ui.shiftFilter !== 'all' ? { kind: ui.shiftFilter } : {}),
+      });
+      if (sd.key === key) {
+        sd.shifts = res.shifts || [];
+        sd.shifts.forEach((sh) => { sd.shiftCache[sh.id] = sh; });
+      }
+    } else if (ui.signalTab === 'emerging') {
+      const res = await client.getSignalShifts({ range, stage: 'emerging' });
+      if (sd.key === key) sd.emerging = res.shifts || [];
+    } else if (ui.signalTab === 'cards') {
+      const res = await client.getSignalCards({ range });
+      if (sd.key === key) sd.cards = res.cards || [];
+    }
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (sd.key === key) sd.loading = false;
+    render();
+  }
+}
 
-    'sig-range'(d) { ui.sig.range = Number(d.range); ui.sig.items = null; ui.sig.shifts = null; render(); loadSignals(); },
-    'sig-view'(d) { ui.sig.tab = d.tab; ui.sig.fate = d.fate || ''; ui.sig.items = null; ui.sig.shifts = d.tab === 'shifts' ? ui.sig.shifts : null; render(); loadSignals(); },
-    async 'shift-items'(d) {
-      const g = ui.sig;
-      g.openShift[d.id] = !g.openShift[d.id];
+function invalidateSignalsAndLoad() {
+  ui.signalsData.key = '';
+  ensureSignalsLoaded(true);
+}
+
+async function openMeDimChat(dimId) {
+  ui.modal = null;
+  ui.busyMeChat = true;
+  ui.meChat = { mode: 'dimension', dimId, round: 0, savedRound: -1, messages: [], draft: null };
+  render();
+  try {
+    const res = await client.sendMeDialog({ mode: 'dimension', dimId });
+    ui.meChat = res.session;
+    if (res.me) state.me = res.me;
+  } catch (err) {
+    toast(err.message);
+    ui.meChat = null;
+  } finally {
+    ui.busyMeChat = false;
+    render();
+  }
+}
+
+async function openConditionsChat() {
+  ui.modal = null;
+  ui.busyMeChat = true;
+  ui.meChat = { mode: 'conditions', round: 0, savedRound: -1, messages: [], draft: null };
+  render();
+  try {
+    const res = await client.sendMeDialog({ mode: 'conditions' });
+    ui.meChat = res.session;
+    if (res.me) state.me = res.me;
+  } catch (err) {
+    toast(err.message);
+    ui.meChat = null;
+  } finally {
+    ui.busyMeChat = false;
+    render();
+  }
+}
+
+async function advanceMeChat(userText) {
+  const chat = ui.meChat;
+  if (!chat || !userText || ui.busyMeChat) return;
+  const optimisticMsg = { role: 'user', content: userText };
+  chat.messages = [...(chat.messages || []), optimisticMsg];
+  ui.busyMeChat = true;
+  render();
+  try {
+    const res = await client.sendMeDialog({
+      mode: chat.mode,
+      ...(chat.dimId ? { dimId: chat.dimId } : {}),
+      ...(chat.id ? { sessionId: chat.id } : {}),
+      message: userText,
+    });
+    ui.meChat = res.session;
+    if (res.me) state.me = res.me;
+  } catch (err) {
+    toast(err.message);
+    chat.messages = chat.messages.slice(0, -1);
+  } finally {
+    ui.busyMeChat = false;
+    render();
+  }
+}
+
+function clearTodayAutoAdvance() {
+  if (todayAdvanceTimer) {
+    clearTimeout(todayAdvanceTimer);
+    todayAdvanceTimer = null;
+  }
+}
+
+function scheduleTodayAutoAdvance(decidedId) {
+  clearTodayAutoAdvance();
+  todayAdvanceTimer = setTimeout(() => {
+    todayAdvanceTimer = null;
+    if (ui.route !== 'today' || ui.modal || ui.todayRefineId) return;
+    const d = getTodayDeck(state);
+    const cur = Math.max(0, Math.min(ui.todayIndex || 0, Math.max(0, d.slides.length - 1)));
+    const curSlide = d.slides[cur];
+    if (!curSlide || curSlide.type !== 'card' || curSlide.card.id !== decidedId || !cardDecision(curSlide.card)) return;
+    let nextIdx = d.slides.findIndex((s, i) => i > cur && s.type === 'card' && !cardDecision(s.card) && !(s.card.slot === 'wild' && ui.wildSkipped));
+    if (nextIdx < 0) nextIdx = d.slides.findIndex((s, i) => i < cur && s.type === 'card' && !cardDecision(s.card) && !(s.card.slot === 'wild' && ui.wildSkipped));
+    if (nextIdx < 0) nextIdx = d.slides.findIndex((s) => s.type === 'closing');
+    if (nextIdx >= 0 && nextIdx !== cur) {
+      ui.todayDir = nextIdx > cur ? 'next' : 'prev';
+      ui.todayIndex = nextIdx;
       render();
-      if (g.openShift[d.id] && !g.shiftItems[d.id]) {
+    }
+  }, 900);
+}
+
+function stepTodaySlide(delta) {
+  clearTodayAutoAdvance();
+  const deck = getTodayDeck(state);
+  const maxIdx = Math.max(0, deck.slides.length - 1);
+  const cur = Math.max(0, Math.min(ui.todayIndex || 0, maxIdx));
+  const next = Math.max(0, Math.min(cur + delta, maxIdx));
+  if (next === cur) return;
+  ui.todayIndex = next;
+  ui.todayDir = delta > 0 ? 'next' : 'prev';
+  ui.freshStampId = null;
+  render();
+}
+
+function render() {
+  applyTheme();
+  renderNav();
+  const route = ui.route || 'today';
+  const shell = document.getElementById('shell');
+  const view = document.getElementById('view');
+  const chatPane = document.getElementById('chat-pane');
+
+  const isToday = route === 'today';
+  const isMe = route === 'me';
+  const isSig = route === 'signals';
+
+  if (!state.bootstrapped) {
+    shell.classList.remove('chat-open', 'is-me-route', 'is-sig-route');
+    view.innerHTML = '<div class="today-page"><p class="muted">正在打开小念…</p></div>';
+    chatPane.innerHTML = '';
+    return;
+  }
+
+  let flashTargetId = null;
+  if (isToday && ui.jumpCardId) {
+    flashTargetId = ui.jumpCardId;
+    ui.jumpCardId = null;
+    const targetCard = (state.today?.cards || []).find((c) => c.id === flashTargetId);
+    if (targetCard?.slot === 'wild') {
+      ui.wildForceOpen = true;
+      ui.wildSkipped = false;
+    }
+    const deck = getTodayDeck(state);
+    const idx = deck.slides.findIndex((s) => s.type === 'card' && s.card.id === flashTargetId);
+    if (idx >= 0) {
+      ui.todayIndex = idx;
+      ui.todayDir = null;
+    }
+  }
+
+  const chatOpen = state.profileReady && ((isMe && Boolean(ui.meChat)) || (isToday && Boolean(ui.todayRefineId)));
+  shell.classList.toggle('is-me-route', isMe);
+  shell.classList.toggle('is-sig-route', isSig);
+  shell.classList.toggle('chat-open', chatOpen);
+  view.classList.toggle('me-stage', isMe);
+  view.classList.toggle('sig-stage', isSig);
+
+  if (isToday) view.innerHTML = renderTodayView(state, ui);
+  else if (route === 'follow') view.innerHTML = renderFollowView(state, ui);
+  else if (route === 'signals') view.innerHTML = renderSignalsView(state, ui);
+  else view.innerHTML = renderMeView(state, ui);
+
+  ui.todayDir = null;
+  ui.freshStampId = null;
+
+  chatPane.innerHTML = chatOpen ? (isToday ? renderTodayRefinePane(state, ui) : renderMeChatPane(state, ui)) : '';
+  if (chatOpen) {
+    const sc = document.getElementById('chat-scroll');
+    if (sc) sc.scrollTop = sc.scrollHeight;
+  }
+
+  if (isToday && flashTargetId) {
+    const cardEl = view.querySelector(`[data-card-id="${CSS.escape(flashTargetId)}"]`);
+    if (cardEl) {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      cardEl.classList.add('card-jump-flash');
+      setTimeout(() => cardEl.classList.remove('card-jump-flash'), 1400);
+    }
+  }
+
+  renderModal();
+}
+
+function syncRouteFromHash() {
+  const h = (location.hash || '#/today').replace(/^#\//, '');
+  const valid = ['today', 'follow', 'signals', 'me'];
+  const nextRoute = valid.includes(h) ? h : 'today';
+  const prevRoute = ui.route;
+  if (nextRoute !== 'today') clearTodayAutoAdvance();
+  if (prevRoute && prevRoute !== nextRoute) {
+    ui.modal = null;
+    ui.todayRefineId = null;
+    ui.meChat = null;
+  }
+  ui.route = nextRoute;
+  if (nextRoute === 'signals' && state.bootstrapped) {
+    ensureSignalsLoaded();
+  } else {
+    render();
+  }
+}
+
+async function runRefineTurn(id, payload) {
+  if (ui.busyRefineId) return;
+  ui.busyRefineId = id;
+  render();
+  try {
+    const res = await client.refineCard(id, payload);
+    ui.refineSessions[id] = {
+      messages: res.messages || [],
+      draftPatch: res.draftPatch || null,
+      round: res.round || 0,
+    };
+    if (res.card && state.today?.cards) {
+      const idx = state.today.cards.findIndex((c) => c.id === id);
+      if (idx >= 0) state.today.cards[idx] = res.card;
+    }
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    ui.busyRefineId = null;
+    render();
+  }
+}
+
+document.addEventListener('click', async (e) => {
+  if (e.target.closest('a[href]') && !e.target.closest('[data-action]')?.matches('a')) return;
+  const el = e.target.closest('[data-action]');
+  if (!el) {
+    if (!e.target.closest('button, input, textarea, select, label')) {
+      const itemCard = e.target.closest('[data-item-card]');
+      if (itemCard && !(window.getSelection?.().toString().trim())) {
+        const itemId = itemCard.dataset.itemCard;
+        ui.openExcerpts[itemId] = !ui.openExcerpts[itemId];
+        render();
+      }
+    }
+    return;
+  }
+  const act = el.dataset.action;
+  const id = el.dataset.id;
+
+  if (act === 'close-modal-backdrop' && e.target !== el) return;
+  if (act === 'close-modal' || act === 'close-modal-backdrop') {
+    ui.modal = null;
+    ui.deleteArmedConnId = null;
+    renderModal();
+    return;
+  }
+  if (act === 'open-drop') { ui.modal = { type: 'drop' }; renderModal(); return; }
+  if (act === 'open-settings') { await openSettingsModal(); return; }
+  if (act === 'open-settings-tab') { await openSettingsModal(el.dataset.tab); return; }
+  if (act === 'open-settings-sources') { await openSettingsModal('sources'); return; }
+
+  // 首次建档步骤
+  if (act === 'ob-toggle-dim') {
+    const dim = el.dataset.dim;
+    const list = ui.onboarding.dims || [];
+    ui.onboarding.dims = list.includes(dim) ? list.filter((x) => x !== dim) : [...list, dim].slice(0, 3);
+    ui.onboarding._touched = true;
+    render();
+    return;
+  }
+  if (act === 'ob-next') {
+    ui.onboarding.step = Number(el.dataset.step) || 1;
+    ui.onboarding._touched = true;
+    render();
+    return;
+  }
+
+  // 今日运行与刷新
+  if (act === 'refresh-state') {
+    try {
+      applyServerState(await client.getState());
+      render();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (act === 'run-now') {
+    if (ui.runningNow) return;
+    ui.runningNow = true;
+    render();
+    try {
+      const next = await client.runPipeline();
+      applyServerState(next);
+      if (ui.route === 'signals') invalidateSignalsAndLoad();
+      toast('今日扫描完成');
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      ui.runningNow = false;
+      render();
+    }
+    return;
+  }
+
+  if (act === 'today-prev') { stepTodaySlide(-1); return; }
+  if (act === 'today-next') { stepTodaySlide(1); return; }
+  if (act === 'today-goto') {
+    clearTodayAutoAdvance();
+    const target = Number(el.dataset.index);
+    const cur = ui.todayIndex || 0;
+    if (!Number.isNaN(target) && target !== cur) {
+      ui.todayDir = target > cur ? 'next' : 'prev';
+      ui.todayIndex = target;
+      render();
+    }
+    return;
+  }
+
+  if (act === 'toggle-how') {
+    ui.openSections[id] = ui.openSections[id] === 'how' ? null : 'how';
+    render();
+    return;
+  }
+  if (act === 'toggle-why') {
+    ui.openSections[id] = ui.openSections[id] === 'why' ? null : 'why';
+    render();
+    return;
+  }
+  if (act === 'open-today-refine') {
+    clearTodayAutoAdvance();
+    ui.todayRefineId = id;
+    render();
+    return;
+  }
+  if (act === 'close-today-refine') {
+    ui.todayRefineId = null;
+    render();
+    return;
+  }
+  if (act === 'open-due') {
+    ui.modal = { type: 'due', id };
+    renderModal();
+    return;
+  }
+  if (act === 'skip-wild') {
+    clearTodayAutoAdvance();
+    const deck = getTodayDeck(state);
+    ui.wildForceOpen = false;
+    if (deck.coreAllDecided) {
+      ui.wildSkipped = true;
+      const closingIdx = deck.slides.findIndex((s) => s.type === 'closing');
+      ui.todayIndex = closingIdx >= 0 ? closingIdx : Math.max(0, deck.slides.length - 1);
+      ui.todayDir = 'next';
+    } else {
+      ui.todayIndex = 0;
+      ui.todayDir = 'prev';
+    }
+    render();
+    return;
+  }
+
+  if (act === 'refine-capsule') {
+    await runRefineTurn(id, { preset: el.dataset.key });
+    return;
+  }
+  if (act === 'forge-blueprint') {
+    try {
+      const hasPatch = Boolean(ui.refineSessions[id]?.draftPatch || (state.today?.cards || []).find((c) => c.id === id)?.draftPatch);
+      const res = await client.forgeCard(id, hasPatch);
+      applyServerState(res);
+      ui.todayRefineId = null;
+      ui.justForgedId = id;
+      render();
+      toast('已定稿，可以查看开工指令了');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'open-launch' || act === 'open-trial-launch') {
+    const launchKind = act === 'open-trial-launch' ? 'trial' : 'card';
+    ui.launchData = null;
+    ui.launchLoading = true;
+    ui.modal = { type: 'launch', cardId: id, launchKind, isTrial: launchKind === 'trial', tab: ui.launchTab || 'prompt' };
+    renderModal();
+    try {
+      const data = await client.getFollowExport(launchKind, id);
+      ui.launchData = { kind: launchKind, id, ...data };
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      ui.launchLoading = false;
+      if (ui.modal?.type === 'launch' && ui.modal.cardId === id) renderModal();
+    }
+    return;
+  }
+
+  if (act === 'select-launch-tab') {
+    ui.launchTab = el.dataset.tab || 'prompt';
+    if (ui.modal?.type === 'launch') {
+      ui.modal.tab = ui.launchTab;
+      renderModal();
+    }
+    return;
+  }
+
+  if (act === 'copy-launch') {
+    const m = ui.modal;
+    const card = findLaunchSourceCard(m.cardId);
+    const markdown = ui.launchData?.markdown || buildPromptMarkdown(card);
+    try {
+      await navigator.clipboard?.writeText(markdown);
+      const res = await client.recordFollowLaunch(m.launchKind || 'card', m.cardId);
+      applyServerState(res);
+      toast('已复制开工指令并记入开工记录');
+    } catch {
+      toast('请手动复制预览框内指令');
+    }
+    return;
+  }
+
+  if (act === 'download-launch') {
+    const m = ui.modal;
+    const card = findLaunchSourceCard(m.cardId);
+    const filename = ui.launchData?.filename || slugifyFilename(card.title, card.serial);
+    const markdown = ui.launchData?.markdown || buildPromptMarkdown(card);
+    downloadTextFile(filename, markdown);
+    try {
+      const res = await client.recordFollowLaunch(m.launchKind || 'card', m.cardId);
+      applyServerState(res);
+    } catch { /* ignore */ }
+    toast(`已导出 ${filename}`);
+    return;
+  }
+
+  if (act === 'confirm-launch') {
+    const m = ui.modal;
+    try {
+      let next = await client.decideCard(id, 'try');
+      try {
+        next = await client.recordFollowLaunch(m?.launchKind || 'card', id);
+      } catch { /* ignore */ }
+      applyServerState(next);
+      if (ui.todayRefineId === id) ui.todayRefineId = null;
+      ui.modal = null;
+      ui.followTab = 'trials';
+      location.hash = '#/follow';
+      syncRouteFromHash();
+      toast('已放入「跟进 → 在试」，可以按步骤推进了');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'decide') {
+    clearTodayAutoAdvance();
+    const v = el.dataset.v;
+    try {
+      const next = await client.decideCard(id, v);
+      applyServerState(next);
+      if (ui.todayRefineId === id) ui.todayRefineId = null;
+      ui.freshStampId = id;
+      render();
+      toast(v === 'try' ? '已加入「跟进 → 在试」' : v === 'wait' ? '已放入「跟进 → 在等」' : '已放过，把精力留给更值得的事');
+      scheduleTodayAutoAdvance(id);
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'undo-decide') {
+    clearTodayAutoAdvance();
+    try {
+      const next = await client.undoCard(id);
+      applyServerState(next);
+      render();
+      toast('已撤回，重新选吧');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'set-reason') {
+    clearTodayAutoAdvance();
+    try {
+      const next = await client.setCardReason(id, el.dataset.reason);
+      applyServerState(next);
+      render();
+      toast('已记下理由');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'backlog-decide') {
+    try {
+      const next = await client.decideCard(id, el.dataset.v);
+      applyServerState(next);
+      render();
+      toast('已记录拍板');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'resolve-due' || act === 'settle-trial') {
+    const r = el.dataset.r;
+    const impactInput = document.getElementById('due-impact-input');
+    const impact = r === 'go' && impactInput ? impactInput.value.trim() : '';
+    try {
+      const next = await client.setTrialResult(id, r, impact);
+      applyServerState(next);
+      if (ui.modal?.type === 'due' || (ui.modal?.type === 'follow-detail' && ui.modal.id === id)) {
+        ui.modal = null;
+      }
+      render();
+      toast(r === 'go' ? COPY.winCongrats : r === 'stop' ? COPY.stopComfort : '已延长几天，继续在「跟进」里盯着');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'follow-tab') { ui.followTab = el.dataset.tab; render(); return; }
+  if (act === 'wait-filter') { ui.waitFilter = el.dataset.filter || 'all'; render(); return; }
+  if (act === 'record-filter') { ui.recordFilter = el.dataset.filter || 'all'; render(); return; }
+  if (act === 'album-tab') { ui.albumTab = el.dataset.tab || 'badges'; ui.albumPage = 0; render(); return; }
+  if (act === 'album-page') {
+    const pageSize = window.innerWidth <= 820 ? 6 : 12;
+    const items = (ui.albumTab || 'badges') === 'works'
+      ? (state.follow?.works || [])
+      : (state.follow?.achievements || []);
+    const maxPage = Math.max(0, Math.ceil(items.length / pageSize) - 1);
+    ui.albumPage = Math.max(0, Math.min(maxPage, Number(el.dataset.page) || 0));
+    render();
+    return;
+  }
+
+  if (act === 'open-follow-detail') {
+    const kind = el.dataset.kind;
+    ui.followDetail = null;
+    ui.followDetailLoading = true;
+    ui.modal = { type: 'follow-detail', kind, id };
+    renderModal();
+    try {
+      const detail = await client.getFollowItem(kind, id);
+      ui.followDetail = { kind, id, ...detail };
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      ui.followDetailLoading = false;
+      if (ui.modal?.type === 'follow-detail' && ui.modal.id === id) renderModal();
+    }
+    return;
+  }
+
+  if (act === 'open-badge-detail') {
+    ui.modal = { type: 'badge-detail', id };
+    renderModal();
+    return;
+  }
+  if (act === 'open-share-modal') {
+    ui.modal = { type: 'share', kind: el.dataset.kind || 'summary', id: id || '' };
+    renderModal();
+    return;
+  }
+
+  // 信号页
+  if (act === 'signal-tab') { ui.signalTab = el.dataset.tab; ensureSignalsLoaded(); return; }
+  if (act === 'funnel-range') { ui.funnelRange = el.dataset.range; ensureSignalsLoaded(); return; }
+  if (act === 'shift-filter') { ui.shiftFilter = el.dataset.kind; ensureSignalsLoaded(); return; }
+  if (act === 'sig-fate-filter') { ui.fateFilter = el.dataset.fate; ensureSignalsLoaded(); return; }
+
+  if (act === 'load-more-items') {
+    const sd = ui.signalsData;
+    if (sd.loadingMore) return;
+    sd.loadingMore = true;
+    render();
+    try {
+      const res = await client.getSignalItems({
+        range: ui.funnelRange || 'today',
+        ...(ui.fateFilter && ui.fateFilter !== 'all' ? { fate: ui.fateFilter } : {}),
+        ...(ui.itemQuery?.trim() ? { q: ui.itemQuery.trim() } : {}),
+        limit: 40,
+        offset: sd.items.length,
+      });
+      sd.items = [...sd.items, ...(res.items || [])];
+      sd.itemsTotal = Number(res.total || sd.items.length);
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      sd.loadingMore = false;
+      render();
+    }
+    return;
+  }
+
+  if (act === 'toggle-item-excerpt') {
+    ui.openExcerpts[id] = !ui.openExcerpts[id];
+    render();
+    return;
+  }
+
+  if (act === 'open-shift-detail') {
+    ui.modal = { type: 'sig-shift-detail', shiftId: id };
+    ui.shiftLoading = true;
+    renderModal();
+    try {
+      const res = await client.getSignalShift(id);
+      if (res.shift) ui.signalsData.shiftCache[id] = res.shift;
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      ui.shiftLoading = false;
+      if (ui.modal?.type === 'sig-shift-detail' && ui.modal.shiftId === id) renderModal();
+    }
+    return;
+  }
+
+  if (act === 'open-emerging-detail') {
+    ui.modal = { type: 'sig-emerging-detail', emergingId: id };
+    renderModal();
+    return;
+  }
+
+  if (act === 'open-card-from-signal') {
+    const isToday = el.dataset.today === '1';
+    if (isToday) {
+      ui.modal = null;
+      ui.jumpCardId = id;
+      if (location.hash === '#/today') syncRouteFromHash();
+      else location.hash = '#/today';
+    } else {
+      if (!ui.signalsData.cards.some((x) => x.id === id)) {
         try {
-          g.shiftItems[d.id] = (await api('GET', `/api/signals/items?range=30&shift=${encodeURIComponent(d.id)}`)).items;
-        } catch (err) { toast(err.message); }
-        render();
+          const res = await client.getSignalCards({ range: ui.funnelRange || 'week' });
+          ui.signalsData.cards = res.cards || [];
+        } catch { /* ignore */ }
       }
-    },
-    async rescue(d) {
-      if (await act('POST', `/api/signals/items/${encodeURIComponent(d.id)}/rescue`, {}, '捞回来了，下一次优先处理')) loadSignals();
-    },
-    switch(d) { act('POST', `/api/sources/${d.id}/toggle`); },
-    'rm-source'(d) { act('DELETE', `/api/sources/${d.id}`, {}, '已删除'); },
+      ui.modal = { type: 'sig-card-preview', cardId: id };
+      renderModal();
+    }
+    return;
+  }
 
-    'rm-tag'(d) { editList(d.scope, d.key, (list) => list.splice(Number(d.i), 1)); },
-    'goal-up'(d) { editList(d.scope, 'goals', (list) => { const i = Number(d.i); [list[i - 1], list[i]] = [list[i], list[i - 1]]; }); },
-    hint(d) { const list = startDraft()[d.key]; if (!list.includes(d.t) && (d.key !== 'goals' || list.length < 3)) list.push(d.t); render(); },
-    learned(d) {
-      const learned = S.profile.learned.map((l, i) => (i === Number(d.i) ? { ...l, off: !l.off } : l));
-      saveProfile({ learned });
-    },
-    async 'start-done'() {
-      const d = startDraft();
-      ui.busy = 'start';
-      render();
-      const ok = await act('PUT', '/api/profile', { goals: d.goals, hours: Number(d.hours), budget: Number(d.budget) || 0, have: d.have, wont: d.wont, pushTime: d.pushTime, confirmed: true });
-      ui.busy = '';
-      if (!ok) return render();
-      ui.start = null;
-      location.hash = '#/today';
-      render();
-      // 档案建好就让它刷第一次，不用等到明天早上。
-      if (S.llm.live && !S.cards.length && S.run?.stage !== 'done') runNow();
-    },
-    'push-test'() {
-      api('POST', '/api/push/test').then((out) => toast(out.results.map((r) => `${r.name}：${r.ok ? '已发，去微信看看' : `没发成（${r.error}）`}`).join('；'))).catch((err) => toast(err.message));
-    },
-    'llm-reload'() { loadLlm(); },
-    'llm-new'(d) { if (!ui.busy) newConnection(d.mode); },
-    'llm-cancel'() { ui.llmForm = null; ui.llmTest = ''; ui.showKey = false; render(); },
-    'llm-edit'(d) {
-      const c = connectionOf(d.id);
-      ui.llmForm = { ...c, apiKey: '' };
-      ui.llmTest = ''; ui.showKey = false;
-      render(); $('#connection-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    },
-    'llm-provider'(d) {
-      const draft = ui.llmForm;
-      if (draft.providerId === d.id) return;
-      Object.assign(draft, { providerId: d.id, baseUrl: providerOf(d.id).baseUrl, apiKey: '', translateModel: '', siftModel: '', cliCommand: '' });
-      ui.llmTest = ''; ui.showKey = false; render();
-    },
-    'llm-key'() {
-      ui.showKey = !ui.showKey;
-      const input = $('#model-apiKey');
-      input.type = ui.showKey ? 'text' : 'password';
-      $('[data-action="llm-key"]').textContent = ui.showKey ? '隐藏密钥' : '显示密钥';
-    },
-    'llm-test'() { testLlm(); },
-    'llm-use'(d) { useConnection(d.id); },
-    'llm-pause'() { useConnection(null); },
-    async 'llm-delete'(d) {
-      if (ui.deletingConnection !== d.id) { ui.deletingConnection = d.id; render(); return; }
-      ui.busy = 'llm-delete'; render();
-      try { ui.llm = await api('DELETE', `/api/model-config/connections/${d.id}`); ui.deletingConnection = null; toast('连接已删除'); }
-      catch (err) { toast(err.message); }
-      finally { ui.busy = ''; render(); }
-    },
-    'open-drop'() { $('#drop').showModal(); $('#drop-text').focus(); },
-    'close-drop'() { $('#drop').close(); },
-  };
-
-  document.addEventListener('click', (e) => {
-    const el = e.target.closest('[data-action]');
-    if (!el || !actions[el.dataset.action] || el.disabled) return;
-    actions[el.dataset.action](el.dataset);
-  });
-
-  document.addEventListener('change', (e) => {
-    const d = e.target.dataset;
-    if (d.change === 'step') {
-      act('POST', `/api/trials/${d.id}/step`, { i: Number(d.i), done: e.target.checked });
-    } else if (d.change === 'num' || d.change === 'time') {
-      const value = d.change === 'num' ? Number(e.target.value) || 0 : e.target.value;
-      if (d.scope === 'start') {
-        startDraft()[d.key] = value;
-        render();
-      } else if (d.change === 'time') {
-        if (value) saveProfile({ pushTime: value }, `好，以后每天 ${pushLabel(value)} 找你`);
-      } else {
-        saveProfile({ [d.key]: value }, '已更新，下一次的卡会按新的来');
+  if (act === 'prioritize-shift') {
+    const cur = ui.signalsData.shiftCache[id] || ui.signalsData.shifts.find((x) => x.id === id);
+    try {
+      const res = await client.prioritizeShift(id, cur ? !cur.prioritized : true);
+      if (res.shift) {
+        ui.signalsData.shiftCache[id] = res.shift;
+        const idx = ui.signalsData.shifts.findIndex((x) => x.id === id);
+        if (idx >= 0) ui.signalsData.shifts[idx] = res.shift;
       }
-
-    } else if (d.change === 'sig-source') {
-      ui.sig.source = e.target.value;
-      ui.sig.items = null;
+      applyServerState(res);
       render();
-      loadSignals();
+      toast(res.shift?.prioritized ? '已记下：明天自动筛选优先评估这条' : '已取消明日优先标记');
+    } catch (err) {
+      toast(err.message);
     }
-  });
+    return;
+  }
 
-  document.addEventListener('input', (e) => {
-    if (e.target.id === 'draft-text') ui.draftText = e.target.value;
-    if (e.target.dataset.input === 'llm' && ui.llmForm) {
-      ui.llmForm[e.target.dataset.key] = e.target.value;
-      ui.llmTest = '';
-      $('.connection-result')?.remove();
-      if (e.target.dataset.key === 'baseUrl') {
-        const saved = connectionOf(ui.llmForm.id);
-        $('#model-apiKey').required = !saved?.hasKey || saved.providerId !== ui.llmForm.providerId || saved.baseUrl !== e.target.value;
-        if ($('#model-apiKey').required) $('#model-apiKey').placeholder = '地址已变化，请填写该地址的密钥';
-      }
-    }
-  });
-
-  document.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const form = e.target;
-    if (form.id === 'drop-form') {
-      const text = $('#drop-text').value.trim();
-      if (!text) return;
-      $('#drop-text').value = '';
-      $('#drop').close();
-      act('POST', '/api/drops', { text }, '收到，下一次的卡里给你结论');
-      return;
-    }
-    const kind = form.dataset.form;
-    if (kind === 'model') { saveLlm(e.submitter?.value === 'use'); return; }
-    if (kind === 'draft') {
-      ui.busy = 'draft';
+  if (act === 'promote-emerging') {
+    try {
+      const res = await client.promoteEmerging(id);
+      applyServerState(res);
+      const em = ui.signalsData.emerging.find((x) => x.id === id);
+      if (em) em.sentToWaitId = res.wait?.id || 'wait';
       render();
+      toast('已放进「跟进 → 在等」，条件齐备叫醒你');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'rescue-item') {
+    const it = ui.signalsData.items.find((x) => x.id === id);
+    try {
+      const next = await client.rescueSignalItem(id, true);
+      if (it) it.rescued = !it.rescued;
+      applyServerState(next);
+      render();
+      toast(it?.rescued ? '已捞回，下次自动筛选优先看' : '已取消捞回');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'go-follow-waits' || act === 'go-follow-ledger') {
+    ui.modal = null;
+    ui.followTab = act === 'go-follow-waits' ? 'waits' : 'ledger';
+    location.hash = '#/follow';
+    syncRouteFromHash();
+    return;
+  }
+
+  // 跟进操作
+  if (act === 'open-wish') { ui.modal = { type: 'wish' }; renderModal(); return; }
+
+  if (act === 'rm-wait-cond') {
+    const w = (ui.followDetail?.kind === 'wait' && ui.followDetail.id === id ? ui.followDetail.item : null)
+      || (state.follow?.waits || []).find((x) => x.id === id);
+    if (!w) return;
+    const idx = Number(el.dataset.idx);
+    const group = el.dataset.group === 'ready' ? 'readyItems' : 'missingItems';
+    const nextReady = [...(w.readyItems || [])];
+    const nextMissing = [...(w.missingItems || [])];
+    const targetList = group === 'readyItems' ? nextReady : nextMissing;
+    if (idx >= 0 && idx < targetList.length) {
+      targetList.splice(idx, 1);
       try {
-        const out = await api('POST', '/api/profile/draft', { text: ui.draftText });
-        const d = startDraft();
-        Object.assign(d, { goals: out.draft.goals, have: out.draft.have, wont: out.draft.wont, hours: out.draft.hours || d.hours, budget: out.draft.budget || d.budget });
-        ui.questions = out.questions || [];
-        toast('草稿整理好了，往下逐项确认');
+        const res = await client.editWait(id, { readyItems: nextReady, missingItems: nextMissing });
+        applyServerState(res);
+        if (ui.followDetail?.id === id) ui.followDetail.item = res.wait;
+        render();
       } catch (err) {
         toast(err.message);
       }
-      ui.busy = '';
-      render();
-      return;
     }
-    const input = form.querySelector('input');
-    const text = input.value.trim();
-    if (kind === 'sig-search') {
-      ui.sig.q = text;
-      ui.sig.tab = 'items';
-      if (text) ui.sig.fate = ''; // 搜索时在所有去向里找
-      ui.sig.items = null;
-      render();
-      loadSignals();
-      return;
-    }
-    if (!text) return;
-    if (kind === 'reason') act('POST', `/api/cards/${form.dataset.id}/reason`, { reason: text });
-    else if (kind === 'source') act('POST', '/api/sources', { text }, '已添加，下一次开始盯');
-    else if (kind === 'tag') editList(form.dataset.scope, form.dataset.key, (list) => { if (!list.includes(text)) list.push(text); });
-  });
-
-  function onRoute() {
-    render();
-    window.scrollTo(0, 0);
-    $('#view').focus({ preventScroll: true });
-    if (route() === 'signals') loadSignals();
-    ui.llmForm = null; ui.llmTest = ''; ui.showKey = false;
-    if (route() === 'me/config') loadLlm();
+    return;
   }
-  window.addEventListener('hashchange', onRoute);
 
-  // 页面重新回到前台时取一次最新状态：卡可能是在后台这段时间里准备好的。
-  document.addEventListener('visibilitychange', async () => {
-    if (document.visibilityState !== 'visible' || ui.busy) return;
-    try { S = await api('GET', '/api/state'); render(); } catch { /* 下次再取 */ }
-  });
+  if (act === 'drop-wait') {
+    try {
+      const next = await client.dropWait(id);
+      applyServerState(next);
+      if (ui.modal?.type === 'follow-detail' && ui.modal.id === id) ui.modal = null;
+      render();
+      toast('已放掉，不再盯着这条');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
 
-  api('GET', '/api/state').then((s) => { S = s; onRoute(); }).catch((err) => {
-    $('#view').innerHTML = `<header class="head"><h1 class="lead">打不开。</h1><p class="sub">${esc(err.message)}。确认服务已经启动，然后刷新。</p></header>`;
+  if (act === 'reopen-ledger') {
+    try {
+      const next = await client.reopenLedger(id);
+      applyServerState(next);
+      if (ui.modal?.type === 'follow-detail' && ui.modal.id === id) ui.modal = null;
+      render();
+      toast('已捡回来，放入「在试」准备验证');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  // 我页
+  if (act === 'open-me-dim') {
+    const dimId = el.dataset.dim;
+    const dim = (state.me?.dimensions || []).find((d) => d.id === dimId);
+    if (dim?.lit) {
+      ui.modal = { type: 'me-dim-detail', dimId, menuOpen: false, editing: false };
+      renderModal();
+    } else {
+      await openMeDimChat(dimId);
+    }
+    return;
+  }
+  if (act === 'continue-me-chat') { await openMeDimChat(el.dataset.dim); return; }
+  if (act === 'open-cond-chat') { await openConditionsChat(); return; }
+  if (act === 'close-me-chat') { ui.meChat = null; render(); return; }
+
+  if (act === 'me-chat-option') {
+    const chat = ui.meChat;
+    const lastAssist = [...(chat?.messages || [])].reverse().find((m) => m.role === 'assistant');
+    const opt = lastAssist?.options?.[Number(el.dataset.idx)];
+    if (opt) await advanceMeChat(opt);
+    return;
+  }
+
+  if (act === 'commit-me-chat') {
+    const chat = ui.meChat;
+    if (!chat?.draft || !chat.id) return;
+    try {
+      const res = await client.commitMeDialog({ sessionId: chat.id });
+      ui.meChat = res.session || ui.meChat;
+      applyServerState(res);
+      if (chat.mode === 'dimension' && chat.dimId) {
+        ui.justLitDimId = chat.dimId;
+        setTimeout(() => { if (ui.justLitDimId === chat.dimId) { ui.justLitDimId = null; render(); } }, 900);
+      }
+      render();
+      toast(chat.mode === 'conditions' ? '已同步更新「我的条件」' : '已写入并同步左侧档案');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'summarize-discoveries') {
+    if (ui.busySummarize) return;
+    ui.busySummarize = true;
+    render();
+    try {
+      const res = await client.summarizeDiscoveries();
+      applyServerState(res);
+      if (!res.proposals?.length) toast('最近还没有足够多的新反馈可以归纳');
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      ui.busySummarize = false;
+      render();
+    }
+    return;
+  }
+
+  if (act === 'confirm-discovery' || act === 'dismiss-discovery') {
+    const action = act === 'confirm-discovery' ? 'confirm' : 'dismiss';
+    try {
+      const res = await client.resolveDiscovery(id, action);
+      applyServerState(res);
+      render();
+      toast(action === 'confirm' ? '已记入你的个人边界/维度' : '好，这条先不记');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'toggle-dim-menu') {
+    if (ui.modal?.type === 'me-dim-detail') {
+      ui.modal.menuOpen = !ui.modal.menuOpen;
+      renderModal();
+    }
+    return;
+  }
+  if (act === 'edit-dim-manual') {
+    if (ui.modal?.type === 'me-dim-detail') {
+      ui.modal.editing = !ui.modal.editing;
+      ui.modal.menuOpen = false;
+      renderModal();
+    }
+    return;
+  }
+  if (act === 'cancel-dim-manual') {
+    if (ui.modal?.type === 'me-dim-detail') {
+      ui.modal.editing = false;
+      renderModal();
+    }
+    return;
+  }
+
+  if (act === 'reset-dim') {
+    const dimId = el.dataset.dim;
+    try {
+      const res = await client.resetDimension(dimId);
+      applyServerState(res);
+      ui.modal = null;
+      await openMeDimChat(dimId);
+      toast('已清空该维度，重新开始聊吧');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'revoke-dim-timeline') {
+    const dimId = el.dataset.dim;
+    try {
+      const res = await client.revokeTimelineEvent(dimId, el.dataset.tid);
+      applyServerState(res);
+      renderModal();
+      toast('已撤回这条推断');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'open-cond-edit') {
+    ui.modal = { type: 'me-cond-edit', condKey: el.dataset.key };
+    renderModal();
+    return;
+  }
+  if (act === 'preset-invest') {
+    const form = el.closest('form');
+    if (form && el.dataset.hours) form.querySelector('[name="hours"]').value = el.dataset.hours;
+    if (form && el.dataset.budget) form.querySelector('[name="budget"]').value = el.dataset.budget;
+    return;
+  }
+  if (act === 'rm-cond-item') {
+    const key = el.dataset.key;
+    const idx = Number(el.dataset.idx);
+    const list = [...(state.me?.conditions?.[key] || [])];
+    if (idx >= 0 && idx < list.length) {
+      list.splice(idx, 1);
+      try {
+        const res = await client.putConditions({ [key]: list });
+        applyServerState(res);
+        render();
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+    return;
+  }
+
+  // 设置动作
+  if (act === 'settings-tab') {
+    ui.settingsTab = el.dataset.tab;
+    renderModal();
+    if (ui.settingsTab === 'models') await ensureModelConfigLoaded();
+    return;
+  }
+  if (act === 'set-theme') {
+    try {
+      const res = await client.putSettings({ theme: el.dataset.val });
+      applyServerState(res);
+      applyTheme();
+      renderModal();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (act === 'set-accent') {
+    try {
+      const res = await client.putSettings({ accent: el.dataset.val });
+      applyServerState(res);
+      applyTheme();
+      renderModal();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+
+  if (act === 'toggle-source') {
+    try {
+      applyServerState(await client.toggleSource(id));
+      render();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (act === 'delete-source') {
+    try {
+      applyServerState(await client.deleteSource(id));
+      render();
+      toast('已删除信号源');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+
+  if (act === 'clear-push-channel') {
+    const ch = el.dataset.channel;
+    try {
+      const res = await client.putSettings(ch === 'serverchan' ? { serverchanKey: '' } : { wecomWebhook: '' });
+      applyServerState(res);
+      renderModal();
+      toast('已清除该推送通道配置');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+
+  if (act === 'send-test-push') {
+    try {
+      const res = await client.testPush();
+      applyServerState(await client.getState());
+      renderModal();
+      const firstFail = (res.results || []).find((r) => !r.ok);
+      toast(firstFail ? `发送失败：${firstFail.error || '请检查配置'}` : '测试消息已发送');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+
+  if (act === 'activate-conn') {
+    try {
+      const res = await client.activateModelConnection(id);
+      ui.modelConfig = res;
+      applyServerState(res);
+      render();
+      toast('已启用该模型连接');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (act === 'pause-conn') {
+    try {
+      const res = await client.activateModelConnection(null);
+      ui.modelConfig = res;
+      applyServerState(res);
+      render();
+      toast('已暂停模型调用，配置已保留');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (act === 'edit-conn') {
+    const conn = (ui.modelConfig?.connections || []).find((c) => c.id === id);
+    if (conn) initModelDraft(conn);
+    ui.deleteArmedConnId = null;
+    renderModal();
+    return;
+  }
+  if (act === 'reset-conn-form') {
+    initModelDraft(null);
+    renderModal();
+    return;
+  }
+  if (act === 'del-conn') {
+    if (ui.deleteArmedConnId === id) {
+      try {
+        ui.modelConfig = await client.deleteModelConnection(id);
+        ui.deleteArmedConnId = null;
+        if (ui.modelDraft?.id === id) initModelDraft(null);
+        renderModal();
+        toast('已删除模型连接');
+      } catch (err) { toast(err.message); }
+    } else {
+      ui.deleteArmedConnId = id;
+      renderModal();
+    }
+    return;
+  }
+  if (act === 'test-conn-draft') {
+    const form = document.getElementById('model-conn-form');
+    const payload = readModelDraftFromForm(form);
+    if (!payload) return;
+    ui.modelDraft = {
+      ...payload,
+      target: form.querySelector('[name="target"]').value,
+      hasKey: ui.modelDraft?.hasKey,
+    };
+    ui.modelTesting = true;
+    ui.modelTestResult = null;
+    renderModal();
+    try {
+      ui.modelTestResult = await client.testModelConnection(payload);
+    } catch (err) {
+      ui.modelTestResult = { ok: false, error: err.message, checks: [] };
+    } finally {
+      ui.modelTesting = false;
+      renderModal();
+    }
+    return;
+  }
+
+  if (act === 'export-state-json') {
+    try {
+      const out = await client.exportSettingsData();
+      downloadTextFile(`nian-backup-${state.day || 'export'}.json`, JSON.stringify(out, null, 2));
+      toast('已导出个人数据 JSON（不含任何密钥）');
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  const el = e.target;
+  const act = el.dataset.action;
+
+  if (act === 'toggle-step') {
+    try {
+      const next = await client.setTrialStep(el.dataset.id, Number(el.dataset.idx), el.checked);
+      applyServerState(next);
+      render();
+    } catch (err) {
+      el.checked = !el.checked;
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'toggle-reopen-only') {
+    ui.recordOnlyReopen = el.checked;
+    render();
+    return;
+  }
+
+  if (act === 'set-push-time') {
+    try {
+      const res = await client.putSettings({ pushTime: el.value || '08:00' });
+      applyServerState(res);
+      toast('晨间推送时间已更新');
+    } catch (err) { toast(err.message); }
+    return;
+  }
+
+  if (act === 'conn-target-change') {
+    const form = document.getElementById('model-conn-form');
+    const prev = readModelDraftFromForm(form) || {};
+    const { mode, providerId } = parseTarget(el.value);
+    const preset = (ui.modelConfig?.providers || []).find((p) => p.id === providerId);
+    ui.modelDraft = {
+      ...prev,
+      target: el.value,
+      baseUrl: mode === 'byok' ? (preset?.baseUrl ?? '') : '',
+      hasKey: ui.modelDraft?.hasKey && prev.id === ui.modelDraft?.id,
+    };
+    ui.modelTestResult = null;
+    renderModal();
+  }
+});
+
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  const act = el.dataset.action;
+
+  if (act === 'ob-note-input') {
+    ui.onboarding.note = el.value;
+    ui.onboarding._touched = true;
+    return;
+  }
+
+  if (act === 'wait-search' || act === 'record-search') {
+    const idMap = {
+      'wait-search': ['waitQuery', 'wait-search-input'],
+      'record-search': ['recordQuery', 'record-search-input'],
+    };
+    const [uiKey, inputId] = idMap[act];
+    const pos = el.selectionStart ?? el.value.length;
+    ui[uiKey] = el.value;
+    render();
+    const nextInput = document.getElementById(inputId);
+    if (nextInput) {
+      nextInput.focus();
+      nextInput.setSelectionRange(pos, pos);
+    }
+    return;
+  }
+
+  if (act === 'item-search') {
+    ui.itemQuery = el.value;
+    clearTimeout(itemSearchTimer);
+    itemSearchTimer = setTimeout(() => {
+      ensureSignalsLoaded(true).then(() => {
+        const nextInput = document.getElementById('sig-item-search');
+        if (nextInput && document.activeElement !== nextInput) {
+          nextInput.focus();
+          const len = nextInput.value.length;
+          nextInput.setSelectionRange(len, len);
+        }
+      });
+    }, 220);
+  }
+});
+
+document.addEventListener('submit', async (e) => {
+  const form = e.target;
+  const act = form.dataset.action;
+  if (!act) return;
+  e.preventDefault();
+  const fd = new FormData(form);
+
+  if (act === 'refine-submit') {
+    const msg = String(fd.get('msg') || '').trim();
+    if (msg) await runRefineTurn(form.dataset.id, { message: msg });
+    return;
+  }
+
+  if (act === 'submit-drop') {
+    const text = String(fd.get('text') || '').trim();
+    const dest = fd.get('dest');
+    try {
+      if (dest === 'wish') {
+        const res = await client.addWish({
+          title: text.slice(0, 60),
+          waitFor: '等待匹配到更低成本的成熟配方',
+          readyItems: [],
+          missingItems: ['低门槛工具链信号'],
+        });
+        applyServerState(res);
+        toast('已直接种进「跟进 → 在等」');
+      } else {
+        const next = await client.addDrop(text);
+        applyServerState(next);
+        toast('小念收下了，明天自动筛选先看这条');
+      }
+      ui.modal = null;
+      render();
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'add-trial-note') {
+    const note = String(fd.get('note') || '').trim();
+    if (!note) return;
+    try {
+      const res = await client.addTrialNote(form.dataset.id, note, 'progress');
+      applyServerState(res);
+      render();
+      toast('已记下一笔进度');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'add-wait-cond') {
+    const waitId = form.dataset.id;
+    const w = (ui.followDetail?.kind === 'wait' && ui.followDetail.id === waitId ? ui.followDetail.item : null)
+      || (state.follow?.waits || []).find((x) => x.id === waitId);
+    const group = String(fd.get('group') || 'missing');
+    const text = String(fd.get('text') || '').trim();
+    if (!w || !text) return;
+    const nextReady = [...(w.readyItems || [])];
+    const nextMissing = [...(w.missingItems || [])];
+    if (group === 'ready') nextReady.push(text);
+    else nextMissing.push(text);
+    try {
+      const res = await client.editWait(waitId, { readyItems: nextReady, missingItems: nextMissing });
+      applyServerState(res);
+      if (ui.followDetail?.id === waitId) ui.followDetail.item = res.wait;
+      render();
+      toast('已补充条件');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'submit-wish') {
+    const title = String(fd.get('title') || '').trim();
+    const ready = String(fd.get('ready') || '').trim();
+    const missing = String(fd.get('missing') || '').trim();
+    try {
+      const res = await client.addWish({
+        title,
+        waitFor: missing,
+        readyItems: ready ? [ready] : [],
+        missingItems: [missing],
+      });
+      applyServerState(res);
+      ui.modal = null;
+      render();
+      toast('已种下念头，条件齐备叫醒你');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'add-source') {
+    const text = String(fd.get('src') || '').trim();
+    try {
+      const next = await client.addSource(text);
+      applyServerState(next);
+      render();
+      toast('已添加信号源');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'me-chat-send') {
+    const msg = String(fd.get('msg') || '').trim();
+    if (msg) await advanceMeChat(msg);
+    return;
+  }
+
+  if (act === 'save-dim-manual') {
+    const dimId = form.dataset.dim;
+    const about = String(fd.get('about') || '').trim();
+    const goals = String(fd.get('goals') || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const summary = String(fd.get('summary') || '').trim();
+    try {
+      const res = await client.putDimension(dimId, { about, goals, summary });
+      applyServerState(res);
+      if (ui.modal?.type === 'me-dim-detail') ui.modal.editing = false;
+      render();
+      toast('已保存修改');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'save-cond-invest') {
+    const hoursPerWeek = Math.max(1, Number(fd.get('hours') || 8));
+    const budgetPerMonth = Math.max(0, Number(fd.get('budget') || 0));
+    try {
+      const res = await client.putConditions({ invest: { hoursPerWeek, budgetPerMonth } });
+      applyServerState(res);
+      ui.modal = null;
+      render();
+      toast('投入预算已更新');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'add-cond-item') {
+    const key = form.dataset.key;
+    const val = String(fd.get('val') || '').trim();
+    if (!val) return;
+    const nextList = [...(state.me?.conditions?.[key] || []), { text: val }];
+    try {
+      const res = await client.putConditions({ [key]: nextList });
+      applyServerState(res);
+      render();
+      toast('已添加条件');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'ob-step2') {
+    ui.onboarding.hours = Math.max(1, Number(fd.get('hours') || 8));
+    ui.onboarding.budget = Math.max(0, Number(fd.get('budget') || 0));
+    ui.onboarding.haveText = String(fd.get('haveText') || '').trim();
+    ui.onboarding.wontText = String(fd.get('wontText') || '').trim();
+    ui.onboarding.limitsText = String(fd.get('limitsText') || '').trim();
+    ui.onboarding.step = 3;
+    ui.onboarding._touched = true;
+    render();
+    return;
+  }
+
+  if (act === 'ob-finish') {
+    if (ui.onboarding.submitting) return;
+    ui.onboarding.submitting = true;
+    const pushTime = String(fd.get('pushTime') || '08:00');
+    ui.onboarding.pushTime = pushTime;
+    render();
+
+    const splitItems = (txt) => String(txt || '').split(/[；;\n]+/).map((s) => s.trim()).filter(Boolean).map((text) => ({ text }));
+    const have = splitItems(ui.onboarding.haveText);
+    const wont = splitItems(ui.onboarding.wontText);
+    const limits = splitItems(ui.onboarding.limitsText);
+    const dimsPicked = ui.onboarding.dims?.length ? ui.onboarding.dims : ['interest'];
+    const note = (ui.onboarding.note || '').trim();
+
+    try {
+      for (const dimId of dimsPicked) {
+        const existing = (state.me?.dimensions || []).find((d) => d.id === dimId);
+        const meta = COPY.dimensions.find((d) => d.id === dimId);
+        if (!existing?.lit || note) {
+          await client.putDimension(dimId, {
+            about: existing?.about || note || '完成首次建档，期待从低投入高反馈的小步验证入手。',
+            summary: existing?.summary || (note ? note.slice(0, 36) : `${meta?.name || dimId} · 低投入高反馈试水`),
+            goals: existing?.goals?.length ? existing.goals : (note ? [note.slice(0, 48)] : []),
+          });
+        }
+      }
+
+      const condPayload = {
+        invest: { hoursPerWeek: Number(ui.onboarding.hours || 8), budgetPerMonth: Number(ui.onboarding.budget || 0) },
+        ...(have.length ? { have } : {}),
+        ...(wont.length ? { wont } : {}),
+        ...(limits.length ? { limits } : {}),
+      };
+      await client.putConditions(condPayload);
+
+      const nextState = await client.putProfile({
+        hours: Number(ui.onboarding.hours || 8),
+        budget: Number(ui.onboarding.budget || 0),
+        pushTime,
+        confirmed: true,
+      });
+      await client.putSettings({ pushTime }).catch(() => {});
+      applyServerState(nextState);
+      toast('建档完成，欢迎来到小念');
+
+      if (state.llm?.live) {
+        client.runPipeline()
+          .then((ran) => { applyServerState(ran); render(); })
+          .catch(() => {});
+      }
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      ui.onboarding.submitting = false;
+      render();
+    }
+    return;
+  }
+
+  if (act === 'save-conn') {
+    const payload = readModelDraftFromForm(form);
+    if (!payload) return;
+    try {
+      const res = await client.saveModelConnection(payload);
+      ui.modelConfig = res;
+      applyServerState(res);
+      initModelDraft(null);
+      renderModal();
+      toast('连接已保存（密钥只写不读，凭据已隔离）');
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+
+  if (act === 'save-push-settings') {
+    const patch = { pushTime: String(fd.get('pushTime') || '08:00') };
+    const sc = String(fd.get('serverchanKey') || '').trim();
+    const wc = String(fd.get('wecomWebhook') || '').trim();
+    if (sc) patch.serverchanKey = sc;
+    if (wc) patch.wecomWebhook = wc;
+    try {
+      const res = await client.putSettings(patch);
+      applyServerState(res);
+      renderModal();
+      toast('推送设置已保存');
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (ui.modal) {
+      ui.modal = null;
+      ui.deleteArmedConnId = null;
+      renderModal();
+      return;
+    }
+    if (ui.route === 'me' && ui.meChat) {
+      ui.meChat = null;
+      render();
+      return;
+    }
+    if (ui.route === 'today' && ui.todayRefineId) {
+      ui.todayRefineId = null;
+      render();
+    }
+    return;
+  }
+  if (ui.route === 'today' && state.profileReady && !ui.modal && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    const activeEl = document.activeElement;
+    const isTyping = activeEl && (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName) || activeEl.isContentEditable);
+    if (!isTyping && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      stepTodaySlide(e.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('[role="button"][data-action]')) {
+    if (e.key === ' ') e.preventDefault();
+    e.target.click();
+  }
+});
+
+let touchStartX = 0;
+let touchStartY = 0;
+const viewStage = document.getElementById('view');
+if (viewStage) {
+  viewStage.addEventListener('touchstart', (e) => {
+    if (ui.route !== 'today' || !state.profileReady || ui.modal || e.touches.length !== 1) return;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+  }, { passive: true });
+  viewStage.addEventListener('touchend', (e) => {
+    if (ui.route !== 'today' || !state.profileReady || ui.modal || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - touchStartX;
+    const dy = e.changedTouches[0].clientY - touchStartY;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
+      stepTodaySlide(dx < 0 ? 1 : -1);
+    }
+  }, { passive: true });
+}
+
+let lastIsMobileLayout = window.innerWidth <= 820;
+window.addEventListener('resize', () => {
+  const isMobile = window.innerWidth <= 820;
+  if (isMobile !== lastIsMobileLayout) {
+    lastIsMobileLayout = isMobile;
+    if (ui.route === 'follow' && ui.followTab === 'ledger') {
+      ui.albumPage = 0;
+      render();
+    }
+  }
+});
+
+if (window.matchMedia) {
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (state.settings?.theme === 'system') applyTheme();
   });
-})();
+}
+
+window.addEventListener('hashchange', syncRouteFromHash);
+
+async function boot() {
+  syncRouteFromHash();
+  try {
+    const initial = await client.getState();
+    applyServerState(initial);
+    if (ui.route === 'signals') {
+      await ensureSignalsLoaded(true);
+    } else {
+      render();
+    }
+  } catch (err) {
+    state.bootstrapped = true;
+    render();
+    toast(err.message || '连接本机服务失败，请刷新重试');
+  }
+}
+
+boot();

@@ -21,7 +21,11 @@ export function dimension(db, id) {
   const r = db.get('SELECT * FROM me_dimensions WHERE id=?', id);
   if (!r) throw new UserError('没有这个维度', 404);
   const events = db.all('SELECT * FROM me_dimension_events WHERE dim_id=? AND revoked=0 ORDER BY created_at DESC,rowid DESC', id);
-  return { id, name: dimNames[id], lit: Boolean(r.lit), updatedAt: r.updated_at, summary: r.summary, about: r.about,
+  return dimensionView(r, events);
+}
+
+function dimensionView(r, events) {
+  return { id: r.id, name: dimNames[r.id], lit: Boolean(r.lit), updatedAt: r.updated_at, summary: r.summary, about: r.about,
     goals: JSON.parse(r.goals_json), timeline: events.map(e => ({ id: e.id, dateLabel: e.date_label, kind: e.kind,
       title: e.title, detail: e.detail, revocable: Boolean(e.revocable), createdAt: e.created_at })) };
 }
@@ -34,8 +38,9 @@ export function proposalView(p) {
 
 export function getMe(db, config) {
   ensureMe(db, config);
-  const ids = db.all('SELECT id FROM me_dimensions ORDER BY lit DESC, CASE WHEN lit=1 THEN updated_at END DESC,rowid');
-  return { dimensions: ids.map(row => dimension(db, row.id)), conditions: db.kvGet('me_conditions'),
+  const dimensions = db.all('SELECT * FROM me_dimensions ORDER BY lit DESC, CASE WHEN lit=1 THEN updated_at END DESC,rowid');
+  const events = Map.groupBy(db.all('SELECT * FROM me_dimension_events WHERE revoked=0 ORDER BY created_at DESC,rowid DESC'), e => e.dim_id);
+  return { dimensions: dimensions.map(row => dimensionView(row, events.get(row.id) ?? [])), conditions: db.kvGet('me_conditions'),
     pendingDiscoveries: db.all("SELECT * FROM learned_proposals WHERE status='pending' ORDER BY created_at DESC,rowid").map(proposalView) };
 }
 

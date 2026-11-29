@@ -2,10 +2,10 @@
 // 不读取、复制或托管 CLI 的登录 token，也不伪造剩余额度。
 export const SUBSCRIPTION_ADAPTERS = [
   { id: 'codex-cli', providerId: 'openai', name: 'ChatGPT / Codex', command: 'codex', login: 'codex login',
-    description: '使用运行拍板的这台机器上已登录的 Codex。请先以 ChatGPT 账户登录；适用模型与额度由你的方案决定。',
+    description: '使用运行小念的这台机器上已登录的 Codex。请先以 ChatGPT 账户登录；适用模型与额度由你的方案决定。',
     docsUrl: 'https://developers.openai.com/codex/auth/' },
   { id: 'claude-cli', providerId: 'anthropic', name: 'Claude', command: 'claude', login: 'claude auth login',
-    description: '使用运行拍板的这台机器上已登录的 Claude Code。请确认使用订阅账户，而非 API 计费。',
+    description: '使用运行小念的这台机器上已登录的 Claude Code。请确认使用订阅账户，而非 API 计费。',
     docsUrl: 'https://code.claude.com/docs/en/headless' },
 ];
 

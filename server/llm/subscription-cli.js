@@ -5,8 +5,11 @@ import { z } from 'zod';
 import { run, createCliLlm } from './cli.js';
 import { LlmError, validate } from './index.js';
 
+const ENV_ALLOWLIST = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TERM', 'SHELL',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE'];
+
 function installedCommand(name) {
-  const candidates = (process.env.PATH || '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, name));
+  const candidates = (process.env.PATH || '').split(path.delimiter).filter(Boolean).map((dir) => path.resolve(dir, name));
   if (name === 'codex' && process.platform === 'darwin') candidates.push('/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex');
   return candidates.find((file) => { try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; } }) || name;
 }
@@ -30,12 +33,11 @@ function strictSchema(node) {
 /** 在空目录运行，关闭工具；订阅进程不继承 API 计费密钥。 */
 export function createSubscriptionLlm(config, { runImpl = run } = {}) {
   const codex = config.llm.provider === 'codex';
-  const command = config.llm.cliCommand || installedCommand(codex ? 'codex' : 'claude');
+  const command = process.env[codex ? 'PAIBAN_CODEX_CLI' : 'PAIBAN_CLAUDE_CLI'] || installedCommand(codex ? 'codex' : 'claude');
   return {
     name: codex ? 'codex' : 'cli', live: true,
     async json(req) {
-      const env = { ...process.env };
-      for (const key of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY']) delete env[key];
+      const env = Object.fromEntries(ENV_ALLOWLIST.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paiban-subscription-'));
       const options = { cwd: dir, env };
       try {
@@ -45,13 +47,14 @@ export function createSubscriptionLlm(config, { runImpl = run } = {}) {
         else {
           try { subscriptionAuth = JSON.parse(auth.out).authMethod === 'claude.ai'; } catch { /* 不认识的认证来源不自动按 API 计费 */ }
         }
-        if (auth.code !== 0 || !subscriptionAuth) throw new LlmError(`请先在运行拍板的机器上用订阅账户登录 ${codex ? 'Codex（codex login）' : 'Claude（claude auth login）'}。API 密钥登录不能使用此连接。`);
+        if (auth.code !== 0 || !subscriptionAuth) throw new LlmError(`请先在运行小念的机器上用订阅账户登录 ${codex ? 'Codex（codex login）' : 'Claude（claude auth login）'}。API 密钥登录不能使用此连接。`);
         if (!codex) {
-          return await createCliLlm(config, { runImpl: (cmd, args, input, timeout) => runImpl(cmd, [...args, '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--no-session-persistence'], input, timeout, options) }).json(req);
+          const local = { llm: { cliCommand: command } };
+          return await createCliLlm(local, { runImpl: (cmd, args, input, timeout) => runImpl(cmd, [...args, '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--no-session-persistence'], input, timeout, options) }).json(req);
         }
         const schemaFile = path.join(dir, 'schema.json');
         const outputFile = path.join(dir, 'result.json');
-        const optionalFields = ['sift', 'learn', 'me-dialog'].includes(req.step);
+        const optionalFields = ['sift', 'learn', 'me-dialog', 'refine'].includes(req.step);
         const schema = z.toJSONSchema(req.schema);
         fs.writeFileSync(schemaFile, JSON.stringify(optionalFields ? strictSchema(schema) : schema), { mode: 0o600 });
         const args = ['exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never',

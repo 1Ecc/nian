@@ -1,11 +1,12 @@
 # 交接文档
 
-更新于 **2026-11-27**。近期已完成：
-1. **「信号」与「我」`v2.2` 原型修复及后端合入（41 项测试通过）**；
-2. **「今日」`v2.2` Spec、原型与 Codex `BE-18` 后端合入（54 项测试通过）**；
-3. **「跟进」`v2.2` Spec、原型与 Codex `BE-19` 后端合入（`prototype/v2/` 统一白底与双卡册验证通过，`npm test` 62 项全绿）**。
+更新于 **2026-11-28**。近期已完成：
+1. **`05-设置与连接` v2.2 Spec 与接口契约定稿**（[prd.md](docs/spec/05-设置与连接/prd.md)、[design.md](docs/spec/05-设置与连接/design.md)、[前后端接口契约.md](docs/global/delivery/前后端接口契约.md)）；
+2. **`prototype/v2/` 全量去黑话与数据一致性打磨完成**；
+3. **Codex 后端局部重构、安全收口与 `v2.2` 缺口补齐**（状态机与跟进事务收敛、仅允许本机回环监听与同源/Referer 校验、公网抓取防御、0600 推送配置、`settings`、`cards/:id/refine|forge`、`export/:kind/:id/launch`，`npm test` 86 项全部通过）；
+4. **正式端 `web/` 全面升级至 `v2.2` 并接入真实 `/api/*` 后端**：完成「小念 Nian」品牌升级、内联 3 步首次建档（`!state.profileReady`）、四主空间与 5 Tab 设置真联动；已在临时隔离端口（`4182`）完成全流程浏览器验收并重启本地常驻服务（`http://localhost:4180/`）完成只读巡检。
 
-下一步待 ecc 验收 `http://127.0.0.1:4181/#/today`、`#/follow` 与 `#/signals`，并推进 **「设置与连接」** 与正式端 `web/` 统一接入。
+下一步为 **ecc 日常真用 `http://localhost:4180/`**，后续按实际使用手感迭代 Prompt 质量、按需填写微信推送密钥，以及在未来开放外网访问前再补齐 `R40` 口令鉴权。
 
 接手前请按顺序先读本文，再读 [docs/AGENTS.md](docs/AGENTS.md)、[docs/spec/INDEX.md](docs/spec/INDEX.md)、[docs/global/product/产品定义.md](docs/global/product/产品定义.md) 与 [docs/global/product/形态与定位决策.md](docs/global/product/形态与定位决策.md)。
 
@@ -28,16 +29,14 @@
 
 | 事项 | 状态 | 说明 |
 |---|---|---|
-| **产品命名与 v2.0 方案** | **已对齐并落盘** | 更名为「小念（Nian）」，`docs/` 保留全部历史与架构细节，并已启用 `docs/spec/` 分板块迭代管理 |
-| **正式代码底座（`server/`）** | **已合入「信号」「我」「今日」「跟进」`v2.2` 后端** | 在 v0.1 基础上无损迁移 SQLite 至 `v2.2`，落地「信号」「我」「今日（`BE-18`）」「跟进（`BE-19`）」全部后端接口与初版 Prompt（`npm test` 62 项全部通过）。正式 `web/` 页面待后续对接升级 |
-| **v2.0 原型底座（`prototype/v2/`）** | **运行中（端口 4181）** | `node scripts/preview-v2.mjs`（`http://127.0.0.1:4181`），纯前端演示原型，可与 v0.1（`http://localhost:4180`）并排对比 |
-| **板块 `04-我`** | **原型已验收；后端与初版 Prompt 已合入 `main`** | `docs/spec/04-我/`（`v2.2`）已落地接口、双向 `profile` 兼容、多轮对话会话、`learn` 归纳确认与初版 Prompt（`me-dialog.md` / `learn.md`），后续待 ecc 结合 Muse 参考迭代 Prompt |
-| **板块 `03-信号`** | **前端已修复迭代、后端已合入 `main`，待 ecc 验收** | `docs/spec/03-信号/`（`v2.2`）前端已修复「筛出的变化」「预告」详情浮层无反应并完善交互；后端已实现漏斗/5 类杠杆/配方校验/跨日预告续接/优先与转入在等接口及 `sift.md` 初版 |
-| **板块 `01-今日`** | **v2.2 原型与后端已交付，待 ecc 验收** | `docs/spec/01-今日/`（`v2.2`）已定稿；`prototype/v2/`（`127.0.0.1:4181/#/today`）重构与 Codex 后端 `BE-18` 已完成并合入 `main`；v0.1 `web/` 尚未接入 |
-| **板块 `02-跟进`** | **v2.2 原型与后端已交付，待 ecc 验收** | `docs/spec/02-跟进/`（`v2.2`）已定稿：`prototype/v2/`（`127.0.0.1:4181/#/follow`）3 Tab（`在试 / 在等 / 战绩`）、统一白底、项目详情浮层、左总览+右双卡册（14 枚勋章 + 作品卡册预留 `svgIcon` 后期本地模型自动生成）及统一 `xxx.md` 开工指令/分享长图已验证；Codex 后端 `BE-19` 已合入 `main`（`npm test` 62 项通过）；v0.1 `web/` 尚未接入 |
-| **板块 `05-设置与连接`** | 待逐块评估拆解 | 沿用 `00-全局与视觉` 纠偏红线，在「跟进」验收后收敛（已同步记录 `05-设置与连接` 接收「信号源」） |
-| **登录 / 访问控制（R40）** | 未做 | 当前只监听 `127.0.0.1`，手机外网访问前必须先补访问口令 |
-| **Git 仓库** | 已连远端 `origin` | `https://github.com/1Ecc/paiban.git`（分支 `main`） |
+| **产品命名与 v2.2 方案** | **已对齐并落地正式端** | 正式定名「小念（Nian）」，`docs/spec/` 五大板块全部具备明确 Spec 并已对接正式代码 |
+| **正式后端底座（`server/`）** | **已完成 `v2.2` 对齐与安全收口** | 支持回环监听校验、同源写请求保护、公网抓取检查、0600 密钥存储、`settings`/`refine`/`forge`/`export/:kind/:id/launch` 与 86 项自动化测试（`npm test` 86/86） |
+| **正式纯前端（`web/`）** | **已升级至 `v2.2`（`http://localhost:4180/`）** | 无构建 ES Module，全量去除 v0.1 旧态与原型辅助控制；未建档自动进入 3 步首次建档，四空间与 5 Tab 设置全部对接真 `/api/*` |
+| **v2.2 原型（`prototype/v2/`）** | **运行中（端口 4181）** | `node scripts/preview-v2.mjs`（`http://127.0.0.1:4181`），已完成文字去黑话与交互/视觉打磨，保留作纯前端演示样本 |
+| **板块 `01-今日` ~ `04-我`** | **均已上线 `web/` + `server/`** | 今日（翻页卡组 / 叫醒 / 野卡 / 改一改 / 统一开工指令）、跟进（在试 / 在等 / 战绩 14 勋章 / 分享长图）、信号（4 段漏斗 / 5 类杠杆 / 捞回 / 预告）、我（7 维度对话 / 条件边界 / 新发现轻确认）全部真链打通 |
+| **板块 `05-设置与连接`** | **Spec 定稿并上线** | `docs/spec/05-设置与连接/`（`review`）；支持外观与时间、模型连接（本机订阅 + BYOK）、信号源管理、Server酱/企微配置与测试、安全数据导出 |
+| **板块 `06-账号与认证`** | **Spec 已出稿待审定（准备派 Codex）** | [docs/spec/06-账号与认证/](docs/spec/06-账号与认证/README.md)（`v2.3`）+ [ADR-0005](docs/spec/ADR/0005-multi-user-account-and-auth-isolation.md)：方案 B 全 SQLite `user_id` 多账号隔离 + 邀请码准入 + `scrypt`/`HttpOnly` 会话 + `PAIBAN_ALLOW_REMOTE=1` 可按开关开放手机/反代访问 |
+| **Git 仓库与数据隔离** | 已连远端 `origin` | `https://github.com/1Ecc/paiban.git`（分支 `main`）；已清理 `data/` 运行库跟踪并通过 `.gitignore` 隔离 |
 
 ---
 
@@ -58,14 +57,15 @@ paiban/
 │   │   ├── 02-跟进/                 跟进板块 Spec（v2.2 原型与 BE-19 已合入，待验收）
 │   │   ├── 03-信号/                 信号板块 Spec（v2.2 PRD & 设计已定稿，待验收）
 │   │   ├── 04-我/                   我板块 Spec（v2.2 原型已验收，待后端 & Prompt）
-│   │   └── 05-设置与连接/           设置弹窗 Spec（待评估拆解；已承接「信号源」完整管理）
+│   │   ├── 05-设置与连接/           设置弹窗 Spec（v2.2 已上线）
+│   │   └── 06-账号与认证/           账号体系、登录会话与多用户隔离 Spec（v2.3 待审定派活）
 │   ├── global/                      全局共识与共享资产（product / architecture / delivery）
 │   └── archive/                     只读历史归档（v0.1 基线、v2.0 早期全量稿、首轮验证）
 ├── reference/
 │   ├── 沟通记录.md                  立项原点沟通记录（含 Nenly / 4 个案例 / Felix 四种野心）
 │   └── muse/                        Muse 界面参考截图（目标/动态/点子/聊天）
-├── server/                          Node.js 24 后端（当前为 v0.1）
-├── web/                             正式纯前端 Web 页面（当前为 v0.1）
+├── server/                          Node.js 24 后端（v2.2 已接入）
+├── web/                             正式纯前端 Web 页面（v2.2 已接入真后端）
 ├── test/                            自动化测试（npm test）
 ├── scripts/
 │   ├── service.sh                   Mac LaunchAgent 常驻服务脚本
@@ -80,7 +80,7 @@ paiban/
 
 ## 四、已经定下的事（不要反复推翻；要改先和 ecc 确认并同步文档）
 
-1. **命名**：正式定名 **「小念（Nian）」**；主导航固定为极简 4 项：**`今日 / 跟进 / 信号 / 我`**（独立「设置」收纳在侧栏底部）。
+1. **命名**：正式定名 **Nian**（小名 **「小念」**）——前端 UI 壳体仅展示 **`Nian`**，中文文案与对话人格保留 **「小念」**；主导航固定为极简 4 项：**`今日 / 跟进 / 信号 / 我`**（独立「设置」收纳在侧栏底部）。
 2. **定位**：**决策驱动的个人智能体**（一期做透核心形态，二期自然演进为创造向 Personal Agent；不做生活杂活保姆）。
 3. **每日克制纪律**：主卡每天最多 3 张（写死），另可附带最多 2 张叫醒卡与 1 张破圈野卡（**均不占 3 张主卡名额**，且野卡仅在叫醒卡与主卡全拍完后露出）；晨间它先开口，无主卡、叫醒卡与到期事项时不推，敢对热点说“不做”，筛选透明可查可捞回。
 4. **前端体验红线（2026-11-27 对比复盘确立）**：
@@ -110,22 +110,18 @@ paiban/
 > - **后端与智能底座**（`server/` 接口与业务逻辑、SQLite v2.0 迁移、日批与 Prompt 链路、导包与鉴权、`npm test`）后期交由 **Codex** 按契约实现；
 > - 跨板块总台账见 [docs/global/delivery/README.md](docs/global/delivery/README.md)。
 
-1. **【当前待验收】「跟进」板块 `v2.2` 原型与后端**：
-   - 请 ecc 走查 `http://127.0.0.1:4181/#/follow`（`在试 / 在等 / 战绩` 3 Tab、统一白底、项目详情浮层与原卡依据、左总览+右双卡册翻页、`xxx.md` 统一开工指令与 4 类分享长图）；后端 `BE-19` 已合入 `main`（`npm test` 62 项全绿），`web/` 正式端待后续统一接入。
-   - 验收后推进 `05-设置与连接` 收敛及正式端 `web/` 对接。
-2. **【当前待验收】「今日」板块 `v2.2` 原型与后端**：
-   - 请 ecc 走查 `http://127.0.0.1:4181/#/today`（单卡翻页卡组、叫醒卡排首位、主卡全拍完解锁野卡、到期单行弹窗、右侧「改一改」分栏与统一 `开工指令`）；后端 `BE-18` 已合入 `main`（54 项测试全绿），`web/` 正式端待后续 `FE-08` 接入。
-2. **【当前待验收】验收「信号」板块原型（`http://127.0.0.1:4181/#/signals`）并迭代 Prompt**：
-   - 请 ecc 走查修复后的 4 格 Tab、`筛出的变化` / `预告` 详情浮层、分类 Tooltip 与短释义、`今天它刷了` 空白展开摘要与捞回、`写成卡交给你` 跳今日高亮；
-   - 按需迭代初版 Prompt：[sift.md](server/pipeline/prompts/sift.md)、[me-dialog.md](server/pipeline/prompts/me-dialog.md)、[learn.md](server/pipeline/prompts/learn.md)（对应说明见 `docs/spec/03-信号/prompt.md` 与 `docs/spec/04-我/prompt.md`）。
-3. **【待逐块收敛】`05-设置与连接` 与 `web/` 统一接入**：
-   - 「今日 / 跟进 / 信号」验收通过后，按同样“简单、直接、舒服”标准收敛 `05-设置与连接`，并统筹正式端 `web/` 对接。
-4. **【其余后端里程碑】**：
-   - 后续按「跟进 / 设置与连接」收敛顺序推进 `BE-01`（R40 口令）、`BE-06` ~ `BE-13`、`BE-16` ~ `BE-17`。
-4. **【重要待补】**：
-   - **导入并提炼 Claude Code 历史对话记录**：待 ecc 导出后补充进 [产品认知手册.md](docs/global/product/产品认知手册.md) 与 [产品定义.md](docs/global/product/产品定义.md)。
-   - **跨界推演 Prompt 专项**（`BE-05`）：结合 Felix 四种野心与 ecc 参考 Prompt 打磨 `translate.md`。
-   - **外部凭据（V2-M1 真跑闭环时）**：真实模型连接、微信推送密钥（`.secrets/push.env`）、访问口令（R40）。
+1. **【当前主推】「06-账号与认证」设计与两阶段实现（Worktree + Codex 后端 → 前端接入）**：
+   - 待 ecc 确认 [docs/spec/06-账号与认证/](docs/spec/06-账号与认证/README.md) 与基线处理方式后，新建独立 `git worktree` 派 **Codex** 完成方案 B 多账号隔离、`server/auth.js`、老库零丢认领迁移及测试，随后由 Antigravity 对接 `web/` 登录与 `设置 → 账号与安全` 并端到端验收。
+2. **【品牌视觉专项待办】独立设计 `Nian` 字体标（Logo）与伴随角色形象**：
+   - 明确拆分为两件独立设计：品牌字体标（`Nian`）+ 类似 Muse 小人的独立伴随角色形象；待后续专项构思与打磨。
+3. **【日常真用闭环】连续使用正式端 `http://localhost:4180/` 与按需调优 Prompt**：
+   - ecc 每天实际使用已上线的 `v2.2` 正式端（`4180`），检验信号筛选与写卡质量；
+   - 按需迭代 [sift.md](server/pipeline/prompts/sift.md)、[translate.md](server/pipeline/prompts/translate.md)、[refine.md](server/pipeline/prompts/refine.md)、[me-dialog.md](server/pipeline/prompts/me-dialog.md)、[learn.md](server/pipeline/prompts/learn.md)。
+4. **【按需补齐凭据】微信推送通道**：
+   - 在「设置 → 推送通知」中填入 Server酱 SendKey 或企业微信机器人 Webhook 后即可打通晨间推送（`BE-07` 实测闭环）。
+5. **【后续迭代】作品 SVG 自动生成与历史对话提炼**：
+   - 后期可为作品卡册（`works[].svgIcon`）补充本地模型定制生成矢量简图；
+   - 待 ecc 导出并整理历史对话后补充进 [产品认知手册.md](docs/global/product/产品认知手册.md) 与 [产品定义.md](docs/global/product/产品定义.md)。
 
 ---
 

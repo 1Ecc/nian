@@ -2,6 +2,7 @@
 // 密钥只写不读：接口永远不把密钥返回给页面，只说“已填”。
 import fs from 'node:fs';
 import path from 'node:path';
+import { endpoint, rejectCliCommand } from './connections.js';
 
 /** 常见的 OpenAI 兼容服务。模型名各家常变，不预填，由用户照服务商控制台里的名字填。 */
 export const PRESETS = [
@@ -41,23 +42,29 @@ export function applySettings(config) {
 }
 
 export function saveSettings(config, input) {
+  rejectCliCommand(input.cliCommand);
   const prev = loadSettings(config) || {};
   const provider = PROVIDERS.has(input.provider) ? input.provider : 'none';
   const str = (v, max) => String(v ?? '').trim().slice(0, max);
+  const baseUrl = String(input.baseUrl ?? '').trim() ? endpoint(input.baseUrl) : '';
+  const sameTarget = prev.provider === provider && (prev.baseUrl ? safeEndpoint(prev.baseUrl) || null : '') === baseUrl;
   const next = {
     provider,
     // 密钥留空表示不改；换了接入方式或接口地址就不沿用旧密钥，免得把一家的密钥发给另一家。
-    apiKey: str(input.apiKey, 400) || (prev.provider === provider && (prev.baseUrl || '') === str(input.baseUrl, 300) ? prev.apiKey || '' : ''),
-    baseUrl: str(input.baseUrl, 300),
-    cliCommand: str(input.cliCommand, 300),
+    apiKey: str(input.apiKey, 400) || (sameTarget ? prev.apiKey || '' : ''),
+    baseUrl,
+    cliCommand: '',
     siftModel: str(input.siftModel, 100),
     translateModel: str(input.translateModel, 100),
   };
-  if (next.baseUrl && !/^https?:\/\//i.test(next.baseUrl)) throw new Error('接口地址要以 http:// 或 https:// 开头');
   fs.mkdirSync(path.dirname(file(config)), { recursive: true });
   fs.writeFileSync(file(config), JSON.stringify(next, null, 2), { mode: 0o600 });
   fs.chmodSync(file(config), 0o600);
   return next;
+}
+
+function safeEndpoint(value) {
+  try { return endpoint(value); } catch { return ''; }
 }
 
 /** 给页面看的版本：不含密钥。 */
@@ -66,8 +73,8 @@ export function publicSettings(config) {
   return {
     provider: l.provider,
     hasKey: Boolean(l.apiKey || (l.provider === 'anthropic' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN))),
-    baseUrl: l.baseUrl || '',
-    cliCommand: l.cliCommand || '',
+    baseUrl: safeEndpoint(l.baseUrl),
+    cliCommand: '',
     siftModel: l.siftModel || '',
     translateModel: l.translateModel || '',
     presets: PRESETS,

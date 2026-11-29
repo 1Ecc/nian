@@ -1,26 +1,26 @@
 // 给前端的数据：一次取全“今日、跟进、信号、我”四页要用的东西；信号页的明细另有接口按需取。
-import { channels } from './push.js';
+import { channels, safePushError } from './push.js';
 import { getProfile, profileReady } from './profile.js';
-import { dayOf, evidenceUrl, daysBetween, shiftDay } from './util.js';
+import { dayOf, daysBetween, shiftDay } from './util.js';
+import { getSettings } from './settings.js';
 
 import { getMe } from './me.js';
 import { funnel } from './signals.js';
-import { trialDay, waitView } from './follow-views.js';
+import { cardSnapshot, trialDay, waitView } from './follow-views.js';
 import { buildFollow } from './follow-state.js';
 export { funnel, listItems, listShifts } from './signals.js';
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const slotOrder = { awaken: 0, main: 1, wild: 2 };
 
-function cardsOf(db, day) {
+function cardsOf(db, from, to) {
   return db.all(
-    `SELECT c.id, c.body, c.shift_id, d.verdict, d.reason, d.decided_at FROM cards c LEFT JOIN decisions d ON d.card_id = c.id WHERE c.day = ? ORDER BY c.rank`,
-    day,
-  ).map(r => {
-    const body = JSON.parse(r.body);
-    if (body.signals) body.signals = body.signals.map(it => ({ ...it, url: evidenceUrl(it.url) }));
-    return { id: r.id, shiftId: r.shift_id, ...body, decision: r.verdict ? { v: r.verdict, reason: r.reason, at: r.decided_at } : null };
-  });
+    `SELECT c.id, c.day, c.body, c.shift_id, d.verdict, d.reason, d.decided_at FROM cards c LEFT JOIN decisions d ON d.card_id = c.id
+     WHERE c.day BETWEEN ? AND ? ORDER BY c.day DESC, c.rank`,
+    from, to,
+  ).map(r => ({
+    day: r.day, card: { id: r.id, shiftId: r.shift_id, ...cardSnapshot(r.body), decision: r.verdict ? { v: r.verdict, reason: r.reason, at: r.decided_at } : null },
+  }));
 }
 
 // 用户每天花在拍板上的时间：从当天第一次看到卡，到当天最后一次拍板。按拍板发生的那天算，
@@ -32,8 +32,10 @@ function minutesSpent(db, tz, from, to) {
     if (d >= from && d <= to) lastByDay.set(d, row.decided_at);
   }
   let ms = 0;
+  const seenByDay = new Map(db.all('SELECT k, v FROM kv WHERE k BETWEEN ? AND ?', `seen:${from}`, `seen:${to}`)
+    .map(row => [row.k.slice(5), JSON.parse(row.v)]));
   for (const [d, last] of lastByDay) {
-    const seen = db.kvGet(`seen:${d}`);
+    const seen = seenByDay.get(d);
     if (seen) ms += Math.min(30 * 60000, Math.max(0, Date.parse(last) - Date.parse(seen)));
   }
   return ms;
@@ -43,13 +45,12 @@ export function buildState({ db, config, llm, day }) {
   const profile = getProfile(db, config);
   const runRow = db.get('SELECT * FROM runs WHERE day = ?', day);
   const stats = runRow ? JSON.parse(runRow.stats) : {};
-  const cards = cardsOf(db, day);
+  const recentCards = cardsOf(db, shiftDay(day, -3), day);
+  const cards = recentCards.filter(row => row.day === day).map(row => row.card);
   // 前三天里没拍板的卡：还留在「今日」底下，过了三天不再出现。
   // 今天才补拍的也留着，这样拍完能看到结果、留理由、改主意。
-  const backlog = db.all('SELECT DISTINCT day FROM cards WHERE day >= ? AND day < ? ORDER BY day DESC', shiftDay(day, -3), day)
-    .flatMap((r) => cardsOf(db, r.day)
-      .filter((c) => !c.decision || dayOf(new Date(c.decision.at), config.tz) === day)
-      .map((c) => ({ ...c, day: r.day })));
+  const backlog = recentCards.filter(row => row.day !== day && (!row.card.decision || dayOf(new Date(row.card.decision.at), config.tz) === day))
+    .map(row => ({ ...row.card, day: row.day }));
   const weekFrom = shiftDay(day, -6);
   const monthFrom = `${day.slice(0, 8)}01`;
 
@@ -70,16 +71,22 @@ export function buildState({ db, config, llm, day }) {
   const scannedThisMonth = db.get('SELECT COUNT(*) AS n FROM items WHERE day >= ?', monthFrom).n;
   const minutes = Math.round(minutesSpent(db, config.tz, monthFrom, day) / 60000);
 
-  const sources = db.all('SELECT * FROM sources ORDER BY builtin DESC, created_at').map((s) => ({
-    id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin), runnable: s.kind !== 'x-account',
-    scanned: db.get('SELECT COUNT(*) AS n FROM items WHERE source_id = ? AND day >= ?', s.id, weekFrom).n,
-    picked: db.get('SELECT COUNT(DISTINCT c.id) AS n FROM cards c JOIN items i ON i.shift_id = c.shift_id WHERE i.source_id = ? AND c.day >= ?', s.id, weekFrom).n,
-    lastOkAt: s.last_ok_at, error: s.last_error,
-  }));
+  const sources = db.all(`WITH scanned AS (
+    SELECT source_id, COUNT(*) AS n FROM items WHERE day BETWEEN ? AND ? GROUP BY source_id
+  ), picked AS (
+    SELECT i.source_id, COUNT(DISTINCT c.id) AS n FROM cards c JOIN items i ON i.shift_id = c.shift_id
+    WHERE c.day BETWEEN ? AND ? GROUP BY i.source_id
+  ) SELECT s.*, COALESCE(scanned.n, 0) AS scanned, COALESCE(picked.n, 0) AS picked
+    FROM sources s LEFT JOIN scanned ON scanned.source_id = s.id LEFT JOIN picked ON picked.source_id = s.id
+    ORDER BY s.builtin DESC, s.created_at`, weekFrom, day, weekFrom, day).map(s => ({
+      id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin), runnable: s.kind !== 'x-account',
+      scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
+      lastOkAt: s.last_ok_at, error: s.last_error,
+    }));
 
   const lastPush = db.get(`SELECT day, channel, body, sent_at, ok, error FROM pushes WHERE channel != 'test' ORDER BY id DESC LIMIT 1`);
   const lastDecided = cards.length && cards.every((c) => c.decision)
-    ? db.get('SELECT MAX(d.decided_at) AS t FROM decisions d JOIN cards c ON c.id = d.card_id WHERE c.day = ?', day).t
+    ? cards.reduce((last, c) => c.decision.at > last ? c.decision.at : last, '')
     : null;
   // cardsOf 已按 rank 排序，稳定排序保留同槽位内的顺序。
   const todayCards = cards.map((c) => ({ ...c, slot: c.slot || 'main' }))
@@ -96,7 +103,10 @@ export function buildState({ db, config, llm, day }) {
   }));
   const drops = followDrops.map(({ id, text, status }) => ({ id, text, status }));
   const counts = { today: funnel(db, day, day), week: funnel(db, weekFrom, day) };
+  const emptyNote = cards.length ? '' : (db.kvGet(`empty:${day}`) || '');
   return {
+    brand: 'nian',
+    settings: getSettings(db, config, profile),
     day,
     maxCards: config.maxCards,
     llm: { provider: llm.name, live: llm.live },
@@ -105,7 +115,7 @@ export function buildState({ db, config, llm, day }) {
     run: runRow ? { stage: runRow.stage, note: runRow.note, error: runRow.error, scanned: stats.scanned || 0, startedAt: runRow.started_at, finishedAt: runRow.finished_at } : null,
     cards,
     backlog,
-    emptyNote: cards.length ? '' : (db.kvGet(`empty:${day}`) || ''),
+    emptyNote,
     seenAt,
     finishedAt: lastDecided,
     today: {
@@ -114,6 +124,7 @@ export function buildState({ db, config, llm, day }) {
       qualifiedCount: todayCards.filter((c) => c.slot === 'main').length,
       status: runRow?.stage || '',
       statusReason: runRow?.note || runRow?.error || '',
+      emptyNote,
       seenAt,
       finishedAt,
       cards: todayCards,
@@ -140,7 +151,7 @@ export function buildState({ db, config, llm, day }) {
     me: getMe(db, config),
     push: {
       channels: channels(config).map((c) => ({ id: c.id, name: c.name })),
-      last: lastPush ? { day: lastPush.day, channel: lastPush.channel, body: lastPush.body, sentAt: lastPush.sent_at, ok: Boolean(lastPush.ok), error: lastPush.error } : null,
+      last: lastPush ? { day: lastPush.day, channel: lastPush.channel, body: lastPush.body, sentAt: lastPush.sent_at, ok: Boolean(lastPush.ok), error: safePushError(lastPush.error) } : null,
     },
   };
 }

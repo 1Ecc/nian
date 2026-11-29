@@ -40,13 +40,22 @@ export function initializeMe(db, profile) {
   });
 }
 
+/** 调用方持有事务，档案和设置的晨间时刻一起更新。 */
+export function writeProfile(db, previous, next) {
+  db.kvSet('profile', next);
+  if (!previous.confirmed && next.confirmed) db.kvSet('needs_backfill', true);
+  if (previous.pushTime !== next.pushTime) {
+    db.kvSet('settings', { ...db.kvGet('settings'), pushTime: next.pushTime });
+  }
+}
+
 // 调用方在同一事务内写入维度、条件并同步档案。保留旧档案专有字段。
 export function projectProfile(db, profile) {
   const conditions = db.kvGet('me_conditions');
   const dims = db.all('SELECT goals_json,about FROM me_dimensions WHERE lit=1 ORDER BY updated_at DESC, rowid');
   const goals = dims.flatMap(row => JSON.parse(row.goals_json));
   const { fromSeed, ...old } = profile;
-  db.kvSet('profile', { ...old, confirmed: true, meHasContext: dims.some(row => row.about.trim()),
+  writeProfile(db, old, { ...old, confirmed: true, meHasContext: dims.some(row => row.about.trim()),
     goals: [...new Set([...old.goals.filter(g => goals.includes(g)), ...goals])],
     hours: conditions.invest.hoursPerWeek, budget: conditions.invest.budgetPerMonth,
     have: conditions.have.map(x => x.text), wont: conditions.wont.map(x => x.text) });

@@ -149,6 +149,10 @@ CREATE TABLE IF NOT EXISTS pushes (
 `;
 
 const V22_SCHEMA = `
+CREATE TABLE IF NOT EXISTS card_chats (
+  card_id TEXT PRIMARY KEY, round INTEGER NOT NULL DEFAULT 0, messages_json TEXT NOT NULL DEFAULT '[]',
+  draft_patch_json TEXT, presets_json TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS shift_history (
   shift_id TEXT NOT NULL, day TEXT NOT NULL, stage TEXT NOT NULL, snapshot TEXT NOT NULL,
   PRIMARY KEY (shift_id, day)
@@ -209,7 +213,7 @@ export function numberWorks(db) {
 export function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   const handle = wrap(db);
   try {
     handle.tx(() => {
