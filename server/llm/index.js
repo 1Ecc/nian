@@ -1,7 +1,6 @@
 // 模型接入。流水线只认一个接口：
-//   llm.json({ day, step, model, effort, system, shared, user, schema }) → { data, usage, model }
-// shared 是所有用户共用的前缀（当天的变化池），user 是这个用户独有的部分。
-// 多用户时把缓存断点打在 shared 之后，同一天后面的用户只付缓存读取的钱。
+//   llm.json({ day, step, scope, model, effort, system, shared, user, schema }) → { data, usage, model }
+// scope 区分归并输入范围，shared 是请求内可供模型供应商缓存的前缀。
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -43,12 +42,19 @@ export function validate(schema, raw, step) {
 // 手动模式：把完整请求写成文件，等人（或另一个会话里的模型）把结果放回来。
 // 用于在没有 API 密钥时验证流水线，也方便逐字检查送给模型的内容。
 function createManualLlm(config) {
+  const root = config.user ? path.join(config.dataDir, 'users', config.user.id) : config.dataDir;
   return {
     name: 'manual',
     live: false,
-    async json({ day, step, system, shared = '', user, schema }) {
-      const dir = path.join(config.dataDir, 'llm', day);
-      const name = ['me-dialog', 'learn', 'refine'].includes(step) ? `${step}-${createHash('sha256').update(system + user).digest('hex').slice(0, 20)}` : step;
+    async json({ day, step, scope, system, shared = '', user, schema }) {
+      const dir = path.join(root, 'llm', day);
+      let name = step;
+      if (step === 'sift' && ['public', 'private'].includes(scope)) {
+        const hash = createHash('sha256').update(JSON.stringify([system, shared, user])).digest('hex').slice(0, 20);
+        name = `${step}-${scope}-${hash}`;
+      } else if (['me-dialog', 'learn', 'refine'].includes(step)) {
+        name = `${step}-${createHash('sha256').update(system + user).digest('hex').slice(0, 20)}`;
+      }
       const reqFile = path.join(dir, `${name}.request.md`);
       const resFile = path.join(dir, `${name}.response.json`);
       if (fs.existsSync(resFile)) {
@@ -60,7 +66,7 @@ function createManualLlm(config) {
         }
         return { data: validate(schema, raw, step), usage: null, model: 'manual' };
       }
-      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const doc = [
         `# ${step} · ${day}`,
         '## system', system,
@@ -123,7 +129,7 @@ export function createSwitchableLlm(config, deps = {}) {
   function switchable(user) {
     let current;
     const reload = () => {
-      const scoped = user ? { ...config, user, dataDir: path.join(config.dataDir, 'users', user.id) } : config;
+      const scoped = user ? { ...config, user } : config;
       const runtime = activeRuntime(scoped);
       const next = createLlm({ ...scoped, llm: { ...runtime } }, deps);
       // 每次调用捕获这套配置，进行中的请求不会读到后来切换的密钥。

@@ -9,6 +9,7 @@ related_adrs:
   - ADR-0003
   - ADR-0004
   - ADR-0005
+  - ADR-0006
 ---
 
 # 「账号与认证」技术架构与 UI 设计
@@ -135,11 +136,9 @@ CREATE TABLE IF NOT EXISTS auth_audit_logs (
 - **禁止环境变量开发 Key 误混入成员**：`PAIBAN_LLM` 等宿主机环境变量仅作兼容或测试注入（`fixture`），绝不为普通注册成员自动激活任何默认模型。
 
 ### 4. 日批流水线与调度器拆层（`server/pipeline/run.js` & `server/scheduler.js`）
-1. **公共阶段（`runSharedDaily`）**：由调度器在触发前执行一次，按启用过至少 1 次的内建公共源抓取 -> 规范去重 -> 若全局配置或 `owner` 有可用归并模型（`sharedSifter`）生成客观 `shifts`（或按用户各自用自己模型对公共未处理 `items` 做个人版筛选，保障零跨用户额度挪用——**严格规则**：未配置共享抓筛模型或不想由管理员代付 `sift` 费用时，`items` 抓取全站共用，而 `sift` 与 `translate` 均由各活跃用户的个人连接在隔离任务中独立执行！待实施阶段由 Codex 按如下无争议策略落地：
-   - **公共抓包（0 LLM 成本）**：所有内建开源信源定时并行抓一次存 `items(owner_user_id IS NULL)`；
-   - **个人 AI 筛选 + 写卡（100% 走个人连接）**：遍历所有未停用且有有效个人模型连接的 `users`，逐个隔离执行个人 `sift`（仅针对未产生过 `user_shift_states` 的公共新条 + 本人 `drops` / 自建源）与 `translate`，写入各自 `user_shift_states` 与 `cards` / `user_runs`；
-   - **个人到期提醒与晨间推送**：对照各自 `user_kv.settings.pushTime`（默认 `08:00`）独立发送至各自 `.secrets/users/<uid>/push.json` 配置的渠道）。
-   > 注：以上「公共抓包免费共用、个人模型完全自费隔离执行」**100% 满足 `ADR-0003`“绝不消耗一个用户的模型额度服务他人”**，且逻辑最干净无歧义。
+1. **公共阶段**按源定时抓取获准共享的材料，统一判重并生成带证据的客观变化。按 [ADR-0006](../ADR/0006-shared-signal-processing.md)，需要模型时使用独立平台连接和预算。未配置平台模型时继续规则加工，待处理项可续跑。管理员个人连接只服务本人。
+2. **私人阶段**按账号读取候选变化、个人投递和自建源。先用规则匹配订阅和等待条件，需要推理时使用该用户连接，结果写入对应的 `user_shift_states`、`cards` 和 `user_runs`。投递回执与单条优先处理见 [公共信号与私人推理](../../global/architecture/公共信号与私人推理.md)。
+3. **到期提醒与晨间推送**按账号时区和 `user_kv.settings.pushTime` 分批调度，发往该账号配置的推送目的地。
 
 ### 5. 路由、中间件与认证接口设计
 - 在 `server/index.js` / `server/api.js` 顶层中间件：

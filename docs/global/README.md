@@ -14,6 +14,8 @@
 - [architecture/提示词与推演设计.md](architecture/提示词与推演设计.md)：造物配方拆解与 Felix 四种野心跨界推演
 - [architecture/调研-信号源与推送.md](architecture/调研-信号源与推送.md)：信号源限制、授权合规与推送通道调研
 
+- [公共信号与私人推理](architecture/公共信号与私人推理.md) 说明事件共享、任务调度和存储迁移。
+
 ## 三、`delivery/` —— 跨板块交付边界与契约
 - [delivery/README.md](delivery/README.md)：Antigravity（前端）与 Codex（后端）分工边界及里程碑总表
 - [delivery/前后端接口契约.md](delivery/前后端接口契约.md)：REST API、字段枚举与 JSON 结构单一契约
@@ -21,3 +23,4 @@
 - [delivery/后端任务清单-Codex.md](delivery/后端任务清单-Codex.md)：`BE-01` ~ `BE-19` 与后续后端任务清单
 - [delivery/迭代规划.md](delivery/迭代规划.md)：一期（v2.x）→ 二期（Personal Agent）里程碑规划
 - [delivery/需求清单.md](delivery/需求清单.md)：R1–R61 历史与现行全量需求跟踪
+- [部署方案](delivery/部署方案.md) 说明单机启动、多人拓扑、配置和上线验收。

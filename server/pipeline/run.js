@@ -85,7 +85,7 @@ export async function fetchSharedSources({ db, day, ctx = {}, backfill = false }
   }
   const work = withLease(system, `${key}:lock`, async () => {
     seedSources(system);
-    const sources = supported(system.all(`SELECT s.* FROM sources s WHERE s.owner_user_id IS NULL
+    const sources = supported(system.all(`SELECT s.* FROM sources s WHERE s.owner_user_id IS NULL AND s.builtin=1
       AND (s.enabled=1 OR EXISTS (SELECT 1 FROM user_source_prefs p JOIN users u ON u.id=p.user_id
         WHERE p.source_id=s.id AND p.enabled=1 AND u.disabled=0))`));
     const saved = system.kvGet(key, {});
@@ -257,7 +257,7 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
   run.note = '';
 
   try {
-    if (backfillRequested && (!run.stats.backfill || run.stats.fetched)) {
+    if (backfillRequested && (!run.stats.backfill || (run.stage === 'done' && run.stats.fetched))) {
       run.stats = { since: new Date(Date.now() - 7 * 86400000).toISOString(), backfill: true };
       run.finished_at = null;
     }
@@ -286,13 +286,18 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
         if (needsBackfill && run.stats.backfill && !allFailed) db.kvDelete('needs_backfill');
       });
     }
-    if (llm.name === 'none') throw new LlmPending('还没接模型，先保留今天的信号', { missing: 'provider' });
-    if (!run.stats.sift) {
+    if (!run.stats.sift || !run.stats.siftPrivate) {
       run.stage = 'sifting';
       saveRun(db, run);
-      run.stats.sift = await siftDay({ db, llm, config, day });
-      saveRun(db, run);
+      for (const [scope, key] of [['public', 'sift'], ['private', 'siftPrivate']]) {
+        if (run.stats[key]) continue;
+        run.stats[key] = await siftDay({
+          db, llm, config, day, scope,
+          onComplete: stats => saveRun(db, { ...run, stats: { ...run.stats, [key]: stats } }),
+        });
+      }
     }
+    if (llm.name === 'none') throw new LlmPending('还没接模型，先保留今天的信号', { missing: 'provider' });
     if (!run.stats.translate) {
       run.stage = 'translating';
       saveRun(db, run);

@@ -189,7 +189,8 @@ const additions = {
     fate_reason: "TEXT NOT NULL DEFAULT ''", rescued: 'INTEGER NOT NULL DEFAULT 0' },
   shifts: { stage: "TEXT NOT NULL DEFAULT 'formed'", recipe_json: "TEXT NOT NULL DEFAULT '{}'",
     missing_evidence: "TEXT NOT NULL DEFAULT ''", days_seen: 'INTEGER NOT NULL DEFAULT 1',
-    prioritized: 'INTEGER NOT NULL DEFAULT 0', sent_to_wait_id: 'TEXT', created_at: 'TEXT' },
+    prioritized: 'INTEGER NOT NULL DEFAULT 0', sent_to_wait_id: 'TEXT', created_at: 'TEXT',
+    sift_scope: "TEXT CHECK(sift_scope IN ('public','private'))" },
   drops: { rescue_item_id: 'TEXT' },
   me_dimension_events: { added_goal: "TEXT NOT NULL DEFAULT ''", added_summary: "TEXT NOT NULL DEFAULT ''" },
   waits: { origin: "TEXT NOT NULL DEFAULT 'card'", ready_items_json: "TEXT NOT NULL DEFAULT '[]'",
@@ -320,6 +321,19 @@ function migrateUsers(db) {
   db.kvSet('legacy_staged', true);
 }
 
+function migrateLegacySignalOwnership(db) {
+  if (db.kvGet('signal_scope_migrated')) return;
+  const owner = db.get("SELECT id FROM users WHERE role='owner' ORDER BY created_at,id LIMIT 1")?.id ?? LEGACY_USER;
+  // 旧库里缺少公共来源凭据的条目及其变化，和投递一样归原主人。
+  db.run(`UPDATE items AS i SET owner_user_id=? WHERE i.owner_user_id IS NULL
+    AND (i.source_id='drop' OR NOT EXISTS (
+      SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.builtin=1 AND s.owner_user_id IS NULL))`, owner);
+  db.run(`UPDATE shifts AS s SET owner_user_id=? WHERE s.owner_user_id IS NULL
+    AND (NOT EXISTS (SELECT 1 FROM items i WHERE i.shift_id=s.id)
+      OR EXISTS (SELECT 1 FROM items i WHERE i.shift_id=s.id AND (i.owner_user_id IS NOT NULL OR i.rescued=1)))`, owner);
+  db.kvSet('signal_scope_migrated', true);
+}
+
 export function hasPendingLegacy(db) {
   return scopedTables.some(table => db.get(`SELECT 1 FROM ${table} WHERE user_id IN (?, '') LIMIT 1`, LEGACY_USER))
     || ownedTables.some(table => db.get(`SELECT 1 FROM ${table} WHERE owner_user_id IN (?, '') LIMIT 1`, LEGACY_USER));
@@ -367,6 +381,7 @@ export function openDb(file) {
         }
       }
       migrateUsers(handle);
+      migrateLegacySignalOwnership(handle);
       numberWorks(handle);
     });
     return handle;

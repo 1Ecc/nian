@@ -119,10 +119,14 @@ function oldStore(file, root) {
       INSERT INTO items VALUES
         ('drop:old-drop','drop','旧投喂正文','${NOW}','${DAY}','shift','','old-shift',1),
         ('legacy-rss:1','legacy-rss','旧私人 RSS','${NOW}','${DAY}','weak','分数低',NULL,0),
+        ('removed-source:1','removed-source','来源不明的旧材料','${NOW}','${DAY}','shift','','old-mixed',0),
+        ('public-old:2','public-old','旧混合变化的公共证据','${NOW}','${DAY}','shift','','old-mixed',0),
         ('public-old:1','public-old','旧公共条目','${NOW}','${DAY}','new','',NULL,0);
       CREATE TABLE shifts(id TEXT PRIMARY KEY,day TEXT,title TEXT,shift TEXT,who TEXT,kind TEXT,
         item_count INTEGER,fate TEXT,fate_reason TEXT,card_id TEXT);
-      INSERT INTO shifts VALUES('old-shift','${DAY}','旧变化','旧变化细节','个人','作品',1,'card','','old-card');
+      INSERT INTO shifts VALUES
+        ('old-shift','${DAY}','旧变化','旧变化细节','个人','作品',1,'card','','old-card'),
+        ('old-mixed','${DAY}','旧混合变化','混有来源不明的证据','个人','作品',2,'pool','',NULL);
       CREATE TABLE cards(id TEXT PRIMARY KEY,day TEXT,rank INTEGER,shift_id TEXT,body TEXT,created_at TEXT);
       CREATE TABLE trials(id TEXT PRIMARY KEY,card_id TEXT,goal TEXT,title TEXT,steps TEXT,pass TEXT,stop TEXT,
         total_days INTEGER,start_day TEXT,result TEXT,result_at TEXT);
@@ -165,7 +169,9 @@ test('旧库暂存、重开和首次认领保留主键、旧档案、归属、�
     ['user_item_rescues', 'item_id', 'drop:old-drop'], ['user_shift_states', 'shift_id', 'old-shift'],
   ]) assert.equal(app.db.get(`SELECT user_id FROM ${table} WHERE ${key}=?`, value).user_id, ownerId, table);
   assert.equal(app.db.get("SELECT owner_user_id FROM shifts WHERE id='old-shift'").owner_user_id, ownerId);
+  assert.equal(app.db.get("SELECT owner_user_id FROM shifts WHERE id='old-mixed'").owner_user_id, ownerId);
   assert.equal(app.db.get("SELECT owner_user_id FROM items WHERE id='legacy-rss:1'").owner_user_id, ownerId);
+  assert.equal(app.db.get("SELECT owner_user_id FROM items WHERE id='removed-source:1'").owner_user_id, ownerId);
   assert.equal(app.db.get("SELECT owner_user_id FROM sources WHERE id='legacy-rss'").owner_user_id, ownerId);
   assert.equal(app.db.get("SELECT owner_user_id FROM items WHERE id='public-old:1'").owner_user_id, null);
   assert.equal(app.db.get("SELECT owner_user_id FROM sources WHERE id='public-old'").owner_user_id, null);
@@ -192,7 +198,9 @@ test('旧库暂存、重开和首次认领保留主键、旧档案、归属、�
   }
   const member = await app.member(owner);
   const otherSignals = (await member.send('GET', '/api/signals/items')).body.items;
-  assert.deepEqual(otherSignals.map(i => i.id), ['public-old:1']);
+  assert.deepEqual(otherSignals.map(i => i.id), ['public-old:1', 'public-old:2']);
+  assert.equal(otherSignals[1].shiftId, null);
+  assert.equal((await member.send('GET', '/api/signals/shifts/old-mixed')).status, 404);
   assert.equal((await member.send('GET', '/api/signals/shifts/old-shift')).status, 404);
   assert.equal((await member.send('GET', '/api/follow/items/trial/old-trial')).status, 404);
   assert.equal((await member.send('GET', '/api/settings')).body.pushChannels.serverchanConfigured, false);
@@ -650,11 +658,20 @@ test('命令行默认选启用的主人，支持用账号或 ID 指定成员', a
   assert.match(empty.stderr, /初始化管理员账号/);
   const owner = await app.owner();
   const member = await app.member(owner);
-  for (const [user, note] of [[owner.user, '主人日批'], [member.user, '成员日批']]) {
-    app.db.run("INSERT INTO user_runs(user_id,day,stage,started_at,note) VALUES(?,?,'done',?,?)", user.id, DAY, NOW, note);
+  for (const [user, note, model] of [[owner.user, '主人日批', '主人私人模型'], [member.user, '成员日批', '成员私人模型']]) {
+    const stats = { siftPrivate: { usage: { input: 12, output: 5 }, model } };
+    app.db.run("INSERT INTO user_runs(user_id,day,stage,started_at,note,stats) VALUES(?,?,'done',?,?,?)", user.id, DAY, NOW, note, JSON.stringify(stats));
   }
-  assert.match(run().stdout, /主人日批/);
-  for (const user of [member.user.id, member.user.username]) assert.match(run('--user', user).stdout, /成员日批/);
+  const ownerStatus = run().stdout;
+  assert.match(ownerStatus, /主人日批/);
+  assert.match(ownerStatus, /siftPrivate：输入 12 token，输出 5 token（主人私人模型）/);
+  assert.doesNotMatch(ownerStatus, /成员私人模型/);
+  for (const user of [member.user.id, member.user.username]) {
+    const memberStatus = run('--user', user).stdout;
+    assert.match(memberStatus, /成员日批/);
+    assert.match(memberStatus, /siftPrivate：输入 12 token，输出 5 token（成员私人模型）/);
+    assert.doesNotMatch(memberStatus, /主人私人模型/);
+  }
   await owner.send('PUT', '/api/admin/users/' + member.user.id + '/status', { disabled: true });
   assert.equal(run('--user', member.user.username).status, 1);
 });

@@ -7,12 +7,12 @@
 | 模块目录 | 主题 | 状态 | 版本 | 入口文档 | 关联 ADR |
 |---|---|---|---|---|---|
 | [00-全局与视觉/](00-全局与视觉/README.md) | 导航框架、视觉基线与全局渐进披露红线 | `active` | `v2.2` | [README.md](00-全局与视觉/README.md) | [ADR-0001](ADR/0001-decision-driven-personal-agent.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
-| [01-今日/](01-今日/README.md) | 单卡翻页卡组、三层结构、叫醒卡/野卡、改一改 | `review` | `v2.2` | [prd.md](01-今日/prd.md), [design.md](01-今日/design.md), [prompt.md](01-今日/prompt.md) | [ADR-0002](ADR/0002-daily-card-cap-and-slots.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
-| [02-跟进/](02-跟进/README.md) | `在试/在等/战绩`、原卡详情、双卡册、统一 `xxx.md` 导出 | `review` | `v2.2` | [prd.md](02-跟进/prd.md), [design.md](02-跟进/design.md) | [ADR-0002](ADR/0002-daily-card-cap-and-slots.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
-| [03-信号/](03-信号/README.md) | 4 格一体化漏斗、5 类杠杆、配方详情与捞回 | `review` | `v2.2` | [prd.md](03-信号/prd.md), [design.md](03-信号/design.md), [prompt.md](03-信号/prompt.md) | [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
+| [01-今日/](01-今日/README.md) | 单卡翻页卡组、三层结构、叫醒卡/野卡、改一改 | `review` | `v2.2` | [prd.md](01-今日/prd.md), [design.md](01-今日/design.md), [prompt.md](01-今日/prompt.md) | [ADR-0002](ADR/0002-daily-card-cap-and-slots.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0006](ADR/0006-shared-signal-processing.md) |
+| [02-跟进/](02-跟进/README.md) | `在试/在等/战绩`、原卡详情、双卡册、统一 `xxx.md` 导出 | `review` | `v2.2` | [prd.md](02-跟进/prd.md), [design.md](02-跟进/design.md) | [ADR-0002](ADR/0002-daily-card-cap-and-slots.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0006](ADR/0006-shared-signal-processing.md) |
+| [03-信号/](03-信号/README.md) | 4 格一体化漏斗、5 类杠杆、配方详情与捞回 | `review` | `v2.2` | [prd.md](03-信号/prd.md), [design.md](03-信号/design.md), [prompt.md](03-信号/prompt.md) | [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0006](ADR/0006-shared-signal-processing.md) |
 | [04-我/](04-我/README.md) | 统一 7 维度、分栏引导对话、我的条件 4 行摘要 | `accepted` | `v2.2` | [prd.md](04-我/prd.md), [design.md](04-我/design.md), [prompt.md](04-我/prompt.md) | [ADR-0001](ADR/0001-decision-driven-personal-agent.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
 | [05-设置与连接/](05-设置与连接/README.md) | 5 Tab 系统设置、信号源、本机/BYOK 模型连接、微信推送与数据导出 | `review` | `v2.2` | [prd.md](05-设置与连接/prd.md), [design.md](05-设置与连接/design.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
-| [06-账号与认证/](06-账号与认证/README.md) | 多账号 `user_id` 隔离、邀请码准入、会话认证、账号安全与远程开关 | `review` | `v2.3` | [prd.md](06-账号与认证/prd.md), [design.md](06-账号与认证/design.md), [todo.md](06-账号与认证/todo.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0005](ADR/0005-multi-user-account-and-auth-isolation.md) |
+| [06-账号与认证/](06-账号与认证/README.md) | 多账号 `user_id` 隔离、邀请码准入、会话认证、账号安全与远程开关 | `review` | `v2.3` | [prd.md](06-账号与认证/prd.md), [design.md](06-账号与认证/design.md), [todo.md](06-账号与认证/todo.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0005](ADR/0005-multi-user-account-and-auth-isolation.md), [ADR-0006](ADR/0006-shared-signal-processing.md) |
 
 > 状态说明：`draft` 草案梳理中 · `review` Spec/原型/后端已落盘待 ecc 验收 · `accepted` 已验收定案 · `active` 持续生效约束。
 
@@ -25,9 +25,11 @@
 | `ADR-0003` | 模型接入采用 BYOK 与本机订阅 CLI 隔离模式 | `accepted` | 2026-11-28 | [0003-byok-and-local-cli-models.md](ADR/0003-byok-and-local-cli-models.md) |
 | `ADR-0004` | 纯前端原型展示、纸墨渐进披露与人话规范 | `accepted` | 2026-11-28 | [0004-progressive-disclosure-and-plain-language.md](ADR/0004-progressive-disclosure-and-plain-language.md) |
 | `ADR-0005` | 多账号数据隔离、会话认证与网络开放边界 | `accepted` | 2026-11-29 | [0005-multi-user-account-and-auth-isolation.md](ADR/0005-multi-user-account-and-auth-isolation.md) |
+| `ADR-0006` | 公共信号共享加工与私人推理自费 | `accepted` | 2026-11-29 | [0006-shared-signal-processing.md](ADR/0006-shared-signal-processing.md) |
 
 ## 常用跨板块直达（`../global/`）
 
 - 接口契约：[前后端接口契约.md](../global/delivery/前后端接口契约.md)
 - 交付与台账：[delivery/README.md](../global/delivery/README.md) · [前端与体验任务清单.md](../global/delivery/前端与体验任务清单.md) · [后端任务清单-Codex.md](../global/delivery/后端任务清单-Codex.md)
 - 技术架构：[系统架构.md](../global/architecture/系统架构.md) · [后端架构-信号与我.md](../global/architecture/后端架构-信号与我.md)
+- 多人部署：[公共信号与私人推理](../global/architecture/公共信号与私人推理.md) · [部署方案](../global/delivery/部署方案.md)

@@ -6,13 +6,15 @@ export const visibleSources = `(SELECT s.id,s.kind,s.name,s.descr,s.config,s.bui
 
 export const visibleItems = `(SELECT i.rowid,i.id,i.source_id,i.url,i.title,i.summary,i.author,i.published_at,i.fetched_at,i.day,i.score,
     i.owner_user_id, COALESCE(t.fate,'new') AS fate, COALESCE(t.fate_reason,'') AS fate_reason,
-    t.shift_id, CASE WHEN i.owner_user_id IS NULL THEN i.shift_id END AS shared_shift_id, COALESCE(r.rescued,0) AS rescued
+    t.shift_id, CASE WHEN i.owner_user_id IS NULL AND shared.owner_user_id IS NULL THEN shared.id END AS shared_shift_id,
+    COALESCE(r.rescued,0) AS rescued
   FROM items i LEFT JOIN user_item_states t ON t.item_id=i.id AND t.user_id=$user
   LEFT JOIN user_item_rescues r ON r.item_id=i.id AND r.user_id=$user
+  LEFT JOIN shifts shared ON shared.id=i.shift_id
   WHERE i.owner_user_id IS NULL OR i.owner_user_id=$user)`;
 
 export const visibleShifts = `(SELECT s.id,s.day,s.title,s.shift,s.who,s.kind,s.item_count,s.stage,s.recipe_json,
-    s.missing_evidence,s.days_seen,s.created_at,s.owner_user_id,
+    s.missing_evidence,s.days_seen,s.created_at,s.owner_user_id,s.sift_scope,
     COALESCE(t.fate,'pool') AS fate,COALESCE(t.fate_reason,'') AS fate_reason,t.card_id,
     COALESCE(t.prioritized,0) AS prioritized,t.sent_to_wait_id
   FROM shifts s LEFT JOIN user_shift_states t ON t.shift_id=s.id AND t.user_id=$user
