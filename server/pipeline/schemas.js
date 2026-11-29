@@ -65,6 +65,22 @@ export const TranslateOutput = z.object({
   emptyNote: z.string(),
 });
 
+const patchText = (max) => z.string().trim().min(1).max(max);
+export const RefineOutput = z.object({
+  reply: patchText(2000),
+  draftPatch: z.object({
+    yours: patchText(500).optional(),
+    cost: patchText(60).optional(),
+    cheaper: z.string().trim().max(200).optional(),
+    test: z.object({
+      steps: z.array(patchText(120)).min(1).max(5).optional(),
+      pass: patchText(160).optional(),
+      stop: patchText(160).optional(),
+      days: z.number().int().min(1).max(60).optional(),
+    }).optional(),
+  }),
+});
+
 export const ProfileDraft = z.object({
   goals: z.array(z.string()),
   hours: z.number(),

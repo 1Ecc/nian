@@ -43,35 +43,48 @@ function weeklyHours(card) {
 }
 
 // 一张卡拍板后产生的记录都用卡的 id 关联，改主意时据此清掉。
-function clearOutcome(db, cardId) {
-  db.run('DELETE FROM trials WHERE card_id = ? AND result IS NULL', cardId);
+function clearOutcome(db, cardId, keepTrial = false) {
+  if (!keepTrial) db.run('DELETE FROM trials WHERE id = ? AND result IS NULL', `t-${cardId}`);
   db.run('DELETE FROM waits WHERE card_id = ? AND closed_at IS NULL', cardId);
-  db.run(`DELETE FROM ledger WHERE card_id = ? AND tag = '待对账'`, cardId);
+  db.run(`DELETE FROM ledger WHERE id = ? AND tag = '待对账' AND reopened_at IS NULL`, `l-${cardId}`);
+}
+
+function insertTrial(db, { id, cardId, card, today }) {
+  const test = card.test ?? {};
+  const planSteps = test.steps?.length ? test.steps : card.blueprint?.steps;
+  const steps = planSteps?.length ? planSteps : ['用新方案跑通最小验证'];
+  db.run(
+    `INSERT INTO trials (id, card_id, goal, title, steps, pass, stop, total_days, start_day, weekly_hours, tier, serial)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, cardId, card.goal || '', card.title, JSON.stringify(steps.map((t) => ({ t, done: false }))),
+    test.pass || card.blueprint?.passLine || '最小验证能完整跑通',
+    test.stop || card.blueprint?.stopLine || '达到预计投入仍未跑通就停', test.days || 7, today,
+    weeklyHours(card), card.tier || 'raw', card.serial || card.blueprint?.serial || null,
+  );
 }
 
 export function decide(db, cardId, verdict, today) {
   if (!VERDICTS.has(verdict)) throw new UserError('拍板只有三个选项：试一下、再等等、不做');
-  const card = cardOf(db, cardId);
-  const b = card.body;
-  const waitId = b.slot === 'awaken' ? b.waitId : null;
   db.tx(() => {
-    clearOutcome(db, cardId);
+    const { body: b } = cardOf(db, cardId);
+    const waitId = b.slot === 'awaken' ? b.waitId : null;
+    const trialId = `t-${cardId}`;
+    const trial = db.get('SELECT result FROM trials WHERE id = ?', trialId);
+    if (trial && trial.result !== null) throw new UserError('该试做已结算，不能重新打开', 409);
+    const keepTrial = verdict === 'try' && Boolean(trial);
+    clearOutcome(db, cardId, keepTrial);
     db.run(
       `INSERT INTO decisions (card_id, verdict, reason, decided_at) VALUES (?, ?, '', ?)
-       ON CONFLICT(card_id) DO UPDATE SET verdict = excluded.verdict, reason = '', decided_at = excluded.decided_at`,
-      cardId, verdict, nowIso(),
+       ON CONFLICT(card_id) DO UPDATE SET verdict = excluded.verdict, reason = '', decided_at = excluded.decided_at
+       WHERE NOT (? AND decisions.verdict = excluded.verdict)`,
+      cardId, verdict, nowIso(), Number(keepTrial),
     );
     if (verdict === 'try') {
-      db.run(
-        `INSERT OR REPLACE INTO trials (id, card_id, goal, title, steps, pass, stop, total_days, start_day, weekly_hours, tier, serial)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        `t-${cardId}`, cardId, b.goal, b.title, JSON.stringify(b.test.steps.map((t) => ({ t, done: false }))), b.test.pass, b.test.stop, b.test.days, today,
-        weeklyHours(b), b.tier || 'raw', b.serial || b.blueprint?.serial || null,
-      );
-      if (waitId) db.run("UPDATE waits SET closed_at = ?, status = '接住了，开始试', status_day = ? WHERE id = ?", nowIso(), today, waitId);
+      if (!keepTrial) insertTrial(db, { id: trialId, cardId, card: b, today });
+      if (waitId && !keepTrial) db.run("UPDATE waits SET closed_at = ?, status = '接住了，开始试', status_day = ? WHERE id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL)", nowIso(), today, waitId, cardId);
     } else if (verdict === 'wait') {
       if (waitId) {
-        db.run("UPDATE waits SET closed_at = NULL, hit = 0, status = '又等一阵', status_day = ? WHERE id = ?", today, waitId);
+        db.run("UPDATE waits SET closed_at = NULL, hit = 0, status = '又等一阵', status_day = ? WHERE id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL)", today, waitId, cardId);
       } else {
         const waitFor = b.waitFor || '出现更强的证据';
         db.run(
@@ -82,11 +95,12 @@ export function decide(db, cardId, verdict, today) {
       }
     } else {
       db.run(
-        `INSERT OR REPLACE INTO ledger (id, card_id, verdict, title, day, outcome, tag) VALUES (?, ?, 'pass', ?, ?, ?, '待对账')`,
+        `INSERT INTO ledger (id, card_id, verdict, title, day, outcome, tag) VALUES (?, ?, 'pass', ?, ?, ?, '待对账') ON CONFLICT(id) DO NOTHING`,
         `l-${cardId}`, cardId, b.title, today, '一个月后告诉你，这件事后来怎样了。',
       );
-      if (waitId) db.run("UPDATE waits SET closed_at = ?, status = '这次不做了', status_day = ? WHERE id = ?", nowIso(), today, waitId);
+      if (waitId) db.run("UPDATE waits SET closed_at = ?, status = '这次不做了', status_day = ? WHERE id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL)", nowIso(), today, waitId, cardId);
     }
+    feedback(db, 'decide', 'card', cardId, { verdict });
   });
 }
 
@@ -96,14 +110,18 @@ export function undo(db, cardId) {
     clearOutcome(db, cardId);
     const removed = db.run('DELETE FROM decisions WHERE card_id = ?', cardId);
     if (removed.changes && card.body.slot === 'awaken' && card.body.waitId) {
-      db.run("UPDATE waits SET closed_at = NULL, hit = 1, status = '等的条件有动静了', status_day = ? WHERE id = ?", card.day, card.body.waitId);
+      db.run("UPDATE waits SET closed_at = NULL, hit = 1, status = '等的条件有动静了', status_day = ? WHERE id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL)", card.day, card.body.waitId, cardId);
     }
   });
 }
 
 export function setReason(db, cardId, reason) {
-  const changed = db.run('UPDATE decisions SET reason = ? WHERE card_id = ?', clip(reason, 120), cardId);
-  if (!changed.changes) throw new UserError('这张卡还没拍板', 409);
+  db.tx(() => {
+    const text = clip(reason, 120);
+    const changed = db.run('UPDATE decisions SET reason = ? WHERE card_id = ?', text, cardId);
+    if (!changed.changes) throw new UserError('这张卡还没拍板', 409);
+    feedback(db, 'reason', 'card', cardId, { reason: text });
+  });
 }
 
 export function setStep(db, trialId, index, done) {
@@ -119,8 +137,10 @@ export function setStep(db, trialId, index, done) {
 export function setTrialResult(db, trialId, result, today, submittedImpact) {
   if (result !== 'go' && result !== 'stop' && result !== 'extend') throw new UserError('请选择成了、再试几天或没成', 400);
   if (result === 'extend') {
-    const updated = db.run('UPDATE trials SET total_days = MIN(60, total_days + 7) WHERE id = ?', trialId);
-    if (!updated.changes) throw new UserError('没有这件在试的事', 404);
+    db.tx(() => {
+      if (trialOf(db, trialId).result !== null) throw new UserError('该试做已结算，不能再延长', 409);
+      db.run('UPDATE trials SET total_days = MIN(60, total_days + 7) WHERE id = ? AND result IS NULL', trialId);
+    });
     return;
   }
   db.tx(() => {
@@ -150,24 +170,48 @@ export function setTrialResult(db, trialId, result, today, submittedImpact) {
 
 /** 不等了：从“在等”放掉，记进对账。 */
 export function dropWait(db, waitId, today) {
-  const w = db.get('SELECT * FROM waits WHERE id = ? AND closed_at IS NULL', waitId);
-  if (!w) throw new UserError('没有这件在等的事', 404);
   db.tx(() => {
+    const w = db.get('SELECT * FROM waits WHERE id = ? AND closed_at IS NULL', waitId);
+    if (!w) throw new UserError('没有这件在等的事', 404);
     db.run('UPDATE waits SET closed_at = ? WHERE id = ?', nowIso(), waitId);
     db.run(
       `INSERT OR REPLACE INTO ledger (id, card_id, verdict, title, day, outcome, tag) VALUES (?, ?, 'pass', ?, ?, ?, '待对账')`,
       `l-${waitId}`, w.card_id, w.title, today, `等“${w.wait_for}”没等到，放掉了。一个月后告诉你后来怎样了。`,
     );
     if (w.card_id) db.run(`UPDATE decisions SET verdict = 'pass' WHERE card_id = ?`, w.card_id);
+    feedback(db, 'drop_wait', 'wait', waitId, {});
   });
 }
 
-/** 放过的事想重新考虑：记下来，下一次写卡时会带上。 */
 export function reopen(db, ledgerId, today) {
   db.tx(() => {
-    const changed = db.run('UPDATE ledger SET reopened_at = ? WHERE id = ?', today, ledgerId);
-    if (!changed.changes) throw new UserError('没有这条对账记录', 404);
+    const entry = db.get('SELECT * FROM ledger WHERE id = ?', ledgerId);
+    if (!entry) throw new UserError('没有这条对账记录', 404);
+    const baseId = `t-reopen-${ledgerId}`;
+    const attempts = db.all("SELECT id, result FROM trials WHERE id = ? OR card_id = ? OR (substr(id, 1, ?) = ? AND substr(id, ?) NOT GLOB '*[^0-9]*')",
+      baseId, entry.card_id, baseId.length + 2, `${baseId}-r`, baseId.length + 3);
+    const open = attempts.some(t => t.result === null);
+    if (entry.reopened_at && open) return;
+    if (!open) {
+      const taken = new Set(attempts.map(t => t.id));
+      let id = baseId;
+      for (let n = 2; taken.has(id); n += 1) id = `${baseId}-r${n}`;
+      const original = entry.card_id && db.get('SELECT body FROM cards WHERE id = ?', entry.card_id);
+      const card = { title: entry.title, ...cardSnapshot(original?.body) };
+      insertTrial(db, { id, cardId: entry.card_id, card, today });
+    }
+    db.run('UPDATE ledger SET reopened_at = ? WHERE id = ?', today, ledgerId);
     feedback(db, 'reopen', 'ledger', ledgerId, {});
+  });
+}
+
+export function recordLaunch(db, kind, id) {
+  if (kind !== 'card' && kind !== 'trial') throw new UserError('开工指令只能从原卡或试做导出');
+  db.tx(() => {
+    const { title } = kind === 'card' ? cardOf(db, id).body : trialOf(db, id);
+    if (!db.get("SELECT 1 FROM feedback_events WHERE event_type = 'prompt_launch' AND entity_type = ? AND entity_id = ?", kind, id)) {
+      feedback(db, 'prompt_launch', kind, id, { title });
+    }
   });
 }
 

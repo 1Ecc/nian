@@ -19,7 +19,7 @@ export function computeEnergySummary(state) {
   const active = state.follow.trials.filter((t) => !t.result);
   const usedHours = active.reduce((sum, t) => sum + (Number(t.weeklyHours) || 0), 0);
   const maxSlots = state.follow.slots.maxSlots;
-  const budget = state.follow.slots.weeklyBudgetHours;
+  const budget = state.me?.conditions?.invest?.hoursPerWeek || state.follow.slots.weeklyBudgetHours;
   return {
     maxSlots,
     usedSlots: active.length,
@@ -28,6 +28,38 @@ export function computeEnergySummary(state) {
     usedHours,
     remainingHours: Math.max(0, +(budget - usedHours).toFixed(1)),
   };
+}
+
+export function getDueTrials(state) {
+  const fromTrials = (state.follow?.trials || [])
+    .filter((t) => !t.result && (t.day >= t.total))
+    .map((t) => ({
+      id: t.id,
+      title: t.title,
+      day: t.day,
+      total: t.total,
+      pass: t.pass,
+      stop: t.stop,
+    }));
+  const fallback = (state.today?.dueTrials || []).filter((d) => !d.resolved && !fromTrials.some((t) => t.id === d.id));
+  return [...fromTrials, ...fallback];
+}
+
+export function getRefineCapsules(card) {
+  const hours = Number(card?.weeklyHours) || 0;
+  const firstLabel = hours > 0 && hours <= 4 ? '压到 1 小时最小验证' : '砍到周末 4 小时';
+  return [
+    { key: 'cut_4h', label: firstLabel },
+    { key: 'shift_angle', label: '换个切口' },
+    { key: 'critique', label: '泼泼冷水' },
+    { key: 'retool', label: '按我手头的工具重配' },
+  ];
+}
+
+export function computeSavedHours(ledger) {
+  const stops = (ledger?.stops || []).reduce((sum, s) => sum + (Number(s.savedHours) || 6), 0);
+  const passes = (ledger?.goodPasses || []).reduce((sum, g) => sum + (Number(g.savedHours) || 10), 0);
+  return stops + passes;
 }
 
 export function formatDuration(ms) {
@@ -120,8 +152,6 @@ function renderDeckCard(card, state, deck) {
   const effectivePass = card.blueprint?.passLine || patch?.test?.pass || card.test?.pass || '';
   const effectiveStop = card.blueprint?.stopLine || patch?.test?.stop || card.test?.stop || '';
   const energy = computeEnergySummary(state);
-  const launchTargetId = state.settings?.defaultLaunchTarget || 'claude-code';
-  const launchTargetName = COPY.launchTargets.find((x) => x.id === launchTargetId)?.name || 'Claude Code';
   const isRefining = state.ui?.todayRefineId === card.id;
 
   const wildBanner = card.slot === 'wild' ? `
@@ -227,7 +257,7 @@ function renderDeckCard(card, state, deck) {
           ` : ''}
           ${card.recipe ? `
             <section class="today-detail-sec">
-              <h4>他是怎么做到的</h4>
+              <h4>原作者是怎么做的</h4>
               ${renderHowHeDidIt(card.recipe)}
             </section>
           ` : ''}
@@ -406,7 +436,7 @@ export function renderTodayRefinePane(state) {
         `}
 
         <div class="today-refine-capsules">
-          ${COPY.refineCapsules.map((c) => `
+          ${getRefineCapsules(card).map((c) => `
             <button type="button" class="chat-opt-btn" data-action="refine-capsule" data-id="${esc(card.id)}" data-key="${esc(c.key)}">${esc(c.label)}</button>
           `).join('')}
         </div>
@@ -415,11 +445,10 @@ export function renderTodayRefinePane(state) {
       <div class="chat-foot today-refine-foot">
         <form class="chat-input-wrap" data-action="refine-submit" data-id="${esc(card.id)}">
           <input class="chat-input" name="msg" placeholder="例如：去掉后端，只留纯前端和 1 个样本" autocomplete="off" required>
-          <button class="btn primary sm" type="submit" style="border-radius:99px;">发送</button>
+          <button class="chat-send-btn" type="submit" aria-label="发送">↑</button>
         </form>
         <div class="today-refine-actions">
           <button type="button" class="btn primary sm" data-action="forge-blueprint" data-id="${esc(card.id)}">就这么定</button>
-          <button type="button" class="btn ghost sm" data-action="close-today-refine">收起</button>
         </div>
       </div>
     </div>
@@ -429,7 +458,7 @@ export function renderTodayRefinePane(state) {
 export function renderTodayView(state) {
   const t = state.today;
   const deck = getTodayDeck(state);
-  const dueList = (t.dueTrials || []).filter((d) => !d.resolved);
+  const dueList = getDueTrials(state);
   const mainCount = deck.mainCards.length;
   const awakenCount = deck.awakenCards.length;
 
@@ -437,16 +466,16 @@ export function renderTodayView(state) {
   let sub = '';
   if (!deck.ordered.length) {
     lead = `今天替你看了 ${t.scannedCount} 条，还没写成卡。`;
-    sub = `${esc(COPY.emptyToday(t.scannedCount))} <a class="today-inline-link" href="#/signals">去看信号漏斗</a>`;
+    sub = `${esc(COPY.emptyToday(t.scannedCount))} <a class="today-inline-link" href="#/signals">去看筛选过程</a>`;
   } else if (deck.coreAllDecided) {
     lead = `今天的 ${deck.coreCards.length} 件事拍完了。`;
-    sub = `用时 ${formatDuration((t.finishedAt || Date.now()) - t.seenAt)}。${deck.wildCards.length ? '还有一张额外的野卡，看看就好。' : '<a class="today-inline-link" href="#/follow">去看跟进</a>'}`;
+    sub = `用时 ${formatDuration((t.finishedAt || Date.now()) - t.seenAt)}。${deck.wildCards.length ? '还有一张额外的奇想，看看就好。' : '<a class="today-inline-link" href="#/follow">去看跟进</a>'}`;
   } else {
     lead = mainCount > 0
       ? `今天替你看了 ${t.scannedCount} 条，<br>值得你拍板的有 <span class="today-accent">${mainCount}</span> 件。`
       : `今天替你看了 ${t.scannedCount} 条，没有新的主卡。`;
     const awakenNote = awakenCount > 0
-      ? `<span class="today-sub-awaken">另外，你等的${awakenCount === 1 ? '一件事' : ` ${awakenCount} 件事`}有动静了。</span>`
+      ? `<span class="today-sub-awaken">另外，你等的 ${awakenCount} 件事有动静了，排在最前${awakenCount === 1 ? '第 1 张' : `前 ${awakenCount} 张`}。</span>`
       : '';
     sub = `其余的都替你略过了。<a class="today-inline-link" href="#/signals">看它是怎么筛的</a>${awakenNote}`;
   }
@@ -456,6 +485,19 @@ export function renderTodayView(state) {
   const currentSlide = slides[idx];
   const dir = state.ui?.todayDir;
   const slideAnimClass = dir === 'next' ? 'slide-in-right' : dir === 'prev' ? 'slide-in-left' : '';
+
+  let locatorText = '';
+  if (currentSlide?.type === 'closing') {
+    locatorText = '今日拍板收尾';
+  } else if (currentSlide?.card) {
+    const slot = currentSlide.card.slot || 'main';
+    if (slot === 'awaken') locatorText = `第 ${idx + 1}/${slides.length} 张 · 等的事有动静了`;
+    else if (slot === 'wild') locatorText = `第 ${idx + 1}/${slides.length} 张 · 额外的奇想`;
+    else {
+      const mainPos = deck.mainCards.findIndex((m) => m.id === currentSlide.card.id) + 1;
+      locatorText = `第 ${idx + 1}/${slides.length} 张 · 今日主卡 ${mainPos}/${mainCount}`;
+    }
+  }
 
   return `
     <div class="today-page">
@@ -479,15 +521,18 @@ export function renderTodayView(state) {
 
       ${slides.length ? `
         <section class="today-deck" aria-label="今日卡片">
-          <div class="deck-dots" role="tablist" aria-label="卡片进度">
-            ${slides.map((s, i) => {
-              if (s.type === 'closing') {
-                return `<button type="button" class="deck-dot is-closing ${i === idx ? 'is-current' : ''}" data-action="today-goto" data-index="${i}" aria-label="收尾页" aria-selected="${i === idx}"></button>`;
-              }
-              const slotClass = s.card.slot === 'awaken' ? 'is-awaken' : s.card.slot === 'wild' ? 'is-wild' : 'is-main';
-              const decidedClass = s.card.decision ? 'is-decided' : '';
-              return `<button type="button" class="deck-dot ${slotClass} ${decidedClass} ${i === idx ? 'is-current' : ''}" data-action="today-goto" data-index="${i}" aria-label="第 ${i + 1} 张：${esc(s.card.title)}" aria-selected="${i === idx}"></button>`;
-            }).join('')}
+          <div class="deck-progress-bar">
+            <div class="deck-dots" role="tablist" aria-label="卡片进度">
+              ${slides.map((s, i) => {
+                if (s.type === 'closing') {
+                  return `<button type="button" class="deck-dot is-closing ${i === idx ? 'is-current' : ''}" data-action="today-goto" data-index="${i}" aria-label="收尾页" aria-selected="${i === idx}"></button>`;
+                }
+                const slotClass = s.card.slot === 'awaken' ? 'is-awaken' : s.card.slot === 'wild' ? 'is-wild' : 'is-main';
+                const decidedClass = s.card.decision ? 'is-decided' : '';
+                return `<button type="button" class="deck-dot ${slotClass} ${decidedClass} ${i === idx ? 'is-current' : ''}" data-action="today-goto" data-index="${i}" aria-label="第 ${i + 1} 张：${esc(s.card.title)}" aria-selected="${i === idx}"></button>`;
+              }).join('')}
+            </div>
+            ${locatorText ? `<div class="deck-locator">${esc(locatorText)}</div>` : ''}
           </div>
 
           <div class="deck-stage">
@@ -503,7 +548,7 @@ export function renderTodayView(state) {
       ` : `
         <div class="today-card">
           <p>${esc(COPY.emptyToday(t.scannedCount))}</p>
-          <div style="margin-top:12px;"><a class="btn sm" href="#/signals">查看信号漏斗</a></div>
+          <div style="margin-top:12px;"><a class="btn sm" href="#/signals">查看筛选过程</a></div>
         </div>
       `}
     </div>
@@ -591,7 +636,7 @@ function renderCardSnapshotSection(snap) {
       ` : ''}
       ${snap.recipe ? `
         <div class="follow-snap-sec">
-          <h4>他是怎么做到的</h4>
+          <h4>原作者是怎么做的</h4>
           ${renderHowHeDidIt(snap.recipe)}
         </div>
       ` : ''}
@@ -643,24 +688,26 @@ export function renderFollowDetailModal(state, modal) {
   if (kind === 'trial') {
     const tr = (state.follow.trials || []).find((x) => x.id === id);
     if (!tr) return '';
-    const doneCount = (tr.steps || []).filter((s) => s.done).length;
+    const steps = tr.steps || [];
+    const doneCount = steps.filter((s) => s.done).length;
+    const pct = steps.length ? Math.round((doneCount / steps.length) * 100) : 0;
+    const nextSteps = steps.filter((s) => !s.done);
     title = tr.title;
     subtitle = `${tr.goal} · 第 ${tr.day}/${tr.total} 天 · ${tr.weeklyHours}h/周${tr.tier === 'blueprint' ? ' · 已定稿' : ''}`;
     snapshot = tr.cardSnapshot || null;
     bodyHtml = `
       <div class="follow-detail-sec">
         <div class="follow-detail-k">
-          <strong>当前进展</strong>
-          <span class="mono faint">${doneCount}/${(tr.steps || []).length}</span>
+          <strong>当前进度</strong>
+          <span class="mono faint">已完成 ${doneCount}/${steps.length} 步</span>
         </div>
-        <div class="chk-list">
-          ${(tr.steps || []).map((s, idx) => `
-            <label class="chk-item ${s.done ? 'done' : ''}">
-              <input type="checkbox" ${s.done ? 'checked' : ''} data-action="toggle-step" data-id="${esc(tr.id)}" data-idx="${idx}">
-              <span>${esc(s.t)}</span>
-            </label>
-          `).join('')}
-        </div>
+        <div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${pct}%"></div></div>
+        ${nextSteps.length ? `
+          <div class="follow-next-box">
+            <span class="faint">接下来：</span>
+            <span>${esc(nextSteps[0].t)}</span>
+          </div>
+        ` : '<div class="follow-next-box">阶段节点已全部完成，可以准备收口了。</div>'}
         <div class="trial-lines">
           <div><strong>算成立：</strong>${esc(tr.pass)}</div>
           <div class="muted"><strong>止损线：</strong>${esc(tr.stop)}</div>
@@ -670,14 +717,10 @@ export function renderFollowDetailModal(state, modal) {
             ${tr.notes.map((n) => `<div class="note-row"><span class="mono faint">[${esc(n.at)}]</span> ${n.kind === 'blocker' ? '⚠ ' : ''}${esc(n.text)}</div>`).join('')}
           </div>
         ` : ''}
-        <form class="refine-form" data-action="add-trial-note" data-id="${esc(tr.id)}">
-          <input class="input" name="note" placeholder="记一句进展或卡点…" required>
-          <button class="btn sm" type="submit">记一笔</button>
-        </form>
         <div class="follow-detail-actions">
+          <button class="btn sm today-launch-btn" type="button" data-action="open-trial-launch" data-id="${esc(tr.id)}">${COPY.rocketIcon}<span>开工指令</span></button>
           <button class="btn primary sm" type="button" data-action="settle-trial" data-id="${esc(tr.id)}" data-r="win">成了</button>
           <button class="btn ghost sm" type="button" data-action="settle-trial" data-id="${esc(tr.id)}" data-r="stop">停掉</button>
-          <button class="btn sm today-launch-btn" type="button" data-action="open-trial-launch" data-id="${esc(tr.id)}">${COPY.rocketIcon}<span>开工指令</span></button>
         </div>
       </div>
     `;
@@ -805,7 +848,13 @@ export function renderFollowView(state) {
   const waits = state.follow.waits || [];
   const drops = state.signals?.drops || [];
   const ledger = state.follow.ledger || {};
-  const stats = ledger.stats || { worksCount: (ledger.wins || []).length, decidedCount: 0, filteredNoise: 0, savedHours: 0 };
+  const computedSavedHours = computeSavedHours(ledger);
+  const stats = {
+    worksCount: (ledger.wins || []).length,
+    decidedCount: ledger.stats?.decidedCount || 0,
+    filteredNoise: ledger.stats?.filteredNoise || 0,
+    savedHours: computedSavedHours || ledger.stats?.savedHours || 0,
+  };
   const badges = ledger.badges || [];
   const works = ledger.wins || [];
 
@@ -818,7 +867,7 @@ export function renderFollowView(state) {
       id: w.id,
       title: w.title,
       sub: `还在等：${w.waitFor}`,
-      meta: `${w.origin === 'wish' ? '我种下的' : '守候中'} · 已等 ${w.sinceDays} 天 · 上次扫 ${w.lastChecked}`,
+      meta: `${w.origin === 'wish' ? '我种下的' : '小念在盯'} · 已等 ${w.sinceDays} 天 · 上次扫 ${w.lastChecked}`,
       progress: `已备 ${(w.readyItems || []).length}/${(w.readyItems || []).length + (w.missingItems || []).length}`,
     })),
     ...drops.map((d) => ({
@@ -827,8 +876,8 @@ export function renderFollowView(state) {
       id: d.id,
       title: d.text,
       sub: d.status,
-      meta: `丢给小念 · ${d.when}`,
-      progress: '丢给小念',
+      meta: `随手丢的 · ${d.when}`,
+      progress: '等下次筛选',
     })),
   ].filter((row) => (waitFilter === 'all' || row.cat === waitFilter)
     && (!waitQuery || row.title.toLowerCase().includes(waitQuery) || row.sub.toLowerCase().includes(waitQuery)));
@@ -906,7 +955,8 @@ export function renderFollowView(state) {
 
               ${tr.notes?.length ? `
                 <div class="notes-list">
-                  ${tr.notes.map((n) => `<div class="note-row"><span class="mono faint">[${esc(n.at)}]</span> ${n.kind === 'blocker' ? '⚠ ' : ''}${esc(n.text)}</div>`).join('')}
+                  ${tr.notes.slice(0, 2).map((n) => `<div class="note-row"><span class="mono faint">[${esc(n.at)}]</span> ${n.kind === 'blocker' ? '⚠ ' : ''}${esc(n.text)}</div>`).join('')}
+                  ${tr.notes.length > 2 ? `<button type="button" class="today-link-btn" style="justify-self:start;" data-action="open-follow-detail" data-kind="trial" data-id="${esc(tr.id)}">查看全部 ${tr.notes.length} 条记录 ›</button>` : ''}
                 </div>
               ` : ''}
 
@@ -933,9 +983,9 @@ export function renderFollowView(state) {
           <div class="sig-filter-links" role="group" aria-label="按来源筛选">
             ${[
               ['all', '全部', waits.length + drops.length],
-              ['watch', '守候中', waits.filter((w) => w.origin !== 'wish').length],
+              ['watch', '小念在盯', waits.filter((w) => w.origin !== 'wish').length],
               ['wish', '我种下的', waits.filter((w) => w.origin === 'wish').length],
-              ['drop', '丢给小念', drops.length],
+              ['drop', '随手丢的', drops.length],
             ].map(([k, lbl, cnt]) => `
               <button type="button" class="sig-filter-btn ${waitFilter === k ? 'active' : ''}" data-action="wait-filter" data-filter="${k}">
                 <span>${lbl}</span><span class="sig-filter-count mono">${cnt}</span>
@@ -1157,7 +1207,7 @@ export function renderSignalsView(state) {
         </div>
       </header>
 
-      <div class="sig-funnel-tabs" role="tablist" aria-label="信号漏斗阶段">
+      <div class="sig-funnel-tabs" role="tablist" aria-label="信号筛选阶段">
         <button type="button" role="tab" aria-selected="${tab === 'items'}"
           class="sig-funnel-tab ${tab === 'items' ? 'active' : ''}" data-action="signal-tab" data-tab="items">
           <span class="sig-funnel-num mono">${f.scanned.toLocaleString('en-US')}</span>
@@ -1294,7 +1344,7 @@ export function renderSignalsView(state) {
                   <h2 class="sig-card-title">${esc(s.title)}</h2>
                   <p class="sig-card-desc">${esc(isCard ? s.contrast : s.reason)}</p>
                   ${toolsLine ? `
-                    <div class="sig-card-recipe mono">配方：${esc(toolsLine)} · ${esc(s.recipe.effort)} · ${esc(s.recipe.cost)}</div>
+                    <div class="sig-card-recipe mono">用到的：${esc(toolsLine)} · ${esc(s.recipe.effort)} · ${esc(s.recipe.cost)}</div>
                   ` : ''}
                 </article>
               `;
@@ -1575,6 +1625,98 @@ export function renderMeChatPane(state) {
           <input class="chat-input" name="msg" placeholder="或者直接说说你的想法…" autocomplete="off" required>
           <button class="chat-send-btn" type="submit" aria-label="发送">↑</button>
         </form>
+      </div>
+    </div>
+  `;
+}
+
+export function renderOnboardingModal(state, ob) {
+  const step = ob?.step || 1;
+  const dims = ob?.dims || ['interest', 'career'];
+  const hours = ob?.hours ?? state.me?.conditions?.invest?.hoursPerWeek ?? 10;
+  const budget = ob?.budget ?? state.me?.conditions?.invest?.budgetPerMonth ?? 500;
+  const haveText = ob?.haveText ?? (state.me?.conditions?.have || []).slice(0, 2).map((x) => x.text).join('；');
+  const wontText = ob?.wontText ?? (state.me?.conditions?.wont || []).slice(0, 2).map((x) => x.text).join('；');
+  const pushTime = ob?.pushTime || state.settings?.pushTime || '08:00';
+
+  return `
+    <div class="backdrop light" data-action="close-modal-backdrop">
+      <div class="modal ob-modal" role="dialog" aria-modal="true" aria-label="首次认识小念">
+        <div class="me-detail-head">
+          <div>
+            <div class="faint" style="font-size:12px;">第 ${step} / 3 步</div>
+            <strong class="me-detail-title">${
+              step === 1 ? '先选 1–2 个你最想推进的方向' : step === 2 ? '告诉小念你的现实条件' : '每天什么时候叫醒你'
+            }</strong>
+          </div>
+          <button type="button" class="icon-circle-btn" data-action="close-modal" aria-label="关闭">×</button>
+        </div>
+
+        <div class="me-detail-body">
+          ${step === 1 ? `
+            <p class="me-detail-text">不用一次填全。小念每天最多只交给你 3 个值得拍板的决定，方向越聚焦，第一批卡越准。</p>
+            <div class="ob-dim-grid">
+              ${COPY.dimensions.map((d) => {
+                const picked = dims.includes(d.id);
+                return `
+                  <button type="button" class="ob-dim-chip ${picked ? 'active' : ''}" data-action="ob-toggle-dim" data-dim="${esc(d.id)}">
+                    <svg class="me-dim-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d.icon}</svg>
+                    <span>${esc(d.name)}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+            <div class="ob-foot">
+              <span class="faint">已选 ${dims.length} 个方向</span>
+              <button type="button" class="btn primary" data-action="ob-next" data-step="2" ${dims.length ? '' : 'disabled'}>下一步</button>
+            </div>
+          ` : ''}
+
+          ${step === 2 ? `
+            <form class="me-manual-form" data-action="ob-step2">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                <div>
+                  <label class="me-detail-k" for="ob-hours">每周能腾出几小时</label>
+                  <input id="ob-hours" class="input" type="number" min="1" max="80" step="1" name="hours" value="${Number(hours)}" required>
+                </div>
+                <div>
+                  <label class="me-detail-k" for="ob-budget">每月尝试预算（¥）</label>
+                  <input id="ob-budget" class="input" type="number" min="0" step="50" name="budget" value="${Number(budget)}" required>
+                </div>
+              </div>
+              <div>
+                <label class="me-detail-k" for="ob-have">你手头已经有的筹码（分号隔开）</label>
+                <input id="ob-have" class="input" name="haveText" value="${esc(haveText)}" placeholder="例如：8 年产品经验；会用 Claude Code 搭原型">
+              </div>
+              <div>
+                <label class="me-detail-k" for="ob-wont">明确不做的事（分号隔开）</label>
+                <input id="ob-wont" class="input" name="wontText" value="${esc(wontText)}" placeholder="例如：纯信息差搬运；需全职投入的重项目">
+              </div>
+              <div class="ob-foot">
+                <button type="button" class="btn ghost" data-action="ob-next" data-step="1">上一步</button>
+                <button type="submit" class="btn primary">下一步</button>
+              </div>
+            </form>
+          ` : ''}
+
+          ${step === 3 ? `
+            <form class="me-manual-form" data-action="ob-finish">
+              <p class="me-detail-text">每天早上，小念会在你设定的时间前 40 分钟安静完成抓取与筛选，只在真有值得你拍板的事时才叫醒你。</p>
+              <div>
+                <label class="me-detail-k" for="ob-push-time">晨间开口时间</label>
+                <input id="ob-push-time" class="input" type="time" name="pushTime" style="width:160px;" value="${esc(pushTime)}" required>
+              </div>
+              <div class="ob-summary-box">
+                <div><strong>已定方向：</strong>${esc(dims.map((id) => COPY.dimensions.find((x) => x.id === id)?.name || id).join('、'))}</div>
+                <div><strong>时间与预算：</strong>每周约 ${Number(hours)} 小时 · 每月 ¥${Number(budget)} 以内</div>
+              </div>
+              <div class="ob-foot">
+                <button type="button" class="btn ghost" data-action="ob-next" data-step="2">上一步</button>
+                <button type="submit" class="btn primary">完成建档，回看近 7 天机会</button>
+              </div>
+            </form>
+          ` : ''}
+        </div>
       </div>
     </div>
   `;

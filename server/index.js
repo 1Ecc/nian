@@ -53,7 +53,8 @@ function serveStatic(webDir, pathname, res) {
 
 export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
   const api = createApi({ db, config, llm, ctx, now });
-  const publicOrigin = URL.canParse(config.publicUrl) ? new URL(config.publicUrl).origin : null;
+  const publicUrl = URL.canParse(config.publicUrl) ? new URL(config.publicUrl) : null;
+  const publicOrigin = ['http:', 'https:'].includes(publicUrl?.protocol) ? publicUrl.origin : null;
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://local');
     const send = (status, data) => {
@@ -66,14 +67,21 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
         if (serveStatic(config.webDir, url.pathname, res)) return undefined;
         return send(404, { error: '没有这个页面' });
       }
-      if (req.method !== 'GET') {
+      const readOnly = req.method === 'GET' || req.method === 'HEAD';
+      if (!readOnly) {
         // 还没有登录机制，先挡住别的网页跨站发来的写请求：只收同源的 JSON 请求。
-        const origin = req.headers.origin;
-        if (origin && origin !== `http://${req.headers.host}` && origin !== publicOrigin) return send(403, { error: '不接受跨站请求' });
+        const { origin, referer, host } = req.headers;
+        if (origin !== undefined || referer !== undefined) {
+          const from = origin ?? (URL.canParse(referer) ? new URL(referer).origin : '');
+          const sameHost = host && (from === `http://${host}` || from === `https://${host}`);
+          if (!sameHost && from !== publicOrigin) {
+            return send(403, { error: '不接受跨站请求' });
+          }
+        }
         if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') return send(415, { error: '只接受 JSON' });
       }
-      const body = req.method === 'GET' ? {} : await readBody(req);
-      return send(200, await api(req.method, url.pathname, Object.fromEntries(url.searchParams), body));
+      const body = readOnly ? {} : await readBody(req);
+      return send(200, await api(req.method === 'HEAD' ? 'GET' : req.method, url.pathname, Object.fromEntries(url.searchParams), body));
     } catch (err) {
       if (err instanceof UserError) return send(err.status, { error: err.message });
       log(`接口出错 ${req.method} ${url.pathname}：${err.stack || err.message}`);
@@ -85,13 +93,18 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
 // 直接运行本文件时启动服务；被测试引用时不启动。
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const config = loadConfig();
+  if (!['127.0.0.1', '::1', '[::1]', 'localhost'].includes(config.host)) {
+    throw new Error('小念仅允许监听本机回环地址，请将 PAIBAN_HOST 设为 127.0.0.1、::1 或 localhost');
+  }
+  const host = config.host === '[::1]' ? '::1' : config.host;
   const db = openDb(path.join(config.dataDir, 'paiban.db'));
   seedSources(db);
   const llm = createSwitchableLlm(config);
   const log = (msg) => console.log(`[${new Date().toISOString()}] ${msg}`);
   const server = createServer({ config, db, llm, log });
-  server.listen(config.port, config.host, () => {
-    log(`拍板已启动：http://${config.host === '127.0.0.1' ? 'localhost' : config.host}:${config.port}（模型：${llm.name}）`);
+  server.listen(config.port, host, () => {
+    const displayHost = host === '::1' ? '[::1]' : host === '127.0.0.1' ? 'localhost' : host;
+    log(`小念已启动：http://${displayHost}:${config.port}（模型：${llm.name}）`);
     if (config.scheduler) startScheduler({ db, config, llm, log });
   });
   const stop = () => server.close(() => { db.close(); process.exit(0); });

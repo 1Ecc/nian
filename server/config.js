@@ -20,18 +20,21 @@ function loadEnvFiles(files) {
 
 export function loadConfig(overrides = {}) {
   // 两处都不进 Git：.secrets/*.env 放密钥，根目录的 .env 放本机的运行设置。
-  const secrets = path.join(ROOT, '.secrets');
+  const root = overrides.root ?? ROOT;
+  const secrets = path.join(root, '.secrets');
   loadEnvFiles([
     ...(fs.existsSync(secrets) ? fs.readdirSync(secrets).filter((n) => n.endsWith('.env')).map((n) => path.join(secrets, n)) : []),
-    path.join(ROOT, '.env'),
+    path.join(root, '.env'),
   ]);
+  const pushFile = path.join(secrets, 'push.json');
+  const savedPush = fs.existsSync(pushFile) ? JSON.parse(fs.readFileSync(pushFile, 'utf8')) : null;
   const env = process.env;
   return {
-    root: ROOT,
+    root,
     host: env.PAIBAN_HOST || '127.0.0.1',
     port: Number(env.PAIBAN_PORT || 4180),
-    dataDir: path.resolve(ROOT, env.PAIBAN_DATA_DIR || 'data'),
-    webDir: path.join(ROOT, 'web'),
+    dataDir: path.resolve(root, env.PAIBAN_DATA_DIR || 'data'),
+    webDir: path.join(root, 'web'),
     tz: env.PAIBAN_TZ || 'Asia/Shanghai',
     // 对外可访问的地址，写进推送消息里的链接。
     publicUrl: (env.PAIBAN_PUBLIC_URL || `http://localhost:${env.PAIBAN_PORT || 4180}`).replace(/\/$/, ''),
@@ -54,8 +57,8 @@ export function loadConfig(overrides = {}) {
       fallbacks: env.PAIBAN_LLM_FALLBACKS || 'default',
     },
     push: {
-      serverchanKey: env.PAIBAN_SERVERCHAN_KEY || '',
-      wecomWebhook: env.PAIBAN_WECOM_WEBHOOK || '',
+      serverchanKey: savedPush?.serverchanKey ?? env.PAIBAN_SERVERCHAN_KEY ?? '',
+      wecomWebhook: savedPush?.wecomWebhook ?? env.PAIBAN_WECOM_WEBHOOK ?? '',
     },
     scheduler: env.PAIBAN_SCHEDULER !== 'off',
     ...overrides,

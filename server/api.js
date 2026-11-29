@@ -11,8 +11,10 @@ import { getProfile, saveProfile, cleanProfile } from './profile.js';
 import { runDaily } from './pipeline/run.js';
 import { ProfileDraft } from './pipeline/schemas.js';
 import { sourceFromText } from './pipeline/sources.js';
-import { buildMorning, channels, sendAll } from './push.js';
+import { buildMorning, channels, PUSH_TITLE, sendAll } from './push.js';
 import { buildState } from './state.js';
+import { exportData, getSettings, saveSettings as saveAppSettings } from './settings.js';
+import { forgeCard, refineCard } from './card-refine.js';
 import { listItems, listShifts, listCards, getShift, prioritize, rescue, promote } from './signals.js';
 import { dimension, ensureMe, getMe, storeDimension, storeConditions, updateMe, revokeEvent, resetDimension } from './me.js';
 import { dialog, commitDialog } from './me-dialog.js';
@@ -54,6 +56,13 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
   /** 路由表：[方法, 路径正则, 处理函数]。处理函数返回要序列化的对象。 */
   const routes = [
     ['GET', /^\/api\/state$/, () => state()],
+    ['GET', /^\/api\/settings$/, () => getSettings(db, config)],
+    ['PUT', /^\/api\/settings$/, (_m, body) => {
+      saveAppSettings(db, config, body);
+      const snapshot = state();
+      return { settings: snapshot.settings, state: snapshot };
+    }],
+    ['GET', /^\/api\/settings\/export$/, () => exportData(db, config)],
 
     // 用户第一次看到当天的卡，用来算“今天用了多久”
     ['POST', /^\/api\/today\/seen$/, () => {
@@ -65,6 +74,11 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
     ['POST', /^\/api\/cards\/([\w-]+)\/decide$/, ([id], body) => { follow.decide(db, id, body.v, today()); return state(); }],
     ['POST', /^\/api\/cards\/([\w-]+)\/undo$/, ([id]) => { follow.undo(db, id); return state(); }],
     ['POST', /^\/api\/cards\/([\w-]+)\/reason$/, ([id], body) => { follow.setReason(db, id, String(body.reason || '')); return state(); }],
+    ['POST', /^\/api\/cards\/([^/]+)\/refine$/, ([id], body) => refineCard({ db, config, llm, day: today() }, pathParam(id), body)],
+    ['POST', /^\/api\/cards\/([^/]+)\/forge$/, ([id], body) => {
+      const card = forgeCard(db, pathParam(id), body);
+      return { card, state: state() };
+    }],
     ['POST', /^\/api\/trials\/([\w-]+)\/step$/, ([id], body) => { follow.setStep(db, id, Number(body.i), body.done); return state(); }],
     ['POST', /^\/api\/trials\/([\w-]+)\/result$/, ([id], body) => { follow.setTrialResult(db, id, body.r, today(), body.impact); return state(); }],
     ['POST', /^\/api\/waits\/([\w-]+)\/drop$/, ([id]) => { follow.dropWait(db, id, today()); return state(); }],
@@ -83,6 +97,10 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
       return { wait, state: state() };
     }],
     ['GET', /^\/api\/follow\/export\/([^/]+)\/([^/]+)$/, ([kind, id]) => follow.exportPlan(db, pathParam(kind), pathParam(id))],
+    ['POST', /^\/api\/follow\/export\/([^/]+)\/([^/]+)\/launch$/, ([kind, id]) => {
+      follow.recordLaunch(db, pathParam(kind), pathParam(id));
+      return { ok: true, state: state() };
+    }],
 
     // 信号：筛选过程的明细
     ['GET', /^\/api\/signals\/items$/, (_m, _b, q) => listItems(db, { ...q, ...range(q) })],
@@ -179,8 +197,15 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
       const candidate = createLlm({ ...config, llm: runtime }, ctx.llmDeps || {});
       const started = Date.now();
       const checks = [];
-      const models = runtime.siftModel === runtime.translateModel ? [['写卡与归并', runtime.translateModel]] : [['写卡', runtime.translateModel], ['归并', runtime.siftModel]];
-      for (const [purpose, model] of models) {
+      const models = new Map();
+      for (const [purpose, name] of [['写卡', runtime.translateModel], ['归并', runtime.siftModel], ['改一改', runtime.refineModel], ['归纳', runtime.learnModel]]) {
+        const model = name || runtime.translateModel;
+        const purposes = models.get(model) ?? [];
+        purposes.push(purpose);
+        models.set(model, purposes);
+      }
+      for (const [model, purposes] of models) {
+        const purpose = purposes.join('与');
         try {
           const out = await candidate.json({ day: today(), step: 'test', model, effort: 'low', maxTokens: 2000,
             system: '这是一次连通性测试。只按给定结构返回 JSON。', user: '把 ok 设为 true。', schema: z.object({ ok: z.literal(true) }) });
@@ -229,7 +254,7 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
     ['POST', /^\/api\/push\/test$/, async () => {
       if (!channels(config).length) throw new UserError('还没配置推送通道', 409);
       const day = today();
-      const message = buildMorning(db, config, day).message || { title: '拍板', body: '这是一条测试消息。之后每天早上，它会这样先开口。', url: `${config.publicUrl}/#/today` };
+      const message = buildMorning(db, config, day).message || { title: PUSH_TITLE, body: '这是一条测试消息。之后每天早上，它会这样先开口。', url: `${config.publicUrl}/#/today` };
       return { results: await sendAll({ db, config, day, message, fetchImpl: ctx.fetchImpl || fetch, test: true }) };
     }],
   ];

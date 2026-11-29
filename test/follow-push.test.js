@@ -91,7 +91,7 @@ test('推送失败会如实记录', async () => {
   const cfg = { ...config, push: { serverchanKey: 'SCTtestkey', wecomWebhook: '' } };
   const out = await morningPush({ db, config: cfg, day: DAY, fetchImpl: async () => new Response(JSON.stringify({ code: 40001, message: 'bad key' }), { status: 400 }) });
   assert.equal(out.results[0].ok, false);
-  assert.match(out.results[0].error, /bad key/);
+  assert.equal(out.results[0].error, 'Server酱返回 400');
   assert.equal(minusMinutes('08:00', 40), '07:20');
   assert.equal(minusMinutes('00:10', 40), '00:00');
 });

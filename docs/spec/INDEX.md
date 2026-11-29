@@ -11,7 +11,8 @@
 | [02-跟进/](02-跟进/README.md) | `在试/在等/战绩`、原卡详情、双卡册、统一 `xxx.md` 导出 | `review` | `v2.2` | [prd.md](02-跟进/prd.md), [design.md](02-跟进/design.md) | [ADR-0002](ADR/0002-daily-card-cap-and-slots.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
 | [03-信号/](03-信号/README.md) | 4 格一体化漏斗、5 类杠杆、配方详情与捞回 | `review` | `v2.2` | [prd.md](03-信号/prd.md), [design.md](03-信号/design.md), [prompt.md](03-信号/prompt.md) | [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
 | [04-我/](04-我/README.md) | 统一 7 维度、分栏引导对话、我的条件 4 行摘要 | `accepted` | `v2.2` | [prd.md](04-我/prd.md), [design.md](04-我/design.md), [prompt.md](04-我/prompt.md) | [ADR-0001](ADR/0001-decision-driven-personal-agent.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
-| [05-设置与连接/](05-设置与连接/README.md) | 外观、信号源、BYOK/订阅 CLI、推送、开工导出偏好 | `draft` | `v2.0` | [README.md](05-设置与连接/README.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
+| [05-设置与连接/](05-设置与连接/README.md) | 5 Tab 系统设置、信号源、本机/BYOK 模型连接、微信推送与数据导出 | `review` | `v2.2` | [prd.md](05-设置与连接/prd.md), [design.md](05-设置与连接/design.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
+| [06-账号与认证/](06-账号与认证/README.md) | 多账号 `user_id` 隔离、邀请码准入、会话认证、账号安全与远程开关 | `review` | `v2.3` | [prd.md](06-账号与认证/prd.md), [design.md](06-账号与认证/design.md), [todo.md](06-账号与认证/todo.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0005](ADR/0005-multi-user-account-and-auth-isolation.md) |
 
 > 状态说明：`draft` 草案梳理中 · `review` Spec/原型/后端已落盘待 ecc 验收 · `accepted` 已验收定案 · `active` 持续生效约束。
 
@@ -23,6 +24,7 @@
 | `ADR-0002` | 每日克制出卡纪律与独立槽位配额 | `accepted` | 2026-11-28 | [0002-daily-card-cap-and-slots.md](ADR/0002-daily-card-cap-and-slots.md) |
 | `ADR-0003` | 模型接入采用 BYOK 与本机订阅 CLI 隔离模式 | `accepted` | 2026-11-28 | [0003-byok-and-local-cli-models.md](ADR/0003-byok-and-local-cli-models.md) |
 | `ADR-0004` | 纯前端原型展示、纸墨渐进披露与人话规范 | `accepted` | 2026-11-28 | [0004-progressive-disclosure-and-plain-language.md](ADR/0004-progressive-disclosure-and-plain-language.md) |
+| `ADR-0005` | 多账号数据隔离、会话认证与网络开放边界 | `accepted` | 2026-11-29 | [0005-multi-user-account-and-auth-isolation.md](ADR/0005-multi-user-account-and-auth-isolation.md) |
 
 ## 常用跨板块直达（`../global/`）
 

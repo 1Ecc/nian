@@ -251,7 +251,7 @@ test('state.follow 字段完整、读取真实统计，并完整保留旧版顶�
   const legacy = ['day', 'maxCards', 'llm', 'profile', 'profileReady', 'run', 'cards', 'backlog', 'emptyNote', 'seenAt',
     'finishedAt', 'today', 'trying', 'waiting', 'ledger', 'sources', 'funnel', 'drops', 'signals', 'me', 'push'];
   const keys = (object) => Object.keys(object).sort();
-  assert.deepEqual(keys(state), [...legacy, 'follow'].sort());
+  assert.deepEqual(keys(state), [...legacy, 'follow', 'brand', 'settings'].sort());
   assert.deepEqual(keys(state.follow), ['achievements', 'drops', 'records', 'slots', 'stats', 'trials', 'waits', 'works']);
   assert.deepEqual(state.follow.slots, {
     maxSlots: 1, usedSlots: 1, weeklyBudgetHours: 6, usedWeeklyHours: 4, remainingWeeklyHours: 2,
@@ -317,8 +317,11 @@ test('结算编号递增、重试稳定，停掉计入省时，捡回更新勋�
   state = await write('/api/ledger/l-c4/reopen', {});
   assert.equal(badge(state, 'reopen-pick').unlocked, true);
   assert.equal(state.follow.records.find((record) => record.id === 'l-c4').reopened, true);
+  assert.equal(state.follow.trials[0].id, 't-reopen-l-c4');
+  assert.deepEqual(state.follow.trials[0].steps.map(step => step.t), ['第一步', '第二步', '第三步']);
+  assert.deepEqual((await write('/api/ledger/l-c4/reopen', {})).follow.trials, state.follow.trials);
   assert.deepEqual(db.all('SELECT event_type FROM feedback_events ORDER BY rowid').map((e) => e.event_type),
-    ['ledger_win', 'ledger_win', 'ledger_stop', 'reopen']);
+    ['decide', 'decide', 'decide', 'decide', 'ledger_win', 'ledger_win', 'ledger_stop', 'reopen']);
   assert.equal(db.get("SELECT payload_json FROM feedback_events WHERE event_type='reopen'").payload_json, '{}');
   await write('/api/trials/t-c2/result', { r: 'stop' });
   seedCard(db, 5, { impact: '卡片里的预计成果' });
@@ -352,4 +355,59 @@ test('其余勋章读取真实事件和守候状态，放早的记录会中断�
   assert.equal(badge(state, 'five-pass').sourceTitle, '第五次');
   assert.equal(badge(state, 'five-pass').unlockedAt, DAY);
   assert.equal(state.follow.stats.savedHours, 24);
+});
+
+test('重复试做保留进度和身份，结算后拒绝改拍或续期', async t => {
+  const { db, write, send, setDay } = fixture(t);
+  seedCard(db, 1, { tier: 'blueprint', serial: '#NIAN-017', cost: '2 小时' });
+  seedCard(db, 2);
+  await write('/api/cards/c1/decide', { v: 'try' });
+  await write('/api/cards/c1/reason', { reason: '用已有技能验证' });
+  await write('/api/trials/t-c1/step', { i: 0, done: true });
+  await write('/api/trials/t-c1/note', { text: '验证到第一步' });
+  await write('/api/trials/t-c1/result', { r: 'extend' });
+  const trial = () => db.get("SELECT * FROM trials WHERE id = 't-c1'");
+  const progress = trial();
+  setDay(shiftDay(DAY, 1));
+  await write('/api/cards/c1/decide', { v: 'try' });
+  assert.deepEqual(trial(), progress);
+  assert.equal(db.get("SELECT reason FROM decisions WHERE card_id = 'c1'").reason, '用已有技能验证');
+  await write('/api/trials/t-c1/result', { r: 'go' });
+  const settled = trial();
+  for (const v of ['try', 'wait', 'pass']) {
+    const result = await send('/api/cards/c1/decide', 'POST', { v });
+    assert.equal(result.status, 409);
+    assert.equal((await result.json()).error, '该试做已结算，不能重新打开');
+  }
+  assert.equal((await send('/api/trials/t-c1/result', 'POST', { r: 'extend' })).status, 409);
+  assert.deepEqual(trial(), settled);
+  assert.equal(db.get("SELECT verdict FROM decisions WHERE card_id = 'c1'").verdict, 'try');
+  await write('/api/cards/c2/decide', { v: 'wait' });
+  await write('/api/waits/w-c2/drop', {});
+  assert.deepEqual(db.all('SELECT event_type FROM feedback_events ORDER BY rowid').map(e => e.event_type),
+    ['decide', 'reason', 'decide', 'ledger_win', 'decide', 'drop_wait']);
+});
+
+test('捡回无原卡记录创建默认试做，保留历史结果并复用开放试做', async t => {
+  const { db, write, setDay } = fixture(t);
+  db.run("INSERT INTO ledger (id, verdict, title, day) VALUES ('orphan', 'pass', '早期念头', ?)", DAY);
+  const route = '/api/ledger/orphan/reopen';
+  let state = await write(route, {});
+  const oldId = 't-reopen-orphan';
+  const old = state.follow.trials.find(t => t.id === oldId);
+  assert.deepEqual(old.steps, [{ t: '用新方案跑通最小验证', done: false }]);
+  assert.equal(old.total, 7);
+  setDay(shiftDay(DAY, 1));
+  assert.equal((await write(route, {})).follow.trials.length, 1);
+  assert.equal(db.get("SELECT reopened_at FROM ledger WHERE id = 'orphan'").reopened_at, DAY);
+  await write(`/api/trials/${oldId}/result`, { r: 'stop' });
+  state = await write(route, {});
+  assert.equal(state.follow.trials[0].id, oldId + '-r2');
+  assert.equal(db.get('SELECT result FROM trials WHERE id = ?', oldId).result, 'stop');
+
+  seedCard(db, 3);
+  await write('/api/cards/c3/decide', { v: 'try' });
+  db.run("INSERT INTO ledger (id, card_id, verdict, title, day) VALUES ('existing', 'c3', 'pass', '另一个回看条目', ?)", DAY);
+  state = await write('/api/ledger/existing/reopen', {});
+  assert.deepEqual(state.follow.trials.filter(t => t.cardId === 'c3').map(t => t.id), ['t-c3']);
 });

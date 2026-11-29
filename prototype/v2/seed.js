@@ -9,17 +9,7 @@ export function createSeedState() {
       status: 'ready',
       seenAt: now - 32000,
       finishedAt: null,
-      dueTrials: [
-        {
-          id: 'trial-podcast',
-          title: '把长播客切成 AI 短视频',
-          day: 7,
-          total: 7,
-          pass: '7 天内有一条播放过 5,000',
-          stop: '三条都不到 500，就停',
-          resolved: false,
-        },
-      ],
+      dueTrials: [],
       awakenedWaits: [],
       cards: [
         {
@@ -242,7 +232,7 @@ export function createSeedState() {
           cost: '参照投入：全职约 3 个月',
           weeklyHours: 12,
           suggest: 'pass',
-          suggestWhy: '按你当前每周 8 小时预算硬上完整商业游戏，相当于拉长到 14 个月无正反馈；把游戏梦留在「在等」继续盯着，当下先放过。',
+          suggestWhy: '按你当前每周 10 小时预算硬上完整商业游戏，相当于拉长到 11 个月无正反馈；把游戏梦留在「在等」继续盯着，当下先放过。',
           signals: [
             { src: 'Steam', title: '《群侠传：幸存者》2,130 篇评测 97% 好评', when: '本周', url: 'https://store.steampowered.com/app/4957110/' },
             { src: '公众号', title: '多篇十万加转述“普通人都能做 Steam 爆款”', when: '昨天', url: 'https://news.ycombinator.com/' },
@@ -263,7 +253,7 @@ export function createSeedState() {
           yours: '不要被“3 个月”误导。你已把独立游戏梦种在「在等」里，现在更该先用短片试水世界观与玩家反馈，而不是现在裸辞开大坑。',
           fitTitle: '为什么现在建议不做',
           fit: [
-            '时间账不平：每周 8 小时难以支撑长周期数值与测试打磨',
+            '时间账不平：每周 10 小时难以支撑长周期数值与测试打磨',
             '你已在「在等」里守候更轻的 3D/引擎工作流突破，不必硬扛',
           ],
           test: {
@@ -359,8 +349,8 @@ export function createSeedState() {
 
     follow: {
       slots: {
-        maxSlots: 2,
-        weeklyBudgetHours: 8,
+        maxSlots: 3,
+        weeklyBudgetHours: 10,
       },
       trials: [
         {
@@ -429,6 +419,49 @@ export function createSeedState() {
           },
           result: null,
         },
+        {
+          id: 'trial-podcast',
+          goal: '副业 · 内容实验',
+          title: '把长播客切成 AI 短视频',
+          tier: 'raw',
+          serial: null,
+          weeklyHours: 2.0,
+          day: 7,
+          total: 7,
+          steps: [
+            { t: '用 Whisper 提取长播客高光片段与逐字稿', done: true },
+            { t: '生成 3 条带动态字幕的 60 秒竖屏切片', done: true },
+            { t: '发布测试 7 天自然完播与播放量', done: false },
+          ],
+          pass: '7 天内有一条播放过 5,000',
+          stop: '三条都不到 500，就停',
+          notes: [
+            { at: '11-23', kind: 'progress', text: '3 条切片已发完，前两天平均播放 420 左右，待今天复盘 7 天结果。' },
+          ],
+          blueprint: null,
+          cardSnapshot: {
+            goal: '副业 · 内容实验',
+            title: '把长播客切成 AI 短视频',
+            hook: '本地语音转写和自动高光切片已成熟，周末即可把 1 期深度播客拆成 3 条带金句字幕的短视频。',
+            cost: '1 个晚上（约 2h）· ¥0',
+            yours: '只选自己常听的 1 期硬核科技播客，剪出 3 个反常识观点切片发在视频号和小红书，看自然流量有没有跑过 5,000。',
+            cheaper: '先剪 1 条发即刻和朋友圈测反馈。',
+            recipe: {
+              tools: [
+                { name: 'Whisper 本地模型', role: '高精度中文时间戳转写' },
+                { name: '剪映脚本', role: '自动卡点与双语金句字幕' },
+              ],
+              effort: '1 人 · 2 小时',
+              cost: '¥0',
+              references: [{ title: '本地播客切片流水线参考', url: 'https://github.com/trending' }],
+            },
+            signals: [{ src: 'GitHub', title: 'podcast-clip-local：本地自动高光切片脚本', when: '1 周前', url: 'https://github.com/trending' }],
+            shift: '音视频转写和画面自动对齐已免费化，测试内容分发不再需要先买剪辑外包。',
+            fit: ['你平时每周本就会听深度播客，顺手试水不增加输入负担'],
+            against: ['纯搬运容易同质化，若无个人观点补充很难突破冷启动'],
+          },
+          result: null,
+        },
       ],
       waits: [
         {
@@ -485,7 +518,7 @@ export function createSeedState() {
           worksCount: 3,
           decidedCount: 36,
           filteredNoise: 1420,
-          savedHours: 25,
+          savedHours: 35,
         },
         // 作品卡册：svgIcon 预留字段，原型先配定制极简几何简图，后期可调用本地模型按作品自动生成专属小 SVG / Logo 简图
         wins: [
@@ -578,6 +611,7 @@ export function createSeedState() {
             title: '纯 Prompt 包装的 AI 周报生成器（套壳产品）',
             when: '1 个月前不做',
             reason: '同类产品 3 周后大量同质化下架，避开 15h 无效消耗',
+            savedHours: 15,
             evidenceUrl: 'https://www.producthunt.com/',
             cardSnapshot: null,
           },
@@ -586,6 +620,7 @@ export function createSeedState() {
             title: '盲目接入 20 个热点 RSS 做聚合站',
             when: '3 周前不做',
             reason: '无差异化分发渠道，放得漂亮，省下约 10h',
+            savedHours: 10,
             evidenceUrl: 'https://news.ycombinator.com/',
             cardSnapshot: null,
           },
@@ -796,7 +831,7 @@ export function createSeedState() {
             name: '换个战场',
             rarity: '进阶',
             desc: '累计尝试 3 件不同方向或跨界的点子',
-            icon: '<path d="M7 7h10v10"/><path d="M7 17L17 7"/><circle cx="6" cy="18" r="2"/>',
+            icon: '<circle cx="12" cy="12" r="9"/><polygon points="15.5,8.5 13.5,13.5 8.5,15.5 10.5,10.5"/>',
             unlocked: false,
             unlockedAt: null,
             progress: 2,
@@ -841,17 +876,17 @@ export function createSeedState() {
       funnel: {
         today: {
           scanned: 284,
-          shifts: 18,
+          shifts: 5,
           cards: 3,
           emerging: 2,
-          byFate: { shift: 42, offtopic: 160, weak: 52, dup: 30 },
+          byFate: { shift: 15, offtopic: 175, weak: 64, dup: 30 },
         },
         week: {
           scanned: 1890,
-          shifts: 94,
-          cards: 14,
+          shifts: 6,
+          cards: 5,
           emerging: 3,
-          byFate: { shift: 268, offtopic: 1042, weak: 356, dup: 224 },
+          byFate: { shift: 17, offtopic: 1120, weak: 473, dup: 280 },
         },
       },
       shifts: [
@@ -862,7 +897,7 @@ export function createSeedState() {
           title: 'AI 结合局域网探测，已可零接线逆向私有设备并重构控制界面',
           contrast: '以前不同厂商设备的私有协议需要工程团队花数周对接；现在单人借助局域网探测与模型推理，一晚即可读懂设备控制面并生成统一语义层。',
           who: '做智能硬件或产品原型创新的个体',
-          count: 4,
+          count: 3,
           fate: 'card',
           cardId: 'card-device-proto',
           cardTitle: '用一晚做个『一句话控两台设备』录屏 Demo',
@@ -890,7 +925,7 @@ export function createSeedState() {
           title: '高低配多模型分镜工作流把单集长叙事短片成本压到百元内',
           contrast: '过去单模型生成长叙事容易角色崩坏且成本高；现在强模型锁分镜与角色三视图、低价模型铺环境镜头，个人一个周末即可跑通成片。',
           who: '想靠视觉内容试探作品与副业的创作者',
-          count: 3,
+          count: 2,
           fate: 'card',
           cardId: 'card-shanhai-visual',
           cardTitle: '做一支 90 秒《山海经》异兽竖屏短片',
@@ -917,7 +952,7 @@ export function createSeedState() {
           title: '普通玩家借助多模型在数月内独立做出 Steam 高好评商业游戏',
           contrast: '零代码基础的个人借助 AI 编程与美术已能跨过商业游戏上架门槛，但背后仍需全职密度与上千次提交调优。',
           who: '有独立游戏梦想的个人创作者',
-          count: 5,
+          count: 2,
           fate: 'card',
           cardId: 'card-steam-avoid',
           cardTitle: '先别跟风做 Steam 游戏，把梦留在『在等』',
@@ -969,11 +1004,11 @@ export function createSeedState() {
           title: '主流编程模型开始收紧对商业家电与游戏 ROM 逆向的指令支持',
           contrast: '此前可直接让模型分析第三方商业固件和受保护设备协议；近期 Claude 与 Codex 均更新了逆向合规审查，这扇门正在变窄。',
           who: '关注硬件改造或游戏移植的开发者',
-          count: 3,
+          count: 2,
           fate: 'skipped',
           cardId: null,
           cardTitle: '',
-          reason: '作为安全边界提醒已折叠进第 1 张设备协议卡的反方意见中，不单独占卡。',
+          reason: '作为安全边界提醒已折叠进《用一晚做个『一句话控两台设备』录屏 Demo》的反方意见中，不单独占卡。',
           prioritized: false,
           recipe: {
             tools: [
@@ -994,7 +1029,7 @@ export function createSeedState() {
           title: '垂直 AI 漫剧与短片平台开放个人分账入口，无需投流预算',
           contrast: '以前个人做长视频内容必须自己投流或接商单；部分平台已允许单人将小说改成 AI 漫剧后直接吃平台自然流量分账。',
           who: '想靠叙事内容做副业的个人创作者',
-          count: 2,
+          count: 1,
           fate: 'skipped',
           cardId: null,
           cardTitle: '',
@@ -1115,7 +1150,7 @@ export function createSeedState() {
           excerpt: 'Tenants share practical hacks for bridging Tuya, Xiaomi, and generic Wi-Fi plugs behind one lightweight local dashboard without replacing landlord hardware.',
           url: 'https://news.ycombinator.com/',
           fate: 'shift',
-          reason: '已与今天局域网探测变化合并，写进第 1 张今日卡依据',
+          reason: '已与今天局域网探测变化合并，写进《用一晚做个『一句话控两台设备』录屏 Demo》',
           shiftId: 'sh-1',
           shiftTitle: 'AI 结合局域网探测，已可零接线逆向私有设备并重构控制界面',
           rescued: false,
@@ -1216,16 +1251,17 @@ export function createSeedState() {
         { id: 'src-gh', name: 'GitHub Trending (AI / Tools)', kind: '抓取', enabled: true, status: 'ok', lastCount: 74, weekFetched: 510, weekCards: 4, note: '' },
         { id: 'src-ph', name: 'Product Hunt Daily', kind: '抓取', enabled: true, status: 'ok', lastCount: 58, weekFetched: 410, weekCards: 2, note: '' },
         { id: 'src-aihot', name: 'AIHOT 公开聚合', kind: '公开接口（非商用）', enabled: true, status: 'ok', lastCount: 60, weekFetched: 330, weekCards: 2, note: '对外商用前需书面授权或自建' },
-        { id: 'src-rss-indie', name: 'IndieHackers 精华 RSS', kind: 'RSS', enabled: true, status: 'error', lastCount: 0, weekFetched: 0, weekCards: 0, note: '上游 403 限流（不影响其余信源正常日批）' },
+        { id: 'src-rss-indie', name: 'IndieHackers 精华 RSS', kind: 'RSS', enabled: true, status: 'error', lastCount: 0, weekFetched: 0, weekCards: 0, note: '上游 403 限流（不影响其余来源正常筛选）' },
         { id: 'src-x', name: '特定 X 创作者账号盯防', kind: 'X 账号', enabled: false, status: 'disabled', lastCount: 0, weekFetched: 0, weekCards: 0, note: 'X 账号实时盯防需接付费数据源，现阶段已标注' },
       ],
       drops: [
-        { id: 'dr-1', text: '租房自带的杂牌智能家居怎么一句话接进统一面板？ https://news.ycombinator.com/', when: '前天 22:14', status: '已入今日本卡 #1 依据' },
-        { id: 'dr-2', text: '把公司每周繁琐的客户原声整理改成小念式的客观配方拆解', when: '昨天 14:30', status: '已排入明日日批优先评估' },
+        { id: 'dr-1', text: '租房自带的杂牌智能家居怎么一句话接进统一面板？ https://news.ycombinator.com/', when: '前天 22:14', status: '已入《用一晚做个『一句话控两台设备』录屏 Demo》依据' },
+        { id: 'dr-2', text: '把公司每周繁琐的客户原声整理改成小念式的客观拆解', when: '昨天 14:30', status: '已排入明天早上筛选优先评估' },
       ],
     },
 
     me: {
+      confirmed: true,
       dimensions: [
         {
           id: 'interest',
@@ -1293,7 +1329,7 @@ export function createSeedState() {
       ],
       conditions: {
         invest: {
-          hoursPerWeek: 8,
+          hoursPerWeek: 10,
           budgetPerMonth: 500,
         },
         have: [
@@ -1319,7 +1355,7 @@ export function createSeedState() {
           condKey: 'wont',
           addText: '纯自动化办公提速 / 批量发邮件类杂活',
           text: '小念有个新发现：你过去两周连续 3 次放过了纯办公提速工具，要顺手记进「不做的」吗？',
-          evidence: '基于 3 次「不做」选择与 2 次蓝图锻造动作归纳',
+          evidence: '基于 3 次「不做」选择与 2 次把方案定下来归纳',
           status: 'pending',
         },
         {
@@ -1328,9 +1364,9 @@ export function createSeedState() {
           dimId: 'career',
           appendAbout: '尤其偏好改变交互协议层的轻巧架构，不愿把时间耗在传统后台 CRUD 上。',
           timelineTitle: '细化「职业」中的技术切口偏好',
-          timelineDesc: '根据你锻造 #NIAN-013 本地 MCP 原型自动补充',
-          text: '小念从你锻造 #NIAN-013 看出，你在「职业」上明显偏爱协议层小巧创新而非传统后台，要更新进「关于你」吗？',
-          evidence: '基于 #NIAN-013 蓝图锁定边界归纳',
+          timelineDesc: '根据你定稿 #NIAN-013 本地 MCP 原型自动补充',
+          text: '小念从你定稿的 #NIAN-013 看出，你在「职业」上明显偏爱协议层小巧创新而非传统后台，要更新进「关于你」吗？',
+          evidence: '基于 #NIAN-013 定稿边界归纳',
           status: 'pending',
         },
       ],
@@ -1351,8 +1387,8 @@ export function createSeedState() {
         webPushEnabled: false,
       },
       pushLogs: [
-        { day: '11-27 08:00', status: 'pushed', detail: '已推微信（Server酱）：284 条 → 3 张新卡 + 1 到期 + 1 觉醒' },
-        { day: '11-26 08:00', status: 'skipped', detail: '未推送：昨日 310 条无够格事项且无到期/觉醒（已免打扰）' },
+        { day: '11-27 08:00', status: 'pushed', detail: '已推微信（Server酱）：284 条 → 3 张新卡 + 1 到期 + 1 叫醒' },
+        { day: '11-26 08:00', status: 'skipped', detail: '未推送：昨日 310 条无够格事项且无到期/叫醒（已免打扰）' },
         { day: '11-25 08:00', status: 'pushed', detail: '已推微信（Server酱）：265 条 → 2 张新卡' },
       ],
       connections: [
@@ -1370,7 +1406,7 @@ export function createSeedState() {
         },
         {
           id: 'conn-openai-byok',
-          name: 'OpenAI BYOK 备用通道',
+          name: 'OpenAI 兼容自有密钥备用通道',
           type: 'byok',
           provider: 'openai',
           baseUrl: 'https://api.openai.com/v1',

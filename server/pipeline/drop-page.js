@@ -1,8 +1,10 @@
-// 让请求直接使用检查过的 DNS 结果。重定向不重试，页面不可读时日批仍可用用户原文。
 import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import { isPublicHttpUrl } from '../util.js';
+
+const MAX_BYTES = 2 * 1024 * 1024;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
 export function publicLookup(host, options, callback) {
   dns.lookup(host, { all: true, family: 4 }, (error, addresses) => {
@@ -15,26 +17,48 @@ export function publicLookup(host, options, callback) {
   });
 }
 
-export function fetchDropPage(url) {
-  if (!isPublicHttpUrl(url)) throw new Error('只读取公开链接');
-  const client = new URL(url).protocol === 'https:' ? https : http;
+async function openPublic(url, { headers, signal, fetchImpl }) {
+  if (fetchImpl) {
+    const res = await fetchImpl(url.href, { headers, signal, redirect: 'manual', lookup: publicLookup });
+    return { status: res.status, headers: res.headers, body: res.body, redirected: res.redirected, close: () => res.body?.cancel().catch(() => {}) };
+  }
+  const client = url.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
-    const req = client.get(url, { lookup: publicLookup, agent: false, signal: AbortSignal.timeout(15000),
-      headers: { 'User-Agent': 'Mozilla/5.0 Nian' } }, res => {
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        res.destroy();
-        return reject(new Error('无法读取页面'));
-      }
-      const chunks = [];
-      let size = 0;
-      res.on('data', chunk => {
-        size += chunk.length;
-        if (size > 2 * 1024 * 1024) res.destroy(new Error('页面过大'));
-        else chunks.push(chunk);
-      });
-      res.on('error', reject);
-      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    const req = client.get(url, { lookup: publicLookup, agent: false, signal, headers }, res => {
+      resolve({ status: res.statusCode, headers: new Headers(res.headers), body: res, close: () => res.destroy() });
     });
     req.on('error', reject);
   });
+}
+
+/** 每跳校验地址，让套接字直接使用已检查的 DNS 结果。 */
+export async function fetchPublicText(raw, { fetchImpl, headers = { 'User-Agent': 'Mozilla/5.0 Nian' }, timeoutMs = 15000 } = {}) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  for (let hop = 0; hop <= 3; hop += 1) {
+    if (!isPublicHttpUrl(raw)) throw new Error('只读取公开的 HTTP 或 HTTPS 链接');
+    const url = new URL(raw);
+    const res = await openPublic(url, { fetchImpl, headers, signal });
+    try {
+      if (res.redirected) throw new Error('必须逐跳检查重定向');
+      if (REDIRECTS.has(res.status)) {
+        const location = res.headers.get('location');
+        if (!location || hop === 3) throw new Error('页面重定向无效或次数过多');
+        raw = new URL(location, url).href;
+        continue;
+      }
+      if (res.status < 200 || res.status >= 300) throw new Error(`${url.hostname} 返回 ${res.status}`);
+      if (Number(res.headers.get('content-length')) > MAX_BYTES) throw new Error('页面过大');
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of res.body ?? []) {
+        const bytes = Buffer.from(chunk);
+        size += bytes.length;
+        if (size > MAX_BYTES) throw new Error('页面过大');
+        chunks.push(bytes);
+      }
+      return Buffer.concat(chunks, size).toString('utf8');
+    } finally {
+      res.close();
+    }
+  }
 }

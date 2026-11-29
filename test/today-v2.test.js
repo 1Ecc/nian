@@ -28,10 +28,15 @@ function fixture(t, options) {
   return { db, config, llm: createFixtureLlm({}), day: DAY };
 }
 
-function seedShifts(db, count, recipe = {}) {
+function seedShifts(db, count, recipe = {}, withEvidence = true) {
   for (let n = 1; n <= count; n += 1) {
     db.run('INSERT INTO shifts (id, day, title, shift, recipe_json) VALUES (?, ?, ?, ?, ?)',
       shiftId(n), DAY, `变化 ${n}`, '以前不行，现在行了', JSON.stringify(recipe));
+    if (withEvidence) {
+      const evidence = item(n);
+      seedItems(db, DAY, [evidence]);
+      db.run("UPDATE items SET shift_id = ?, fate = 'shift' WHERE id = ?", shiftId(n), `aihot:${evidence.extId}`);
+    }
   }
 }
 
@@ -146,20 +151,47 @@ test('两个叫醒名额独立于 3 张主卡，写卡与本轮检查同步关�
   assert.equal(db.get("SELECT awakened_card_id FROM waits WHERE id = 'wait-3'").awakened_card_id, null);
 });
 
+test('叫醒卡按开放守候去重，提示词包含守候条件与在试占用', async t => {
+  const context = fixture(t);
+  const { db } = context;
+  seedShifts(db, 5);
+  for (const id of ['day-hit', 'old-hit', 'new-hit']) seedWait(db, id);
+  db.run("UPDATE waits SET ready_items_json = '[\"已有脚本\"]', missing_items_json = '[\"还缺产出样本\"]' WHERE id = 'new-hit'");
+  seedTrial(db, 'in-progress');
+  seedCard(db, 1, 'awaken');
+  seedCard(db, 1, 'awaken', shiftDay(DAY, -1));
+  db.run("UPDATE cards SET body = json_set(body, '$.waitId', 'day-hit') WHERE day = ?", DAY);
+  db.run("UPDATE waits SET awakened_card_id = ? WHERE id = 'old-hit'", `${shiftDay(DAY, -1)}-c1`);
+  const llm = createFixtureLlm({ translate: ({ user }) => {
+    assert.match(user, /waitId=new-hit.*已有脚本.*还缺产出样本/);
+    assert.match(user, /1\/1 个槽位，每周已占 3\/6 小时，剩余 3 小时/);
+    return {
+      cards: ['day-hit', 'old-hit', 'new-hit', 'new-hit'].map((waitId, n) => cardDraft(`S${n + 2}`, { slot: 'awaken', waitId })),
+      waitChecks: ['day-hit', 'old-hit', 'new-hit'].map(waitId => ({ waitId, hit: true, note: '条件已具备' })),
+      skipped: [], emptyNote: '',
+    };
+  } });
+  const stats = await translateDay({ ...context, llm });
+  assert.deepEqual([stats.cards, stats.invalid], [1, 3]);
+  assert.equal(db.get("SELECT awakened_card_id FROM waits WHERE id = 'new-hit'").awakened_card_id, cardId(2));
+  assert.deepEqual(db.all('SELECT shift_id FROM cards WHERE day = ? ORDER BY rank', DAY).map(c => c.shift_id),
+    [shiftId(1), shiftId(4)]);
+});
+
 test('配方读取所属变化，只带本卡最多三条可用原文链接', async (t) => {
   const context = fixture(t);
   const { db } = context;
   const recipe = { tools: [{ name: 'Blender', role: '建模' }], effort: '两小时', cost: '¥0' };
-  seedShifts(db, 3, { ...recipe, references: [{ title: '其他资料', url: 'https://example.com/other' }] });
+  seedShifts(db, 4, { ...recipe, references: [{ title: '其他资料', url: 'https://example.com/other' }] }, false);
   const items = [item(1), item(2, { title: '长'.repeat(130) }), item(3), item(4),
-    item(5, { url: 'file:///example' }), item(6), item(7, { url: 'http://localhost/story' })];
+    item(5, { url: 'file:///example' }), item(6), item(7, { url: 'http://localhost/story' }), item(8)];
   seedItems(db, DAY, items.map((it, i) => ({ ...it, score: 90 - i })));
-  for (const [i, n] of [1, 1, 1, 1, 2, 2, 3].entries()) {
+  for (const [i, n] of [1, 1, 1, 1, 2, 2, 3, 4].entries()) {
     db.run('UPDATE items SET shift_id = ? WHERE id = ?', shiftId(n), `aihot:${items[i].extId}`);
   }
-  await translate(context, [
+  const stats = await translate(context, [
     cardDraft('S1', { signals: [5, 2, 1, 4, 3], cheaper: '省'.repeat(210) }),
-    cardDraft('S2', { signals: [5, 6] }), cardDraft('S3', { signals: [7] }),
+    cardDraft('S2', { signals: [5, 6] }), cardDraft('S3', { signals: [7] }), cardDraft('S4', { signals: [8] }),
   ]);
   const [first, second, third] = storedCards(db).map((c) => c.body);
   assert.deepEqual(first.recipe, { ...recipe, references: [
@@ -169,7 +201,9 @@ test('配方读取所属变化，只带本卡最多三条可用原文链接', as
   assert.equal(first.signals.length, 4);
   assert.equal(first.cheaper, `${'省'.repeat(199)}…`);
   assert.deepEqual(second.recipe, { ...recipe, references: [{ title: items[5].title, url: items[5].url }] });
-  assert.deepEqual(third.recipe, { ...recipe, references: [] });
+  assert.equal(stats.invalid, 1);
+  assert.ok(!db.get('SELECT 1 FROM cards WHERE shift_id = ?', shiftId(3)));
+  assert.deepEqual(third.recipe, { ...recipe, references: [{ title: items[7].title, url: items[7].url }] });
 });
 
 test('today 投影按槽位与 rank 排序，完成时间按叫醒卡和主卡计算', (t) => {
@@ -188,7 +222,7 @@ test('today 投影按槽位与 rank 排序，完成时间按叫醒卡和主卡�
   seedTrial(db, 'later', 8);
   const s = buildState(context);
   assert.deepEqual(s.today, {
-    day: DAY, scannedCount: 1284, qualifiedCount: 2, status: 'done', statusReason: '日批说明',
+    day: DAY, scannedCount: 1284, qualifiedCount: 2, status: 'done', statusReason: '日批说明', emptyNote: '',
     seenAt: SEEN, finishedAt: null,
     cards: [3, 5, 2, 4, 1].map((rank) => {
       const c = s.cards[rank - 1];
@@ -272,6 +306,30 @@ test('叫醒卡试一下、再等等、不做和撤销均沿用原守候', async
   assertOriginal();
   assert.deepEqual([wait().closed_at, wait().hit], [null, 0]);
   assert.equal(db.get('SELECT id FROM trials WHERE card_id = ?', id), undefined);
+});
+
+test('旧叫醒卡的改拍与撤销保留新叫醒卡已接管的守候状态', async t => {
+  const context = fixture(t);
+  const { db } = context;
+  seedWait(db, 'original');
+  const oldDay = shiftDay(DAY, -1);
+  const oldId = `${oldDay}-c1`;
+  seedCard(db, 1, 'awaken', oldDay);
+  seedCard(db, 1, 'awaken');
+  db.run("UPDATE cards SET body = json_set(body, '$.waitId', 'original')");
+  db.run("UPDATE waits SET awakened_card_id = ? WHERE id = 'original'", oldId);
+  decide(db, oldId, 'wait', oldDay);
+  db.run("UPDATE waits SET awakened_card_id = ? WHERE id = 'original'", cardId(1));
+  decide(db, cardId(1), 'pass', DAY);
+  const owned = db.get("SELECT * FROM waits WHERE id = 'original'");
+  assert.equal(owned.awakened_card_id, cardId(1));
+  assert.ok(owned.closed_at);
+  for (const verdict of ['try', 'wait', 'pass']) {
+    decide(db, oldId, verdict, DAY);
+    assert.deepEqual(db.get("SELECT * FROM waits WHERE id = 'original'"), owned);
+  }
+  undo(db, oldId);
+  assert.deepEqual(db.get("SELECT * FROM waits WHERE id = 'original'"), owned);
 });
 
 test('试做结果接口支持续期和 60 天上限，非法结果返回 400', async (t) => {
@@ -363,7 +421,7 @@ test('强制重跑清理被删除的叫醒卡关联，原守候保留', async (t
     [{ waitId: 'original', hit: true, note: '条件已出现' }]);
   assert.equal(db.get('SELECT awakened_card_id FROM waits').awakened_card_id, cardId(1));
   seedRun(db);
-  const run = await runDaily({ ...context, force: true });
+  const run = await runDaily({ ...context, force: true, llm: createFixtureLlm({ sift: { shifts: [], ignored: [] } }) });
   assert.equal(run.stage, 'done', run.error);
   assert.deepEqual(storedCards(db), []);
   assert.deepEqual({ ...db.get('SELECT id, closed_at, awakened_card_id FROM waits') },

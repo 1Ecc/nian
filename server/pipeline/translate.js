@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import { clip, evidenceUrl, daysBetween, nowIso, shiftDay } from '../util.js';
 import { getProfile } from '../profile.js';
+import { trialSlots } from '../follow-state.js';
 import { TranslateOutput } from './schemas.js';
 
 const PROMPT = fs.readFileSync(new URL('./prompts/translate.md', import.meta.url), 'utf8');
@@ -46,11 +47,14 @@ function userBlock(db, day, profile) {
   const learned = (profile.learned || []).filter((l) => !l.off);
   if (learned.length) out.push(`之前的推断（用户没有否认）：${learned.map((l) => l.t).join('；')}`);
 
-  const trying = db.all('SELECT title, total_days, start_day FROM trials WHERE result IS NULL');
+  const trying = db.all('SELECT title, total_days, start_day, weekly_hours FROM trials WHERE result IS NULL');
+  const { usedSlots, maxSlots, usedWeeklyHours, weeklyBudgetHours, remainingWeeklyHours } = trialSlots(db, profile, trying);
+  out.push(`在试占用：${usedSlots}/${maxSlots} 个槽位，每周已占 ${usedWeeklyHours}/${weeklyBudgetHours} 小时，剩余 ${remainingWeeklyHours} 小时`);
   out.push('', '## 正在试', ...(trying.length ? trying.map((t) => `- 《${t.title}》第 ${Math.min(t.total_days, daysBetween(t.start_day, day) + 1)} 天，共 ${t.total_days} 天`) : ['（没有）']));
 
-  const waiting = db.all('SELECT id, title, wait_for FROM waits WHERE closed_at IS NULL');
-  out.push('', '## 正在等', ...(waiting.length ? waiting.map((w) => `- waitId=${w.id}：《${w.title}》，等的是：${w.wait_for}`) : ['（没有）']));
+  const waiting = db.all('SELECT id, title, wait_for, ready_items_json, missing_items_json FROM waits WHERE closed_at IS NULL');
+  out.push('', '## 正在等', ...(waiting.length ? waiting.map((w) =>
+    `- waitId=${w.id}：《${w.title}》，等的是：${w.wait_for}；已具备：${w.ready_items_json}；仍缺：${w.missing_items_json}`) : ['（没有）']));
 
   const recent = db.all(
     `SELECT c.day, c.body, d.verdict, d.reason FROM cards c LEFT JOIN decisions d ON d.card_id = c.id
@@ -104,28 +108,38 @@ export async function translateDay({ db, llm, config, day }) {
 
   db.tx(() => {
     const counts = { main: 0, awaken: 0, wild: 0 };
+    const awakened = new Set();
     let rank = 0;
     for (const row of db.all('SELECT rank, shift_id, body FROM cards WHERE day = ? ORDER BY rank', day)) {
-      counts[JSON.parse(row.body).slot || 'main'] += 1;
+      const { slot = 'main', waitId } = JSON.parse(row.body);
+      counts[slot] += 1;
+      if (slot === 'awaken' && waitId) awakened.add(waitId);
       carded.add(row.shift_id);
       rank = row.rank;
     }
     for (const c of out.cards) {
       const s = byKey.get(c.shiftKey);
       const wait = c.slot === 'awaken' && hitWaitIds.has(c.waitId)
-        ? db.get('SELECT id, start_day, wait_for FROM waits WHERE id = ? AND closed_at IS NULL', c.waitId)
+        ? db.get(`SELECT w.id, w.start_day, w.wait_for, c.id AS pending_card
+          FROM waits w LEFT JOIN cards c ON c.id = w.awakened_card_id
+          AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.card_id = c.id)
+          WHERE w.id = ? AND w.closed_at IS NULL`, c.waitId)
         : null;
       const slot = c.slot === 'awaken' && !wait ? 'main' : c.slot;
-      if (!s || carded.has(s.id) || counts[slot] >= limits[slot]) {
+      if (!s || carded.has(s.id) || counts[slot] >= limits[slot] || (wait && (awakened.has(wait.id) || wait.pending_card))) {
+        stats.invalid += 1;
+        continue;
+      }
+      const own = new Map(s.items.map((it) => [it.id, it]));
+      let evidence = [...new Set(c.signals)].map((n) => own.get(byNumber.get(n))).filter(Boolean).slice(0, 4);
+      if (!evidence.length) evidence = s.items.slice(0, 3);
+      const signals = evidence.map((it) => ({ src: shortSrc(it.author), from: it.author, text: clip(it.title, 120), url: evidenceUrl(it.url), at: it.published_at || it.fetched_at }));
+      if (!signals.some((it) => Boolean(it.url))) {
         stats.invalid += 1;
         continue;
       }
       rank += 1;
       counts[slot] += 1;
-      const own = new Map(s.items.map((it) => [it.id, it]));
-      let evidence = [...new Set(c.signals)].map((n) => own.get(byNumber.get(n))).filter(Boolean).slice(0, 4);
-      if (!evidence.length) evidence = s.items.slice(0, 3);
-      const signals = evidence.map((it) => ({ src: shortSrc(it.author), from: it.author, text: clip(it.title, 120), url: evidenceUrl(it.url), at: it.published_at || it.fetched_at }));
       const { tools = [], effort = '', cost = '' } = JSON.parse(s.recipe_json);
       const cardId = `${day}-c${rank}`;
       const body = {
@@ -159,7 +173,10 @@ export async function translateDay({ db, llm, config, day }) {
       };
       db.run('INSERT OR REPLACE INTO cards (id, day, rank, shift_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)', cardId, day, rank, s.id, JSON.stringify(body), nowIso());
       db.run(`UPDATE shifts SET fate = 'card', fate_reason = '', card_id = ? WHERE id = ?`, cardId, s.id);
-      if (wait) db.run('UPDATE waits SET awakened_card_id = ? WHERE id = ?', cardId, wait.id);
+      if (wait) {
+        db.run('UPDATE waits SET awakened_card_id = ? WHERE id = ?', cardId, wait.id);
+        awakened.add(wait.id);
+      }
       carded.add(s.id);
       stats.cards += 1;
     }

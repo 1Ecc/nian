@@ -1,7 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
-  <rect width="96" height="96" rx="20" fill="#F4F5F6"/>
-  <g transform="rotate(-6 48 48)">
-    <rect x="18" y="18" width="60" height="60" rx="13" fill="none" stroke="#C2321E" stroke-width="6"/>
-    <text x="48" y="63" text-anchor="middle" font-family="'Songti SC','Noto Serif SC','STSong',serif" font-size="40" font-weight="900" fill="#C2321E">拍</text>
-  </g>
+  <rect x="8" y="8" width="80" height="80" rx="22" fill="#F7F5F0" stroke="#DDD7CB" stroke-width="2.5"/>
+  <circle cx="80" cy="16" r="8" fill="#C88A1E"/>
+  <text x="48" y="62" text-anchor="middle" font-family="'PingFang SC','Noto Sans SC',sans-serif" font-size="40" font-weight="700" fill="#161618">念</text>
 </svg>

@@ -1,7 +1,9 @@
 // 刷：各个信号源的抓取。每个源返回统一结构的条目：
 //   { extId, url, title, summary, author, publishedAt, score }
 // 选型理由、访问限制和成本见 docs/调研-信号源.md。
-import { clip, decodeEntities, fetchJson, fetchText, sleep, stripHtml } from '../util.js';
+import { clip, decodeEntities, fetchJson, isPublicHttpUrl, sleep, stripHtml } from '../util.js';
+import { UserError } from '../follow.js';
+import { fetchPublicText } from './drop-page.js';
 
 const UA = 'paiban/0.1 (personal, non-commercial)';
 
@@ -28,7 +30,7 @@ async function fetchAihot(source, ctx) {
   const out = [];
   let cursor = '';
   for (let page = 0; page < maxPages; page += 1) {
-    const params = new URLSearchParams({ mode: 'all', window: cfg.q ? '7d' : '24h', limit: cfg.q ? '30' : '100' });
+    const params = new URLSearchParams({ mode: 'all', window: cfg.q || ctx.backfill ? '7d' : '24h', limit: cfg.q ? '30' : '100' });
     if (cfg.q) params.set('q', cfg.q);
     if (cursor) params.set('cursor', cursor);
     const data = await fetchJson(`${ctx.aihotBase || AIHOT}?${params}`, { headers: { 'User-Agent': 'aihot-api/2.0.0' }, fetchImpl: ctx.fetchImpl });
@@ -59,9 +61,10 @@ function fromHn(hit) {
 
 async function fetchHn(source, ctx) {
   const since = Math.floor(Date.parse(ctx.sinceIso) / 1000);
+  const searchSince = since - (ctx.backfill ? 0 : 2) * 86400;
   const cfg = source.config;
   const queries = cfg.q
-    ? [`search_by_date?query=${encodeURIComponent(cfg.q)}&tags=story&numericFilters=created_at_i>${since - 2 * 86400},points>20&hitsPerPage=20`]
+    ? [`search_by_date?query=${encodeURIComponent(cfg.q)}&tags=story&numericFilters=created_at_i>${searchSince},points>20&hitsPerPage=20`]
     : [
         `search_by_date?tags=show_hn&numericFilters=created_at_i>${since},points>${cfg.showMin || 40}&hitsPerPage=40`,
         `search?tags=story&numericFilters=created_at_i>${since},points>${cfg.storyMin || 200}&hitsPerPage=30`,
@@ -90,7 +93,7 @@ export function looksLikeStarFarm(repo) {
 
 async function fetchGithub(source, ctx) {
   const cfg = source.config;
-  const since = new Date(Date.parse(ctx.sinceIso) - 6 * 86400000).toISOString().slice(0, 10);
+  const since = new Date(Date.parse(ctx.sinceIso) - (ctx.backfill ? 0 : 6) * 86400000).toISOString().slice(0, 10);
   const q = `created:>${since} stars:>${cfg.minStars || 300}${cfg.q ? ` ${cfg.q}` : ''}`;
   const url = `${ctx.githubBase || 'https://api.github.com'}/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=${cfg.limit || 50}`;
   const data = await fetchJson(url, { headers: { 'User-Agent': UA, Accept: 'application/vnd.github+json' }, fetchImpl: ctx.fetchImpl });
@@ -138,7 +141,7 @@ export function parseFeed(xml) {
 }
 
 async function fetchRss(source, ctx) {
-  const xml = await fetchText(source.config.url, { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl });
+  const xml = await fetchPublicText(source.config.url, { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl });
   const since = Date.parse(ctx.sinceIso);
   return parseFeed(xml)
     .filter((it) => !it.publishedAt || Date.parse(it.publishedAt) >= since)
@@ -180,12 +183,14 @@ export const DEFAULT_SOURCES = [
  */
 export function sourceFromText(text) {
   const t = text.trim();
+  const urlInput = /^(?:[a-z][\w+.-]*:\/\/|https?:|javascript:|data:|file:|\/\/)/i.test(t);
+  if (urlInput && (!/^https?:\/\//i.test(t) || !isPublicHttpUrl(t))) throw new UserError('请使用公开且不含凭据的 HTTP 或 HTTPS 链接');
   const handle = t.match(/^(?:https?:\/\/(?:www\.)?(?:x|twitter)\.com\/)?@?([A-Za-z0-9_]{2,15})\/?$/);
   if (/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\//i.test(t) || /^@[A-Za-z0-9_]{2,15}$/.test(t)) {
     const name = handle ? `@${handle[1]}` : t;
     return { kind: 'x-account', name, descr: '已记下。单独盯 X 账号需要付费的数据服务，第一版还没接', config: { handle: handle?.[1] || t }, enabled: 0 };
   }
-  if (/^https?:\/\//i.test(t)) {
+  if (urlInput) {
     return { kind: 'rss', name: new URL(t).hostname.replace(/^www\./, ''), descr: '你添加的订阅地址', config: { url: t }, enabled: 1 };
   }
   return { kind: 'keyword', name: clip(t, 40), descr: '你添加的关键词，在 AIHOT 和 Hacker News 里搜', config: { q: clip(t, 80) }, enabled: 1 };

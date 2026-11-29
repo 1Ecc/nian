@@ -90,10 +90,19 @@ function achievements(db, entries, wins, trialRows, feedback, outcomes) {
   ];
 }
 
-export function buildFollow(db, { day, profile, trialRows, waitRows, drops }) {
-  const trials = trialRows.filter((t) => t.result === null).map((t) => trialView(t, day));
+export function trialSlots(db, profile, openTrials) {
   const weeklyBudgetHours = profile.hours || db.kvGet('me_conditions')?.invest?.hoursPerWeek || 8;
-  const usedWeeklyHours = trials.reduce((sum, t) => sum + t.weeklyHours, 0);
+  const usedWeeklyHours = openTrials.reduce((sum, t) => sum + t.weekly_hours, 0);
+  return {
+    maxSlots: Math.max(1, Math.min(4, Math.floor(weeklyBudgetHours / 4) || 2)),
+    usedSlots: openTrials.length, weeklyBudgetHours, usedWeeklyHours,
+    remainingWeeklyHours: Math.max(0, +(weeklyBudgetHours - usedWeeklyHours).toFixed(1)),
+  };
+}
+
+export function buildFollow(db, { day, profile, trialRows, waitRows, drops }) {
+  const openTrials = trialRows.filter((t) => t.result === null);
+  const trials = openTrials.map((t) => trialView(t, day));
   const entries = db.all(`SELECT l.*, c.body AS card_body FROM ledger l LEFT JOIN cards c
     ON c.id = l.card_id AND l.verdict = 'try' AND l.tag = '试过，成了' ORDER BY l.day DESC, l.rowid DESC`);
   const wins = entries.filter(isWork);
@@ -105,11 +114,7 @@ export function buildFollow(db, { day, profile, trialRows, waitRows, drops }) {
     WHERE event_type IN ('cut_4h', 'prompt_launch', 'ledger_good_pass', 'ledger_missed') ORDER BY created_at, rowid`);
   const outcomes = passOutcomes(entries, feedback);
   return {
-    slots: {
-      maxSlots: Math.max(1, Math.min(4, Math.floor(weeklyBudgetHours / 4) || 2)),
-      usedSlots: trials.length, weeklyBudgetHours, usedWeeklyHours,
-      remainingWeeklyHours: Math.max(0, +(weeklyBudgetHours - usedWeeklyHours).toFixed(1)),
-    },
+    slots: trialSlots(db, profile, openTrials),
     trials,
     waits: waitRows.map((w) => followWaitView(w, day)),
     drops,

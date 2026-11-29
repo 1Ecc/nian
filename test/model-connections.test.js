@@ -121,7 +121,7 @@ test('运行中切换：请求捕获自己的密钥与模型，草稿测试不�
   await assert.rejects(llm.json({ step: 'sift' }), /还没接模型/);
 });
 
-test('模型 API：测试两步草稿不落盘、不切换；密钥不回显；旧写入被拒绝', async (t) => {
+test('模型 API：测试四种用途并按模型去重，草稿不落盘、不切换，密钥不回显', async (t) => {
   const { config, db } = isolated(t);
   const models = [];
   const llm = createSwitchableLlm(config);
@@ -129,9 +129,13 @@ test('模型 API：测试两步草稿不落盘、不切换；密钥不回显；�
     models.push(JSON.parse(init.body).model);
     return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }));
   } } } });
-  const out = await api('POST', '/api/model-config/test', {}, byok());
+  const out = await api('POST', '/api/model-config/test', {}, byok({ refineModel: 'editor', learnModel: 'sifter' }));
   assert.equal(out.ok, true);
-  assert.deepEqual(models, ['writer', 'sifter']);
+  assert.deepEqual(models, ['writer', 'sifter', 'editor']);
+  assert.equal(out.checks[1].purpose, '归并与归纳');
+  models.length = 0;
+  await api('POST', '/api/model-config/test', {}, byok({ refineModel: 'editor', learnModel: 'learner' }));
+  assert.deepEqual(models, ['writer', 'sifter', 'editor', 'learner']);
   assert.equal(fs.existsSync(path.join(config.root, '.secrets')), false);
   assert.equal(llm.name, 'none');
   const saved = await api('PUT', '/api/model-config/connections', {}, byok());
@@ -169,4 +173,59 @@ test('订阅执行使用个人订阅认证、隔离目录与环境；Codex 结�
     return { code: 0, out: '{"structured_output":{"ok":true}}', err: '' };
   } });
   assert.equal((await claude.json({ schema })).data.ok, true);
+});
+
+test('保存与测试接口拒绝自定义 CLI，旧接口同时拒绝带凭据、查询和片段的地址', async t => {
+  const { db, config } = isolated(t);
+  const llm = createSwitchableLlm(config);
+  const api = createApi({ db, config, llm });
+  const draft = { mode: 'subscription', providerId: 'anthropic', cliCommand: '/request/provided/command' };
+  await assert.rejects(api('PUT', '/api/model-config/connections', {}, draft), /不支持自定义可执行路径/);
+  await assert.rejects(api('POST', '/api/model-config/test', {}, draft), /不支持自定义可执行路径/);
+  await assert.rejects(api('PUT', '/api/llm', {}, { provider: 'cli', cliCommand: draft.cliCommand }), /不支持自定义可执行路径/);
+  for (const baseUrl of ['https://user:pw@example.org/v1', 'https://example.org/v1?secret=value', 'https://example.org/#secret', 'https://example.org/?']) {
+    await assert.rejects(api('PUT', '/api/llm', {}, { provider: 'openai', baseUrl }), { status: 400 });
+  }
+  assert.equal(fs.existsSync(path.join(config.root, '.secrets')), false);
+  config.llm.baseUrl = 'https://user:password@example.org/v1?secret=value';
+  assert.equal((await api('GET', '/api/llm')).baseUrl, '');
+});
+
+test('两个订阅适配器只使用服务端命令与允许的环境变量', async t => {
+  const { config } = isolated(t);
+  const env = {
+    PAIBAN_CODEX_CLI: '/controlled/codex',
+    PAIBAN_CLAUDE_CLI: '/controlled/claude',
+    AWS_SECRET_ACCESS_KEY: 'host-aws-secret',
+    CUSTOM_SERVICE_CREDENTIAL: 'host-service-secret',
+    CLAUDE_CODE_OAUTH_TOKEN: 'host-oauth-secret',
+    LANG: 'zh_CN.UTF-8',
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const allowed = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TERM', 'SHELL',
+    'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE'];
+  const expected = Object.fromEntries(allowed.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
+  for (const [provider, command] of [['codex', env.PAIBAN_CODEX_CLI], ['cli', env.PAIBAN_CLAUDE_CLI]]) {
+    const calls = [];
+    const adapter = createSubscriptionLlm({ ...config, llm: { provider, cliCommand: '/untrusted/path' } }, {
+      runImpl: async (cmd, args, _input, _timeout, options) => {
+        assert.equal(cmd, command);
+        assert.deepEqual(options.env, expected);
+        calls.push(args[0]);
+        if (args[0] === 'login') return { code: 0, out: 'Logged in using ChatGPT', err: '' };
+        if (args[0] === 'auth') return { code: 0, out: '{"authMethod":"claude.ai"}', err: '' };
+        if (args[0] === 'exec') fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], '{"ok":true}');
+        return { code: 0, out: '{"structured_output":{"ok":true}}', err: '' };
+      },
+    });
+    assert.deepEqual((await adapter.json({ step: 'test', system: '', user: '', schema })).data, { ok: true });
+    assert.deepEqual(calls, provider === 'codex' ? ['login', 'exec'] : ['auth', '-p']);
+  }
 });

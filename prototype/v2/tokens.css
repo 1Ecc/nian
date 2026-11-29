@@ -16,8 +16,8 @@
   --surface-2: #F1F0EC;
   --surface-hover: #ECEAE4;
   --ink: #161618;
-  --ink-2: #52545A;
-  --ink-3: #868991;
+  --ink-2: #4A4C52;
+  --ink-3: #6E7179;
   --line: rgba(22, 22, 24, 0.085);
   --line-strong: rgba(22, 22, 24, 0.16);
 
@@ -51,8 +51,8 @@ html[data-theme="dark"] {
   --surface-2: #202226;
   --surface-hover: #272A30;
   --ink: #F2F2F0;
-  --ink-2: #A4A7AE;
-  --ink-3: #6E727B;
+  --ink-2: #B0B4BC;
+  --ink-3: #8E939E;
   --line: rgba(255, 255, 255, 0.085);
   --line-strong: rgba(255, 255, 255, 0.16);
 
