@@ -27,42 +27,44 @@ export function loadConfig(overrides = {}) {
     path.join(root, '.env'),
   ]);
   const env = process.env;
-  const publicUrls = (env.PAIBAN_PUBLIC_URL ?? '').split(',').map(url => url.trim().replace(/\/$/, '')).filter(Boolean);
+  const publicUrls = (env.NIAN_PUBLIC_URL ?? '').split(',').map(url => url.trim().replace(/\/$/, '')).filter(Boolean);
   return {
     root,
-    allowRemote: ['1', 'true'].includes(env.PAIBAN_ALLOW_REMOTE),
-    trustProxy: ['1', 'true'].includes(env.PAIBAN_TRUST_PROXY),
+    registrationOpen: env.NIAN_REGISTRATION_OPEN !== '0',
+    requireAuthProof: env.NIAN_AUTH_PROOF === '1',
+    allowRemote: ['1', 'true'].includes(env.NIAN_ALLOW_REMOTE),
+    trustProxy: ['1', 'true'].includes(env.NIAN_TRUST_PROXY),
     publicUrls,
-    host: env.PAIBAN_HOST || '127.0.0.1',
-    port: Number(env.PAIBAN_PORT || 4180),
-    dataDir: path.resolve(root, env.PAIBAN_DATA_DIR || 'data'),
+    host: env.NIAN_HOST || '127.0.0.1',
+    port: Number(env.NIAN_PORT || 4180),
+    dataDir: path.resolve(root, env.NIAN_DATA_DIR || 'data'),
     webDir: path.join(root, 'web'),
-    tz: env.PAIBAN_TZ || 'Asia/Shanghai',
+    tz: env.NIAN_TZ || 'Asia/Shanghai',
     // 对外可访问的地址，写进推送消息里的链接。
-    publicUrl: publicUrls[0] || `http://localhost:${env.PAIBAN_PORT || 4180}`,
+    publicUrl: publicUrls[0] || `http://localhost:${env.NIAN_PORT || 4180}`,
     // 每天最多 3 张卡。产品定义里写死的上限，不做成配置项。
     maxCards: 3,
     // 送进模型的候选条数上限。超出的按来源评分截掉，并在信号页写明。
-    siftLimit: Number(env.PAIBAN_SIFT_LIMIT || 220),
+    siftLimit: Number(env.NIAN_SIFT_LIMIT || 220),
     // 来源自带评分（目前只有 AIHOT）低于这个数的不送模型。
-    weakScore: Number(env.PAIBAN_WEAK_SCORE || 45),
+    weakScore: Number(env.NIAN_WEAK_SCORE || 45),
     llm: {
       // anthropic：调 Claude API；manual：把请求写到文件，等人放回结果（验证用）；none：只刷不写卡。
       // 只有用户显式配置才启用，不能因宿主机有开发密钥就自动承担写卡成本。
-      provider: env.PAIBAN_LLM || 'none',
+      provider: env.NIAN_LLM || 'none',
       apiKey: '',
       baseUrl: '',
       cliCommand: '',
-      siftModel: env.PAIBAN_MODEL_SIFT || 'claude-opus-5-5',
-      translateModel: env.PAIBAN_MODEL_TRANSLATE || 'claude-opus-5-5',
+      siftModel: env.NIAN_MODEL_SIFT || 'claude-opus-5-5',
+      translateModel: env.NIAN_MODEL_TRANSLATE || 'claude-opus-5-5',
       // 模型因安全策略拒答时，由服务端换模型重跑。设为 off 关闭。
-      fallbacks: env.PAIBAN_LLM_FALLBACKS || 'default',
+      fallbacks: env.NIAN_LLM_FALLBACKS || 'default',
     },
     push: {
-      serverchanKey: env.PAIBAN_SERVERCHAN_KEY ?? '',
-      wecomWebhook: env.PAIBAN_WECOM_WEBHOOK ?? '',
+      serverchanKey: env.NIAN_SERVERCHAN_KEY ?? '',
+      wecomWebhook: env.NIAN_WECOM_WEBHOOK ?? '',
     },
-    scheduler: env.PAIBAN_SCHEDULER !== 'off',
+    scheduler: env.NIAN_SCHEDULER !== 'off',
     ...overrides,
   };
 }

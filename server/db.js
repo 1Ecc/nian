@@ -224,11 +224,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   remember INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS sessions_user_active ON sessions(user_id, revoked_at, expires_at);
-CREATE TABLE IF NOT EXISTS invite_codes (
-  id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, code_prefix TEXT NOT NULL DEFAULT '',
-  note TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL, max_uses INTEGER NOT NULL DEFAULT 1,
-  used_count INTEGER NOT NULL DEFAULT 0, expires_at TEXT, revoked_at TEXT, created_at TEXT NOT NULL
+CREATE TABLE IF NOT EXISTS model_devices (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS model_devices_user ON model_devices(user_id);
 CREATE TABLE IF NOT EXISTS auth_audit_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, username TEXT NOT NULL DEFAULT '',
   event TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 把拍板装成这台 Mac 上的常驻服务（当前用户的 LaunchAgent）：登录后自动启动，崩了自动拉起。
+# 把小念 Nian 装成这台 Mac 上的常驻服务（当前用户的 LaunchAgent）：登录后自动启动，崩了自动拉起。
 #   scripts/service.sh install    安装并启动
 #   scripts/service.sh restart    重启（改了代码或 .env 之后）
 #   scripts/service.sh status     看是否在跑
@@ -7,7 +7,7 @@
 #   scripts/service.sh uninstall  停掉并卸载
 set -euo pipefail
 
-LABEL="com.paiban.server"
+LABEL="com.nian.server"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG_DIR="$ROOT/data/logs"

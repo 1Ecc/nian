@@ -3916,23 +3916,6 @@ body.is-auth-screen .stage {
 .member-row {
   align-items: center;
 }
-.account-invite-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1.5fr) 78px 88px auto;
-  gap: 8px;
-  align-items: center;
-}
-.invite-copy-box {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 11px 14px;
-  border-radius: var(--r-md);
-  border: 1px solid rgba(184, 134, 45, 0.42);
-  background: var(--accent-soft);
-}
 .account-logout-row {
   display: flex;
   flex-wrap: wrap;
@@ -3957,12 +3940,5 @@ body.is-auth-screen .stage {
   .auth-card {
     padding: 22px 18px 20px;
     border-radius: 18px;
-  }
-  .account-invite-form {
-    grid-template-columns: 1fr 1fr;
-  }
-  .account-invite-form input[name="note"],
-  .account-invite-form button {
-    grid-column: 1 / -1;
   }
 }

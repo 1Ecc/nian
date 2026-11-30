@@ -1,6 +1,6 @@
 .env
 .secrets/
-data/paiban.db*
+data/*.db*
 data/logs/
 data/llm/
 data/profile.seed.json

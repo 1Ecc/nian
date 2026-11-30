@@ -17,11 +17,11 @@ function describe(err) {
   return err;
 }
 
-export function createAnthropicLlm(config, { anthropicClient } = {}) {
+export function createAnthropicLlm(config, { anthropicClient, fetchImpl } = {}) {
   // SDK 自带重试：限流、5xx 和连接错误默认重试 2 次。
   // 在“我”页填过密钥就用它；没填就让 SDK 从环境里取（ANTHROPIC_API_KEY 等）。
   const explicit = config.llm.credentialSource === 'connection';
-  const client = anthropicClient || new Anthropic(explicit || config.llm.apiKey ? { apiKey: config.llm.apiKey || '', authToken: null, baseURL: config.llm.baseUrl || 'https://api.anthropic.com' } : {});
+  const client = anthropicClient || new Anthropic(explicit || config.llm.apiKey ? { apiKey: config.llm.apiKey || '', authToken: null, baseURL: config.llm.baseUrl || 'https://api.anthropic.com', fetch: fetchImpl } : {});
   return {
     name: 'anthropic',
     live: true,

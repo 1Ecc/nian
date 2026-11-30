@@ -101,9 +101,6 @@ const ui = {
   auth: {
     checked: false,
     authenticated: false,
-    setupRequired: false,
-    legacyDataPresent: false,
-    registrationEnabled: false,
     allowRemote: false,
     user: null,
     mode: 'login',
@@ -111,14 +108,11 @@ const ui = {
     submitting: false,
     draftUsername: '',
     draftDisplayName: '',
-    draftInviteCode: '',
   },
   account: {
     loading: false,
     sessions: [],
-    invites: [],
     users: [],
-    latestInviteCode: '',
   },
 };
 
@@ -166,12 +160,14 @@ function resetSessionViewState() {
   ui.modelConfig = null;
   ui.modelConfigLoading = false;
   ui.modelDraft = null;
+  ui.modelDevices = [];
+  ui.devicePairCode = null;
+  ui.account = { loading: false, sessions: [], users: [] };
   ui.modelTestResult = null;
   ui.modelTesting = false;
   ui.editingConnId = null;
   ui.deleteArmedConnId = null;
   ui.onboarding = { step: 1, dims: ['interest', 'career'], note: '', submitting: false };
-  ui.account = { loading: false, sessions: [], invites: [], users: [], latestInviteCode: '' };
 }
 
 function applyTheme() {
@@ -316,7 +312,7 @@ function renderNav() {
     railAccount.innerHTML = (ui.auth?.authenticated && u) ? `
       <button type="button" class="rail-account-btn" data-action="open-settings-tab" data-tab="account" title="账号与安全设置">
         <span class="rail-account-name">${esc(u.displayName || u.username)}</span>
-        <span class="pill ${u.role === 'owner' ? 'accent' : ''}">${u.role === 'owner' ? '主人' : '成员'}</span>
+        <span class="pill ${u.role === 'owner' ? 'accent' : ''}">${u.role === 'owner' ? '管理员' : '用户'}</span>
       </button>
     ` : '';
   }
@@ -325,13 +321,13 @@ function renderNav() {
 function initModelDraft(conn = null) {
   const cfg = ui.modelConfig;
   const providers = cfg?.providers || [];
-  const isOwner = (ui.auth?.user?.role || 'member') === 'owner';
-  if (conn && (isOwner || conn.mode !== 'subscription')) {
+  if (conn) {
     ui.modelDraft = {
       id: conn.id || '',
       name: conn.name || '',
       target: `${conn.mode === 'subscription' ? 'sub' : 'byok'}:${conn.providerId || 'openai'}`,
       baseUrl: conn.baseUrl || '',
+      deviceId: conn.deviceId || '',
       apiKey: '',
       translateModel: conn.translateModel || '',
       siftModel: conn.siftModel || '',
@@ -359,8 +355,7 @@ function initModelDraft(conn = null) {
 
 function parseTarget(target) {
   const [prefix, providerId = 'openai'] = String(target || 'byok:openai').split(':');
-  const allowSub = (ui.auth?.user?.role || 'member') === 'owner';
-  return { mode: allowSub && prefix === 'sub' ? 'subscription' : 'byok', providerId };
+  return { mode: prefix === 'sub' ? 'subscription' : 'byok', providerId };
 }
 
 async function openSettingsModal(tab) {
@@ -381,15 +376,13 @@ async function ensureAccountLoaded() {
   if (ui.modal?.type === 'settings' && ui.settingsTab === 'account') renderModal();
   try {
     const isOwner = ui.auth.user?.role === 'owner';
-    const [meRes, sessRes, invRes, usersRes] = await Promise.all([
+    const [meRes, sessRes, usersRes] = await Promise.all([
       client.getAuthMe(),
       client.getAuthSessions(),
-      isOwner ? client.getAdminInvites() : Promise.resolve(null),
       isOwner ? client.getAdminUsers() : Promise.resolve(null),
     ]);
     if (meRes?.user) ui.auth.user = meRes.user;
     ui.account.sessions = sessRes?.sessions || [];
-    if (invRes) ui.account.invites = invRes.invites || [];
     if (usersRes) ui.account.users = usersRes.users || [];
   } catch (err) {
     toast(err.message);
@@ -400,11 +393,17 @@ async function ensureAccountLoaded() {
 }
 
 async function ensureModelConfigLoaded(force = false) {
-  if (ui.modelConfig && !force) return;
+  if (ui.modelConfig && !force) {
+    ui.modelDevices = (await client.getModelDevices().catch(() => ({ devices: [] }))).devices;
+    if (ui.modal?.type === 'settings' && ui.settingsTab === 'models') renderModal();
+    return;
+  }
   ui.modelConfigLoading = true;
   if (ui.modal?.type === 'settings' && ui.settingsTab === 'models') renderModal();
   try {
-    ui.modelConfig = await client.getModelConfig();
+    const [modelConfig, devices] = await Promise.all([client.getModelConfig(), client.getModelDevices()]);
+    ui.modelConfig = modelConfig;
+    ui.modelDevices = devices.devices;
     if (!ui.modelDraft) initModelDraft(null);
   } catch (err) {
     toast(err.message);
@@ -423,7 +422,7 @@ function readModelDraftFromForm(form) {
     name: String(fd.get('name') || '').trim() || (mode === 'subscription' ? (providerId === 'anthropic' ? 'Claude 订阅' : 'Codex 订阅') : `${providerId} 连接`),
     mode,
     providerId,
-    ...(mode === 'byok' ? { baseUrl: String(fd.get('baseUrl') || '').trim() } : {}),
+    ...(mode === 'byok' ? { baseUrl: String(fd.get('baseUrl') || '').trim() } : { deviceId: String(fd.get('deviceId') || '') }),
     ...(mode === 'byok' && String(fd.get('apiKey') || '').trim() ? { apiKey: String(fd.get('apiKey')).trim() } : {}),
     translateModel: String(fd.get('translateModel') || '').trim(),
     siftModel: String(fd.get('siftModel') || '').trim(),
@@ -1067,11 +1066,11 @@ function renderSettingsPane(tab) {
 
   if (tab === 'models') {
     const cfg = ui.modelConfig;
-    const isOwner = (ui.auth?.user?.role || 'member') === 'owner';
     const conns = cfg?.connections || [];
     const activeId = cfg?.activeConnectionId || null;
     const providers = cfg?.providers || [];
-    const subs = isOwner ? (cfg?.subscriptionAdapters || []) : [];
+    const subs = cfg?.subscriptionAdapters || [];
+    const devices = ui.modelDevices || [];
     const draft = ui.modelDraft || { id: '', name: '', target: 'byok:deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', translateModel: '', siftModel: '', refineModel: '', learnModel: '', hasKey: false };
     const { mode, providerId } = parseTarget(draft.target);
     const activeSub = mode === 'subscription' ? subs.find((sub) => sub.providerId === providerId) : null;
@@ -1080,9 +1079,22 @@ function renderSettingsPane(tab) {
     return `
       <div>
         <div class="card-top" style="margin-bottom:10px;">
-          <h3>${isOwner ? '模型连接（本机订阅与自有密钥）' : '模型连接（自有 API 密钥）'}</h3>
-          <span class="faint" style="font-size:12.5px;">${isOwner ? '只走你自己的连接，平台不代管额度' : '成员账号仅支持使用你自己的模型 API 密钥'}</span>
+          <h3>模型连接</h3>
         </div>
+        <section class="account-section">
+          <div class="card-top">
+            <h3>我的模型设备</h3>
+            <button type="button" class="btn sm" data-action="pair-model-device">配对电脑</button>
+          </div>
+          ${ui.devicePairCode ? `<p>在要连接的电脑上，从 Nian 项目目录运行下面的命令，然后粘贴一次性配对码（10 分钟内有效）。</p>
+            <p><code>npm run device -- ${esc(location.origin)} --pair</code></p>
+            <p><code style="overflow-wrap:anywhere">${esc(ui.devicePairCode)}</code></p>` : ''}
+          <button type="button" class="btn ghost sm" data-action="refresh-model-devices">刷新设备</button>
+          ${devices.map(d => `<div class="row-item">
+            <span>${esc(d.name)} · ${d.online ? '在线' : '离线'}</span>
+            <button type="button" class="btn sm" data-action="revoke-model-device" data-id="${esc(d.id)}">解除配对</button>
+          </div>`).join('')}
+        </section>
         ${ui.modelConfigLoading ? '<p class="faint">正在读取模型连接配置…</p>' : `
           <div style="display:grid;gap:10px;">
             ${conns.length ? conns.map((c) => {
@@ -1100,7 +1112,7 @@ function renderSettingsPane(tab) {
                       ${isActive
                         ? `<button class="btn sm" type="button" data-action="pause-conn">暂停</button>`
                         : `<button class="btn primary sm" type="button" data-action="activate-conn" data-id="${esc(c.id)}">使用这条</button>`}
-                      ${c.id !== 'legacy' ? `<button class="btn sm" type="button" data-action="edit-conn" data-id="${esc(c.id)}">编辑</button>` : ''}
+                      ${(c.id !== 'legacy' || isSub) ? `<button class="btn sm" type="button" data-action="edit-conn" data-id="${esc(c.id)}">编辑</button>` : ''}
                       ${!isActive && c.id !== 'legacy' ? `
                         <button class="btn danger sm" type="button" data-action="del-conn" data-id="${esc(c.id)}">
                           ${ui.deleteArmedConnId === c.id ? '确认删除？' : '删除'}
@@ -1126,7 +1138,7 @@ function renderSettingsPane(tab) {
         </div>
         <input type="hidden" name="id" value="${esc(draft.id || '')}">
         <div class="settings-form-grid">
-          <input class="input" name="name" placeholder="${isOwner ? '连接名称（如：本机 Claude / DeepSeek）' : '连接名称（如：我的 DeepSeek）'}" value="${esc(draft.name || '')}" required>
+          <input class="input" name="name" placeholder="连接名称（如：我的 Claude / DeepSeek）" value="${esc(draft.name || '')}" required>
           <select class="input" name="target" data-action="conn-target-change">
             ${subs.map((sub) => `
               <option value="sub:${esc(sub.providerId)}" ${draft.target === `sub:${sub.providerId}` ? 'selected' : ''}>本机订阅：${esc(sub.name)}</option>
@@ -1139,7 +1151,13 @@ function renderSettingsPane(tab) {
 
         ${activeSub ? `
           <div class="faint" style="font-size:12.5px;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface-2);">
-            ${esc(activeSub.description)} 登录命令：<code>${esc(activeSub.login)}</code>
+            ${esc(activeSub.description)} 登录命令 <code>${esc(activeSub.login)}</code>
+            <label>执行设备
+              <select class="input" name="deviceId" required>
+                <option value="">请选择已配对的电脑</option>
+                ${devices.map(d => `<option value="${esc(d.id)}" ${draft.deviceId === d.id ? 'selected' : ''}>${esc(d.name)} · ${d.online ? '在线' : '离线'}</option>`).join('')}
+              </select>
+            </label>
           </div>
         ` : `
           <div class="settings-form-grid">
@@ -1235,9 +1253,7 @@ function renderSettingsPane(tab) {
     const isOwner = user.role === 'owner';
     const sessions = ui.account?.sessions || [];
     const otherSessions = sessions.filter((sess) => !sess.current);
-    const invites = ui.account?.invites || [];
     const users = ui.account?.users || [];
-    const latestCode = ui.account?.latestInviteCode || '';
 
     return `
       <section class="account-section">
@@ -1246,7 +1262,7 @@ function renderSettingsPane(tab) {
             <h3>当前账号</h3>
             <div class="faint mono" style="font-size:12px;margin-top:2px;">@${esc(user.username || '')}</div>
           </div>
-          <span class="pill ${isOwner ? 'accent' : ''}">${isOwner ? '主人 · Owner' : '成员 · Member'}</span>
+          <span class="pill ${isOwner ? 'accent' : ''}">${isOwner ? '管理员' : '用户'}</span>
         </div>
         <form class="refine-form" data-action="update-account-name">
           <input class="input" name="displayName" value="${esc(user.displayName || '')}" placeholder="显示名称（1–40 字）" minlength="1" maxlength="40" required>
@@ -1299,53 +1315,8 @@ function renderSettingsPane(tab) {
       ${isOwner ? `
         <section class="account-section">
           <div class="card-top">
-            <h3>邀请码管理</h3>
-            <span class="faint" style="font-size:12px;">新成员须持有效邀请码加入</span>
-          </div>
-          <form class="account-invite-form" data-action="create-invite">
-            <input class="input" name="note" placeholder="备注（如：朋友试用，可选）" maxlength="200">
-            <input class="input" type="number" name="maxUses" value="1" min="1" max="100" title="可用次数" aria-label="可用次数" required>
-            <input class="input" type="number" name="expiresInDays" value="7" min="1" max="365" placeholder="有效天数" title="有效天数（留空不过期）" aria-label="有效天数">
-            <button class="btn primary sm" type="submit">生成邀请码</button>
-          </form>
-          ${latestCode ? `
-            <div class="invite-copy-box">
-              <div>
-                <div class="faint" style="font-size:12px;">新邀请码（仅本次展示明文，请及时复制发送）：</div>
-                <div class="mono" style="font-size:16px;font-weight:700;margin-top:2px;">${esc(latestCode)}</div>
-              </div>
-              <button type="button" class="btn sm" data-action="copy-invite-code">复制邀请码</button>
-            </div>
-          ` : ''}
-          <div class="account-list">
-            ${invites.length ? invites.map((inv) => {
-              const statusText = inv.revokedAt ? '已吊销'
-                : inv.usedCount >= inv.maxUses ? '已用完'
-                : (inv.expiresAt && new Date(inv.expiresAt).getTime() <= Date.now()) ? '已过期'
-                : '可用';
-              return `
-                <div class="row-item session-row">
-                  <div style="min-width:0;flex:1;">
-                    <div class="card-badges">
-                      <span class="mono"><strong>${esc(inv.codePrefix)}</strong></span>
-                      <span class="pill ${inv.active ? 'live' : ''}">${statusText}</span>
-                      ${inv.note ? `<span class="faint">${esc(inv.note)}</span>` : ''}
-                    </div>
-                    <div class="faint mono" style="font-size:12px;margin-top:2px;">
-                      已用 ${inv.usedCount}/${inv.maxUses}${inv.expiresAt ? ` · 有效期至 ${esc(formatAt(inv.expiresAt))}` : ' · 长期有效'}
-                    </div>
-                  </div>
-                  ${inv.active ? `<button type="button" class="btn ghost sm" data-action="revoke-invite" data-id="${esc(inv.id)}">吊销</button>` : ''}
-                </div>
-              `;
-            }).join('') : '<div class="faint" style="font-size:13px;">还没有生成过邀请码。</div>'}
-          </div>
-        </section>
-
-        <section class="account-section">
-          <div class="card-top">
-            <h3>成员账号管理（${users.length}）</h3>
-            <span class="faint" style="font-size:12px;">停用后立即踢出该成员全部会话</span>
+            <h3>用户管理（${users.length}）</h3>
+            <span class="faint" style="font-size:12px;">停用后立即踢出该用户全部会话</span>
           </div>
           <div class="account-list">
             ${users.map((u) => {
@@ -1356,7 +1327,7 @@ function renderSettingsPane(tab) {
                     <div class="card-badges">
                       <strong>${esc(u.displayName || u.username)}</strong>
                       <span class="faint mono" style="font-size:12px;">@${esc(u.username)}</span>
-                      <span class="pill ${u.role === 'owner' ? 'accent' : ''}">${u.role === 'owner' ? '主人' : '成员'}</span>
+                      <span class="pill ${u.role === 'owner' ? 'accent' : ''}">${u.role === 'owner' ? '管理员' : '用户'}</span>
                       ${u.disabled ? '<span class="pill danger">已停用</span>' : ''}
                     </div>
                     <div class="faint mono" style="font-size:12px;margin-top:2px;">
@@ -1390,8 +1361,8 @@ function renderSettingsPane(tab) {
       <h3 style="margin-bottom:6px;">数据主权与本地访问范围</h3>
       <p class="muted" style="font-size:13.5px;margin-bottom:12px;">你的个人档案、跟进记录、定稿方案与对话记录均按账号隔离保存在 SQLite 与 0600 凭据目录中；导出文件自动剥离全部 API Key、推送密钥与带鉴权链接。</p>
       <p class="faint" style="font-size:12.5px;margin-bottom:14px;">${ui.auth?.allowRemote
-        ? '当前服务已开启远程访问（PAIBAN_ALLOW_REMOTE=1），所有业务接口均须登录后方可访问。'
-        : '当前服务仅绑定本机回环地址（127.0.0.1）；如需从手机或局域网访问，可在完成主人初始化后开启 PAIBAN_ALLOW_REMOTE=1。'}</p>
+        ? '当前服务已开启远程访问（NIAN_ALLOW_REMOTE=1），所有业务接口均须登录后方可访问。'
+        : '当前服务仅绑定本机回环地址（127.0.0.1）；如需从手机或局域网访问，可在完成管理员初始化后开启 NIAN_ALLOW_REMOTE=1。'}</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn primary sm" type="button" data-action="export-state-json">导出我的数据（JSON）</button>
       </div>
@@ -1657,8 +1628,8 @@ function syncRouteFromHash() {
     return;
   }
   if (!ui.auth.authenticated) {
-    if (h === 'register' && !ui.auth.setupRequired) ui.auth.mode = 'register';
-    else if (h === 'login' || !h) ui.auth.mode = ui.auth.setupRequired ? 'setup' : 'login';
+    if (h === 'register') ui.auth.mode = 'register';
+    else if (h === 'login' || !h) ui.auth.mode = 'login';
     render();
     return;
   }
@@ -2390,11 +2361,10 @@ document.addEventListener('click', async (e) => {
   }
 
   if (act === 'switch-auth-mode') {
-    if (!ui.auth.setupRequired) {
-      ui.auth.mode = el.dataset.mode === 'register' ? 'register' : 'login';
-      ui.auth.error = '';
-      render();
-    }
+    if (ui.auth.submitting) return;
+    ui.auth.mode = el.dataset.mode === 'register' ? 'register' : 'login';
+    ui.auth.error = '';
+    render();
     return;
   }
   if (act === 'revoke-session') {
@@ -2415,25 +2385,15 @@ document.addEventListener('click', async (e) => {
     } catch (err) { toast(err.message); }
     return;
   }
-  if (act === 'copy-invite-code') {
-    if (ui.account.latestInviteCode) {
-      try {
-        await navigator.clipboard?.writeText(ui.account.latestInviteCode);
-        toast('已复制邀请码');
-      } catch {
-        toast('请手动复制上方邀请码');
-      }
-    }
-    return;
-  }
-  if (act === 'revoke-invite') {
+  if (['pair-model-device', 'refresh-model-devices', 'revoke-model-device'].includes(act)) {
+    const draft = readModelDraftFromForm(document.getElementById('model-conn-form'));
+    if (draft) ui.modelDraft = { ...ui.modelDraft, ...draft };
     try {
-      const res = await client.revokeAdminInvite(id);
-      ui.account.invites = res.invites || [];
-      const st = await client.getAuthStatus().catch(() => null);
-      if (st) ui.auth.registrationEnabled = Boolean(st.registrationEnabled);
+      if (act === 'pair-model-device') ui.devicePairCode = (await client.pairModelDevice()).code;
+      if (act === 'revoke-model-device') await client.revokeModelDevice(id);
+      ui.modelDevices = (await client.getModelDevices()).devices;
+      if (act === 'refresh-model-devices') ui.devicePairCode = null;
       renderModal();
-      toast('已吊销邀请码');
     } catch (err) { toast(err.message); }
     return;
   }
@@ -2951,39 +2911,6 @@ document.addEventListener('submit', async (e) => {
     return;
   }
 
-  if (act === 'auth-setup') {
-    if (ui.auth.submitting) return;
-    const username = String(fd.get('username') || '').trim();
-    const displayName = String(fd.get('displayName') || '').trim();
-    const password = String(fd.get('password') || '');
-    const confirmPassword = String(fd.get('confirmPassword') || '');
-    ui.auth.draftUsername = username;
-    ui.auth.draftDisplayName = displayName;
-    if (password !== confirmPassword) {
-      ui.auth.error = '两次输入的密码不一致';
-      render();
-      return;
-    }
-    ui.auth.submitting = true;
-    ui.auth.error = '';
-    render();
-    try {
-      const res = await client.authSetup({
-        username,
-        ...(displayName ? { displayName } : {}),
-        password,
-      });
-      await completeAuthSignIn(res);
-      toast(res.migratedLegacy ? '已认领原有本机数据并进入 Nian' : '主人账号已创建');
-    } catch (err) {
-      ui.auth.error = err.message;
-    } finally {
-      ui.auth.submitting = false;
-      render();
-    }
-    return;
-  }
-
   if (act === 'auth-login') {
     if (ui.auth.submitting) return;
     const username = String(fd.get('username') || '').trim();
@@ -2994,7 +2921,8 @@ document.addEventListener('submit', async (e) => {
     ui.auth.error = '';
     render();
     try {
-      const res = await client.authLogin({ username, password, remember });
+      const authProof = ui.auth.authProofRequired ? await completeAuthProof('login') : undefined;
+      const res = await client.authLogin({ username, password, remember, authProof });
       await completeAuthSignIn(res);
     } catch (err) {
       ui.auth.error = err.message;
@@ -3007,22 +2935,21 @@ document.addEventListener('submit', async (e) => {
 
   if (act === 'auth-register') {
     if (ui.auth.submitting) return;
-    const inviteCode = String(fd.get('inviteCode') || '').trim();
     const username = String(fd.get('username') || '').trim();
     const displayName = String(fd.get('displayName') || '').trim();
     const password = String(fd.get('password') || '');
-    ui.auth.draftInviteCode = inviteCode;
     ui.auth.draftUsername = username;
     ui.auth.draftDisplayName = displayName;
     ui.auth.submitting = true;
     ui.auth.error = '';
     render();
     try {
+      const authProof = ui.auth.authProofRequired ? await completeAuthProof('register') : undefined;
       const res = await client.authRegister({
-        inviteCode,
         username,
         ...(displayName ? { displayName } : {}),
         password,
+        authProof,
       });
       await completeAuthSignIn(res);
       toast('注册成功，欢迎来到 Nian');
@@ -3069,26 +2996,7 @@ document.addEventListener('submit', async (e) => {
     return;
   }
 
-  if (act === 'create-invite') {
-    const note = String(fd.get('note') || '').trim();
-    const maxUses = Math.max(1, Math.min(100, Number(fd.get('maxUses') || 1)));
-    const daysRaw = String(fd.get('expiresInDays') || '').trim();
-    const expiresInDays = daysRaw ? Math.max(1, Math.min(365, Number(daysRaw))) : null;
-    try {
-      const res = await client.createAdminInvite({
-        note,
-        maxUses,
-        ...(expiresInDays ? { expiresInDays } : {}),
-      });
-      ui.account.latestInviteCode = res.invite?.code || '';
-      ui.account.invites = res.invites || [];
-      ui.auth.registrationEnabled = true;
-      renderModal();
-      toast('邀请码已生成，请及时复制（仅展示这一次）');
-    } catch (err) {
-      toast(err.message);
-    }
-  }
+
 });
 
 document.addEventListener('keydown', (e) => {
@@ -3174,14 +3082,11 @@ async function completeAuthSignIn(authRes) {
   Object.assign(ui.auth, {
     checked: true,
     authenticated: true,
-    setupRequired: false,
-    legacyDataPresent: false,
     user: authRes?.user || ui.auth.user,
     error: '',
     submitting: false,
     draftUsername: '',
     draftDisplayName: '',
-    draftInviteCode: '',
   });
   applyServerState(initial);
   if (location.hash !== targetHash) {
@@ -3190,6 +3095,25 @@ async function completeAuthSignIn(authRes) {
   const h = (targetHash || '#/today').replace(/^#\//, '');
   ui.route = ['today', 'follow', 'signals', 'me'].includes(h) ? h : 'today';
   if (ui.route === 'signals') await ensureSignalsLoaded(true);
+}
+
+async function completeAuthProof(action) {
+  const { id, challenge } = await client.getAuthChallenge(action);
+  const worker = new Worker('/auth-proof-worker.js', { type: 'module' });
+  const error = () => new Error('安全验证未完成，请重试');
+  let timer;
+  try {
+    const solution = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(error()), 40_000);
+      worker.onmessage = ({ data }) => data ? resolve(data) : reject(error());
+      worker.onerror = () => reject(error());
+      worker.postMessage(challenge);
+    });
+    return { id, solution };
+  } finally {
+    clearTimeout(timer);
+    worker.terminate();
+  }
 }
 
 async function handleUnauthorized(message = '登录已失效，请重新登录', refreshStatus = true) {
@@ -3211,12 +3135,11 @@ async function handleUnauthorized(message = '登录已失效，请重新登录',
         Object.assign(ui.auth, {
           checked: true,
           authenticated: Boolean(status.authenticated),
-          setupRequired: Boolean(status.setupRequired),
-          legacyDataPresent: Boolean(status.legacyDataPresent),
-          registrationEnabled: Boolean(status.registrationEnabled),
           allowRemote: Boolean(status.allowRemote),
+          registrationOpen: status.registrationOpen !== false,
+          authProofRequired: status.authProofRequired === true,
           user: status.user || null,
-          mode: status.setupRequired ? 'setup' : 'login',
+          mode: 'login',
         });
       } catch {
         ui.auth.checked = true;
@@ -3224,7 +3147,7 @@ async function handleUnauthorized(message = '登录已失效，请重新登录',
       }
     } else {
       ui.auth.checked = true;
-      ui.auth.mode = ui.auth.setupRequired ? 'setup' : 'login';
+      ui.auth.mode = 'login';
     }
     if (!ui.auth.authenticated && !['#/login', '#/register'].includes(location.hash)) {
       history.replaceState?.(null, '', '#/login');
@@ -3245,16 +3168,15 @@ async function boot() {
     Object.assign(ui.auth, {
       checked: true,
       authenticated: Boolean(status.authenticated),
-      setupRequired: Boolean(status.setupRequired),
-      legacyDataPresent: Boolean(status.legacyDataPresent),
-      registrationEnabled: Boolean(status.registrationEnabled),
       allowRemote: Boolean(status.allowRemote),
+      registrationOpen: status.registrationOpen !== false,
+      authProofRequired: status.authProofRequired === true,
       user: status.user || null,
     });
     if (!ui.auth.authenticated) {
       const h = (location.hash || '').replace(/^#\//, '');
       if (h && !['login', 'register'].includes(h)) ui.intendedHash = location.hash;
-      ui.auth.mode = status.setupRequired ? 'setup' : (h === 'register' ? 'register' : 'login');
+      ui.auth.mode = h === 'register' ? 'register' : 'login';
       if (!['#/login', '#/register'].includes(location.hash)) {
         history.replaceState?.(null, '', '#/login');
       }

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { createAnthropicLlm } from './anthropic.js';
 import { createCliLlm } from './cli.js';
+import { fetchPublicModel } from './public-fetch.js';
 import { createOpenAiLlm } from './openai.js';
 import { activeRuntime } from './connections.js';
 import { createSubscriptionLlm } from './subscription-cli.js';
@@ -108,7 +109,18 @@ export function createFixtureLlm(handlers) {
 }
 
 export function createLlm(config, deps = {}) {
-  switch (config.llm.provider) {
+  const { provider, deviceId } = config.llm;
+  if (config.user && ['cli', 'codex'].includes(provider)) {
+    return {
+      name: provider, live: true,
+      async json(req) {
+        if (!config.deviceModels) throw new LlmPending('本机订阅需要由运行中的 Nian 服务派发');
+        return config.deviceModels.json(config.user.id, deviceId, provider, req);
+      },
+    };
+  }
+  if (config.user) deps = { fetchImpl: fetchPublicModel, ...deps };
+  switch (provider) {
     case 'anthropic': return createAnthropicLlm(config, deps);
     case 'openai': return createOpenAiLlm(config, deps);
     case 'codex': return createSubscriptionLlm(config, deps);

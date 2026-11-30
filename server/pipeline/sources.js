@@ -5,7 +5,7 @@ import { clip, decodeEntities, fetchJson, isPublicHttpUrl, sleep, stripHtml } fr
 import { UserError } from '../follow.js';
 import { fetchPublicText } from './drop-page.js';
 
-const UA = 'paiban/0.1 (personal, non-commercial)';
+const UA = 'nian/0.1 (personal, non-commercial)';
 
 // ---------- AIHOT：X 账号、公众号、官方博客等数百个信源的聚合 ----------
 // 匿名只读，同一 IP 约 60 次/分钟。个人非商用免费；对外商用须先取得书面授权。

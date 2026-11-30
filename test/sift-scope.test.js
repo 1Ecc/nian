@@ -227,7 +227,7 @@ test('手动模式按范围和输入生成文件名，旧结果不会被误用',
     let response;
     await assert.rejects(siftDay({ db, config, llm, day, scope }), err => {
       assert.ok(err instanceof LlmPending);
-      assert.match(err.detail.request, new RegExp(`/sift-${scope}-[a-f0-9]{20}\\.request\\.md$`));
+      assert.match(err.detail.request.split(path.sep).join('/'), new RegExp(`/sift-${scope}-[a-f0-9]{20}\\.request\\.md$`));
       response = err.detail.response;
       return true;
     });
@@ -253,13 +253,13 @@ test('手动模式的同一范围和输入在不同账号使用独立文件', as
   await assert.rejects(calls(owner), err => {
     assert.ok(err instanceof LlmPending);
     response = err.detail.response;
-    assert.match(response, new RegExp(`/users/${owner.id}/llm/${day}/sift-public-`));
+    assert.match(response.split(path.sep).join('/'), new RegExp(`/users/${owner.id}/llm/${day}/sift-public-`));
     return true;
   });
   fs.writeFileSync(response, JSON.stringify({ shifts: [change], ignored: [] }));
   await assert.rejects(calls(member), err => {
     assert.ok(err instanceof LlmPending);
-    assert.match(err.detail.response, new RegExp(`/users/${member.id}/llm/${day}/sift-public-`));
+    assert.match(err.detail.response.split(path.sep).join('/'), new RegExp(`/users/${member.id}/llm/${day}/sift-public-`));
     assert.equal(path.basename(err.detail.response), path.basename(response));
     return true;
   });

@@ -67,13 +67,13 @@ test('晨间推送：有卡才推，没有够格的事不推，一天只推一�
     sent.push({ url, body: JSON.parse(init.body) });
     return Response.json({ errcode: 0, errmsg: 'ok' });
   };
-  const cfg = { ...config, publicUrl: 'https://paiban.example', push: { serverchanKey: '', wecomWebhook: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=TESTKEY' } };
+  const cfg = { ...config, publicUrl: 'https://nian.example', push: { serverchanKey: '', wecomWebhook: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=TESTKEY' } };
 
   assert.match(buildMorning(db, cfg, DAY).message.body, /值得你拍板的有 3 件/);
   const first = await morningPush({ db, config: cfg, day: DAY, fetchImpl });
   assert.equal(first.results[0].ok, true);
   assert.equal(sent[0].body.msgtype, 'markdown');
-  assert.match(sent[0].body.markdown.content, /paiban\.example\/#\/today/);
+  assert.match(sent[0].body.markdown.content, /nian\.example\/#\/today/);
   await morningPush({ db, config: cfg, day: DAY, fetchImpl });
   assert.equal(sent.length, 1, '同一天不重复推');
   assert.ok(!JSON.stringify(db.all('SELECT * FROM pushes')).includes('TESTKEY'), '推送记录里不能出现密钥');
@@ -170,7 +170,7 @@ test('模型配置：密钥只写不读；OpenAI 兼容接口能解析并在不�
   const { createOpenAiLlm } = await import('../server/llm/openai.js');
   const { createCliLlm } = await import('../server/llm/cli.js');
   const { config } = setup();
-  const cfg = { ...config, root: fs.mkdtempSync(path.join(os.tmpdir(), 'paiban-llm-')), llm: { ...config.llm } };
+  const cfg = { ...config, root: fs.mkdtempSync(path.join(os.tmpdir(), 'nian-llm-')), llm: { ...config.llm } };
 
   saveSettings(cfg, { provider: 'openai', baseUrl: 'https://api.example.com/v1/', apiKey: 'sk-secret-123', translateModel: 'some-model' });
   applySettings(cfg);
@@ -209,7 +209,7 @@ test('模型配置：密钥只写不读；OpenAI 兼容接口能解析并在不�
   assert.deepEqual((await cli({ code: 0, out: JSON.stringify({ is_error: false, structured_output: good }), err: '' }).json(req)).data, good);
   assert.deepEqual((await cli({ code: 0, out: JSON.stringify({ is_error: false, result: JSON.stringify(good) }), err: '' }).json(req)).data, good);
   await assert.rejects(cli({ code: 1, out: JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }), err: '' }).json(req), /还没登录/);
-  await assert.rejects(createCliLlm({ ...cfg, llm: { ...cfg.llm, cliCommand: 'paiban-no-such-command' } }).json(req), /找不到命令/);
+  await assert.rejects(createCliLlm({ ...cfg, llm: { ...cfg.llm, cliCommand: 'nian-no-such-command' } }).json(req), /找不到命令/);
 });
 
 test('DeepSeek 归并把输出额度留给 JSON，写卡保留默认思考模式', async () => {

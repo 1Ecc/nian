@@ -6,7 +6,6 @@ import { UserError } from './follow.js';
 import { createLlm, LlmError, LlmPending } from './llm/index.js';
 import { publicSettings, saveSettings } from './llm/settings.js';
 import { activateConnection, hasConnectionsFile, prepareConnection, publicConnections, removeConnection, saveConnection } from './llm/connections.js';
-import { assertSubscriptionAccess } from './llm/subscriptions.js';
 import { userContext, userModels } from './user-context.js';
 import { visibleSources } from './visibility.js';
 import { z } from 'zod';
@@ -67,6 +66,9 @@ function userApi({ db, config, llm, ctx, now, user }) {
   /** 路由表：[方法, 路径正则, 处理函数]。处理函数返回要序列化的对象。 */
   const routes = [
     ['GET', /^\/api\/state$/, () => state()],
+    ['GET', /^\/api\/model-devices$/, () => ({ devices: config.deviceModels.list(user.id) })],
+    ['POST', /^\/api\/model-devices\/pair$/, () => config.deviceModels.issue(user.id)],
+    ['DELETE', /^\/api\/model-devices\/([\w-]+)$/, ([id]) => config.deviceModels.revoke(user.id, id)],
     ['GET', /^\/api\/settings$/, () => getSettings(db, config)],
     ['PUT', /^\/api\/settings$/, (_m, body) => {
       saveAppSettings(db, config, body);
@@ -200,7 +202,6 @@ function userApi({ db, config, llm, ctx, now, user }) {
     })],
     ['PUT', /^\/api\/model-config\/active$/, (_m, body) => modelAction(() => {
       if (body.id !== null && typeof body.id !== 'string') throw new Error('请选择连接，或传入 null 暂停');
-      assertSubscriptionAccess(user, body);
       activateConnection(config, body.id);
       llm.reload?.();
       return { ...publicConnections(config), state: state() };
@@ -238,7 +239,6 @@ function userApi({ db, config, llm, ctx, now, user }) {
     // 兼容旧客户端；新连接落盘后拒绝旧写入，避免产生两套配置。
     ['GET', /^\/api\/llm$/, () => publicSettings(config)],
     ['PUT', /^\/api\/llm$/, (_m, body) => {
-      assertSubscriptionAccess(user, body);
       if (hasConnectionsFile(config)) throw new UserError('请使用新版模型连接配置', 409);
       try {
         saveSettings(config, body);
@@ -250,7 +250,6 @@ function userApi({ db, config, llm, ctx, now, user }) {
       return { ...publicSettings(config), state: state() };
     }],
     ['POST', /^\/api\/llm\/test$/, async (_m, body) => {
-      assertSubscriptionAccess(user, body);
       const started = Date.now();
       try {
         const out = await llm.json({

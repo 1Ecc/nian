@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAuth, isPublicAuth, resolveSession } from './auth.js';
+import { createDeviceModels } from './device-models.js';
 import { createApi } from './api.js';
 import { loadConfig, requestHost, requestProtocol } from './config.js';
 import { openDb } from './db.js';
@@ -18,14 +19,17 @@ const TYPES = {
   '.png': 'image/png', '.ico': 'image/x-icon',
 };
 const MAX_BODY = 64 * 1024;
+const authProofAssets = new Set(['pow.js', 'helpers.js', 'types.js', 'algorithms/web/pbkdf2.js']);
+const authProofAssetRoot = path.dirname(fileURLToPath(import.meta.resolve('altcha-lib')));
+const authProofAssetPrefix = '/assets/auth-proof/';
 
-function readBody(req) {
+function readBody(req, maxBody = MAX_BODY) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new UserError('请求太大了', 413)); return; }
+      if (size > maxBody) { reject(new UserError('请求太大了', 413)); return; }
       chunks.push(c);
     });
     req.on('end', () => {
@@ -53,6 +57,7 @@ function serveStatic(webDir, pathname, res) {
 }
 
 export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
+  config.deviceModels ??= createDeviceModels(db);
   const api = createApi({ db, config, llm, ctx, now });
   const auth = createAuth({ db, config });
   const publicOrigins = new Set([config.publicUrl, ...(config.publicUrls ?? [])]
@@ -70,12 +75,18 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
     try {
       if (!url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, { error: '不支持这个方法' });
+        if (url.pathname.startsWith(authProofAssetPrefix)) {
+          const asset = url.pathname.slice(authProofAssetPrefix.length);
+          if (config.requireAuthProof && authProofAssets.has(asset) && serveStatic(authProofAssetRoot, asset, res)) return undefined;
+          return send(404, { error: '没有这个页面' });
+        }
         if (serveStatic(config.webDir, url.pathname, res)) return undefined;
         return send(404, { error: '没有这个页面' });
       }
       const method = req.method === 'HEAD' ? 'GET' : req.method;
       const readOnly = method === 'GET';
-      const publicRoute = isPublicAuth(req.method, url.pathname);
+      const deviceAction = method === 'POST' && url.pathname.match(/^\/api\/model-device\/(pair|poll|result)$/)?.[1];
+      const publicRoute = deviceAction || isPublicAuth(req.method, url.pathname);
       const adminRoute = url.pathname.startsWith('/api/admin/');
       let session = resolveSession(db, config, requestContext, { touch: readOnly });
       if (!publicRoute && !session) return send(401, { error: '请先登录' });
@@ -94,11 +105,12 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
         }
         if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') return send(415, { error: '只接受 JSON' });
       }
-      const body = readOnly ? {} : await readBody(req);
+      const body = readOnly ? {} : await readBody(req, deviceAction === 'result' ? 512 * 1024 : MAX_BODY);
       // 等待请求体期间，会话可能已被改密、停用或退出。
       if (!readOnly && session) session = resolveSession(db, config, requestContext);
       if (!publicRoute && !session) return send(401, { error: '请先登录' });
       if (adminRoute && session.user.role !== 'owner') return send(403, { error: '仅管理员可执行此操作' });
+      if (deviceAction) return send(200, config.deviceModels.handle(deviceAction, req.headers, body));
       Object.assign(requestContext, session);
       if (adminRoute || url.pathname.startsWith('/api/auth/')) {
         return send(200, await auth(method, url.pathname, body, requestContext));
@@ -116,10 +128,10 @@ const loopback = host => ['127.0.0.1', '::1', '[::1]', 'localhost'].includes(hos
 export function validateBindSafety({ config, db }) {
   if (loopback(config.host)) return;
   if (!config.allowRemote) {
-    throw new Error('小念仅允许监听本机回环地址，开放远程访问须设置 PAIBAN_ALLOW_REMOTE=1');
+    throw new Error('小念仅允许监听本机回环地址，开放远程访问须设置 NIAN_ALLOW_REMOTE=1');
   }
   if (!db?.get("SELECT 1 FROM users WHERE role='owner' AND disabled=0 LIMIT 1")) {
-    throw new Error('请先在本机回环地址完成管理员初始化后再开放远程访问');
+    throw new Error('请先在服务器终端用 admin:create 创建管理员后再开放远程访问');
   }
 }
 
@@ -128,7 +140,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const config = loadConfig();
   if (!config.allowRemote) validateBindSafety({ config });
   const host = config.host === '[::1]' ? '::1' : config.host;
-  const db = openDb(path.join(config.dataDir, 'paiban.db'));
+  const db = openDb(path.join(config.dataDir, 'nian.db'));
   validateBindSafety({ config, db });
   seedSources(db);
   const llm = createSwitchableLlm(config);

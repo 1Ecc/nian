@@ -1,0 +1,40 @@
+services:
+  nian:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    init: true
+    restart: unless-stopped
+    read_only: true
+    environment:
+      NIAN_HOST: 0.0.0.0
+      NIAN_PORT: 4180
+      NIAN_ALLOW_REMOTE: "1"
+      NIAN_TRUST_PROXY: "1"
+      NIAN_REGISTRATION_OPEN: "${NIAN_REGISTRATION_OPEN:-1}"
+      NIAN_AUTH_PROOF: "${NIAN_AUTH_PROOF:-0}"
+      NIAN_PUBLIC_URL: "${NIAN_PUBLIC_URL:-http://localhost:4180}"
+      NIAN_SCHEDULER: "${NIAN_SCHEDULER:-off}"
+      NIAN_TZ: Asia/Shanghai
+    ports:
+      - "127.0.0.1:${NIAN_PORT_ON_HOST:-4180}:4180"
+    volumes:
+      - nian_data:/app/data
+      - nian_secrets:/app/.secrets
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4180/api/auth/status').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+
+volumes:
+  nian_data:
+  nian_secrets:

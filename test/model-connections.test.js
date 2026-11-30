@@ -12,7 +12,7 @@ import { loadConfig } from '../server/config.js';
 
 function isolated(t) {
   const { config, db } = setup();
-  config.root = fs.mkdtempSync(path.join(os.tmpdir(), 'paiban-connections-'));
+  config.root = fs.mkdtempSync(path.join(os.tmpdir(), 'nian-connections-'));
   config.llm = { provider: 'none', siftModel: '', translateModel: '', fallbacks: 'off' };
   t.after(() => { db.close(); fs.rmSync(config.root, { recursive: true, force: true }); fs.rmSync(config.dataDir, { recursive: true, force: true }); });
   return { config, db };
@@ -79,14 +79,14 @@ test('旧配置迁移保留当前连接，订阅单独建模，原文件不改�
 
 test('损坏的连接配置明确失败，不悄悄回退到环境中的付费模型', (t) => {
   const oldKey = process.env.ANTHROPIC_API_KEY;
-  const oldProvider = process.env.PAIBAN_LLM;
+  const oldProvider = process.env.NIAN_LLM;
   try {
     process.env.ANTHROPIC_API_KEY = 'host-development-key';
-    delete process.env.PAIBAN_LLM;
+    delete process.env.NIAN_LLM;
     assert.equal(loadConfig().llm.provider, 'none', '宿主机开发密钥不能自动变成用户的默认模型');
   } finally {
     if (oldKey === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = oldKey;
-    if (oldProvider === undefined) delete process.env.PAIBAN_LLM; else process.env.PAIBAN_LLM = oldProvider;
+    if (oldProvider === undefined) delete process.env.NIAN_LLM; else process.env.NIAN_LLM = oldProvider;
   }
   const { config } = isolated(t);
   fs.mkdirSync(path.join(config.root, '.secrets'));
@@ -193,8 +193,8 @@ test('保存与测试接口拒绝自定义 CLI，旧接口同时拒绝带凭据�
 test('两个订阅适配器只使用服务端命令与允许的环境变量', async t => {
   const { config } = isolated(t);
   const env = {
-    PAIBAN_CODEX_CLI: '/controlled/codex',
-    PAIBAN_CLAUDE_CLI: '/controlled/claude',
+    NIAN_CODEX_CLI: '/controlled/codex',
+    NIAN_CLAUDE_CLI: '/controlled/claude',
     AWS_SECRET_ACCESS_KEY: 'host-aws-secret',
     CUSTOM_SERVICE_CREDENTIAL: 'host-service-secret',
     CLAUDE_CODE_OAUTH_TOKEN: 'host-oauth-secret',
@@ -209,9 +209,9 @@ test('两个订阅适配器只使用服务端命令与允许的环境变量', as
     });
   }
   const allowed = ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TERM', 'SHELL',
-    'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE'];
+    'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP'];
   const expected = Object.fromEntries(allowed.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
-  for (const [provider, command] of [['codex', env.PAIBAN_CODEX_CLI], ['cli', env.PAIBAN_CLAUDE_CLI]]) {
+  for (const [provider, command] of [['codex', env.NIAN_CODEX_CLI], ['cli', env.NIAN_CLAUDE_CLI]]) {
     const calls = [];
     const adapter = createSubscriptionLlm({ ...config, llm: { provider, cliCommand: '/untrusted/path' } }, {
       runImpl: async (cmd, args, _input, _timeout, options) => {

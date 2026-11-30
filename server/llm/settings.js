@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { UserError } from '../follow.js';
 import { secretsRoot, writeSecret } from '../secrets.js';
-import { assertSubscriptionAccess } from './subscriptions.js';
 import { activeRuntime, activateConnection, endpoint, rejectCliCommand, saveConnection } from './connections.js';
 
 /** 常见的 OpenAI 兼容服务。模型名各家常变，不预填，由用户照服务商控制台里的名字填。 */
@@ -45,10 +44,9 @@ export function applySettings(config) {
 }
 
 export function saveSettings(config, input) {
-  assertSubscriptionAccess(config.user, input);
   rejectCliCommand(input.cliCommand);
-  const member = config.user?.role === 'member';
-  const prev = member ? {} : loadSettings(config) || {};
+  const scoped = Boolean(config.user);
+  const prev = scoped ? {} : loadSettings(config) || {};
   const provider = PROVIDERS.has(input.provider) ? input.provider : 'none';
   const str = (v, max) => String(v ?? '').trim().slice(0, max);
   const baseUrl = String(input.baseUrl ?? '').trim() ? endpoint(input.baseUrl) : '';
@@ -62,14 +60,14 @@ export function saveSettings(config, input) {
     siftModel: str(input.siftModel, 100),
     translateModel: str(input.translateModel, 100),
   };
-  if (member) {
+  if (scoped) {
     if (['anthropic', 'openai'].includes(provider)) {
       const id = saveConnection(config, { ...next, mode: 'byok', providerId: provider });
       activateConnection(config, id);
     } else if (provider === 'none') {
       activateConnection(config, null);
     } else {
-      throw new UserError('成员账号仅支持自有 API 密钥', 403);
+      throw new UserError('请在新版模型连接中配置本机订阅', 403);
     }
   } else writeSecret(file(config), next);
   return next;
@@ -84,7 +82,7 @@ export function publicSettings(config) {
   const l = config.user ? activeRuntime(config) : config.llm;
   return {
     provider: l.provider,
-    hasKey: Boolean(l.apiKey || (config.user?.role !== 'member' && l.credentialSource !== 'connection' && l.provider === 'anthropic' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN))),
+    hasKey: Boolean(l.apiKey || (!config.user && l.credentialSource !== 'connection' && l.provider === 'anthropic' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN))),
     baseUrl: safeEndpoint(l.baseUrl),
     cliCommand: '',
     siftModel: l.siftModel || '',

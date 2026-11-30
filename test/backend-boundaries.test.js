@@ -28,7 +28,7 @@ test('服务启动拒绝非回环地址，接受四种回环写法', t => {
   const entry = fileURLToPath(new URL('../server/index.js', import.meta.url));
   const start = host => spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload), entry], {
     encoding: 'utf8', timeout: 5000,
-    env: { ...process.env, PAIBAN_HOST: host, PAIBAN_DATA_DIR: dir, PAIBAN_SCHEDULER: 'off' },
+    env: { ...process.env, NIAN_HOST: host, NIAN_DATA_DIR: dir, NIAN_SCHEDULER: 'off' },
   });
   for (const host of ['0.0.0.0', '192.168.1.8', '::', 'example.org']) {
     const out = start(host);

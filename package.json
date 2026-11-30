@@ -1,13 +1,14 @@
 {
-  "name": "paiban",
+  "name": "nian",
   "version": "0.1.0",
   "private": true,
-  "description": "拍板：它替你刷，你只管拍板。",
+  "description": "小念 Nian：决策驱动的个人智能体。",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
+    "device": "node scripts/device.mjs",
     "start": "node server/index.js",
     "daily": "node server/cli.js daily",
     "status": "node server/cli.js status",
@@ -16,6 +17,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
+    "altcha-lib": "2.10.0",
     "zod": "^4.6.7"
   }
 }

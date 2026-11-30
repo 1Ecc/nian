@@ -3,7 +3,7 @@ const enc = encodeURIComponent;
 let unauthorizedHandler = null;
 const PUBLIC_AUTH_PATHS = new Set([
   '/api/auth/status',
-  '/api/auth/setup',
+  '/api/auth/challenge',
   '/api/auth/login',
   '/api/auth/register',
   '/api/auth/logout',
@@ -131,7 +131,7 @@ export const client = {
   testPush: () => api('POST', '/api/push/test', {}),
 
   getAuthStatus: () => api('GET', '/api/auth/status'),
-  authSetup: (payload) => api('POST', '/api/auth/setup', payload),
+  getAuthChallenge: (action) => api('POST', '/api/auth/challenge', { action }),
   authLogin: (payload) => api('POST', '/api/auth/login', payload),
   authRegister: (payload) => api('POST', '/api/auth/register', payload),
   authLogout: () => api('POST', '/api/auth/logout', {}),
@@ -141,9 +141,9 @@ export const client = {
   getAuthSessions: () => api('GET', '/api/auth/sessions'),
   revokeAuthSession: (id) => api('DELETE', `/api/auth/sessions/${enc(id)}`, {}),
 
-  getAdminInvites: () => api('GET', '/api/admin/invites'),
-  createAdminInvite: (payload) => api('POST', '/api/admin/invites', payload),
-  revokeAdminInvite: (id) => api('POST', `/api/admin/invites/${enc(id)}/revoke`, {}),
+  getModelDevices: () => api('GET', '/api/model-devices'),
+  pairModelDevice: () => api('POST', '/api/model-devices/pair', {}),
+  revokeModelDevice: (id) => api('DELETE', `/api/model-devices/${enc(id)}`, {}),
   getAdminUsers: () => api('GET', '/api/admin/users'),
   setAdminUserStatus: (id, disabled) => api('PUT', `/api/admin/users/${enc(id)}/status`, { disabled: Boolean(disabled) }),
 };

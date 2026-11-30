@@ -43,7 +43,7 @@ export function createApi(options) {
 }
 
 export function setup(overrides = {}) {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'paiban-test-'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nian-test-'));
   after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const config = { ...loadConfig({ root: dataDir, webDir: path.join(ROOT, 'web') }), dataDir,
     llm: { provider: 'fixture', siftModel: 'm', translateModel: 'm', fallbacks: 'off' },

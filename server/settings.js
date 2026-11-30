@@ -99,8 +99,8 @@ export function saveSettings(db, config, body) {
 }
 
 function modelSecrets(config) {
-  const values = config.user?.role === 'member' ? [] : [loadModelSettings(config)?.apiKey];
-  if (config.user?.role !== 'member') values.push(config.llm?.apiKey, process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_AUTH_TOKEN);
+  const values = [loadModelSettings(config)?.apiKey];
+  if (!config.user) values.push(config.llm?.apiKey, process.env.ANTHROPIC_API_KEY, process.env.ANTHROPIC_AUTH_TOKEN);
   try { values.push(...Object.values(readConnections(config).credentials).map(c => c.apiKey)); } catch { /* 导出业务数据独立于模型配置 */ }
   return values.filter(value => typeof value === 'string' && value);
 }

@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { requestHost, requestProtocol } from './config.js';
 import { claimLegacy, hasPendingLegacy, seedDimensions } from './db.js';
 import { UserError } from './follow.js';
 import { LEGACY_SECRETS, prepareSecretsDir, secretsRoot } from './secrets.js';
+import { createAuthProof } from './auth-proof.js';
 
 const derive = promisify(scrypt);
 const SCRYPT = { N: 16384, r: 8, p: 1 };
@@ -15,8 +16,6 @@ const WINDOW = 15 * 60 * 1000;
 const TTL = 30 * DAY;
 const COOKIE = 'nian_session';
 const LEGACY_SECRET_CLEANUP = 'legacy_secret_cleanup';
-const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const activeInvite = 'revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?) AND used_count<max_uses';
 const activeSession = 'revoked_at IS NULL AND expires_at>?';
 const authError = '账号或密码不正确';
 const rateLimitError = () => new UserError('操作过于频繁，请 15 分钟后再试', 429);
@@ -110,9 +109,10 @@ export function resolveSession(db, config, ctx, { touch = true } = {}) {
 
 function createSession(db, config, ctx, userId, remember, now) {
   const token = randomBytes(32).toString('base64url');
+  const duration = remember ? TTL : DAY;
   db.run(`INSERT INTO sessions(id,user_id,token_hash,user_agent,ip,created_at,last_seen_at,expires_at,remember)
     VALUES (?,?,?,?,?,?,?,?,?)`, randomUUID(), userId, hash(token), (ctx.req.headers['user-agent'] ?? '').slice(0, 500),
-  clientIp(ctx.req, config), now.toISOString(), now.toISOString(), new Date(+now + (remember ? TTL : DAY)).toISOString(), Number(remember));
+  clientIp(ctx.req, config), now.toISOString(), now.toISOString(), new Date(+now + duration).toISOString(), Number(remember));
   return () => cookie(ctx, config, token, remember ? TTL / 1000 : undefined);
 }
 
@@ -163,57 +163,102 @@ function finishLegacySecrets(db, config) {
   else system.kvDelete(LEGACY_SECRET_CLEANUP);
 }
 
-function accountCount(db) {
-  return db.get('SELECT COUNT(*) AS n FROM users').n;
+function addUser(db, id, username, name, role, passwordHash, at) {
+  if (db.get('SELECT 1 FROM users WHERE username=?', username)) throw new UserError('这个账号名已存在', 409);
+  db.run('INSERT INTO users(id,username,display_name,role,password_hash,created_at) VALUES (?,?,?,?,?,?)',
+    id, username, name, role, passwordHash, at);
 }
 
-function inviteView(row, at) {
-  return {
-    id: row.id, codePrefix: row.code_prefix, note: row.note, maxUses: row.max_uses, usedCount: row.used_count,
-    expiresAt: row.expires_at, revokedAt: row.revoked_at, createdAt: row.created_at,
-    active: !row.revoked_at && (!row.expires_at || row.expires_at > at) && row.used_count < row.max_uses,
-  };
+function auditAdmin(db, userId, username, event, at) {
+  db.run('INSERT INTO auth_audit_logs(user_id,username,event,created_at) VALUES (?,?,?,?)', userId, username, event, at);
 }
 
-function boundedInt(value, max, message) {
-  if (!Number.isInteger(value) || value < 1 || value > max) throw new UserError(message);
-  return value;
+// 这两个操作只由持有实例本地文件权限的运维命令调用。
+export async function createAdmin(db, config, input) {
+  finishLegacySecrets(db, config);
+  const { username, name, password } = accountInput(input);
+  const passwordHash = await hashPassword(password);
+  const id = randomUUID();
+  const at = new Date().toISOString();
+  const copies = [];
+  let result;
+  try {
+    result = db.tx(() => {
+      const firstAdmin = !db.get("SELECT 1 FROM users WHERE role='owner' LIMIT 1");
+      addUser(db, id, username, name, 'owner', passwordHash, at);
+      const migratedLegacy = firstAdmin && hasLegacyData(db, config);
+      if (migratedLegacy) {
+        claimLegacy(db, id);
+        stageLegacySecrets(config, id, copies);
+        if (copies.length) db.systemDb().kvSet(LEGACY_SECRET_CLEANUP, copies.map(({ name, identity }) => ({ name, identity })));
+      }
+      seedDimensions(db.forUser(id));
+      auditAdmin(db, id, username, 'admin_create', at);
+      return { user: publicUser(db.get('SELECT * FROM users WHERE id=?', id)), migratedLegacy };
+    });
+  } catch (err) {
+    for (const { target } of copies) fs.rmSync(target, { force: true });
+    throw err;
+  }
+  finishLegacySecrets(db, config);
+  return result;
+}
+
+export async function createMember(db, input) {
+  const { username, name, password } = accountInput(input);
+  const passwordHash = await hashPassword(password);
+  const id = randomUUID();
+  const at = new Date().toISOString();
+  return db.tx(() => {
+    addUser(db, id, username, name, 'member', passwordHash, at);
+    seedDimensions(db.forUser(id));
+    auditAdmin(db, id, username, 'member_create', at);
+    return publicUser(db.get('SELECT * FROM users WHERE id=?', id));
+  });
+}
+
+export function grantAdmin(db, accountName) {
+  const username = usernameOf(accountName);
+  const at = new Date().toISOString();
+  return db.tx(() => {
+    const user = db.get('SELECT * FROM users WHERE username=? AND disabled=0', username);
+    if (!user) throw new UserError('找不到指定的启用账号', 404);
+    if (user.role === 'owner') return;
+    db.run("UPDATE users SET role='owner' WHERE id=?", user.id);
+    db.run(`UPDATE sessions SET revoked_at=? WHERE user_id=? AND ${activeSession}`, at, user.id, at);
+    auditAdmin(db, user.id, username, 'admin_grant', at);
+  });
 }
 
 export const isPublicAuth = (method, pathname) => method === 'GET' && pathname === '/api/auth/status'
-  || method === 'POST' && ['/api/auth/setup', '/api/auth/login', '/api/auth/register', '/api/auth/logout'].includes(pathname);
+  || method === 'POST' && ['/api/auth/login', '/api/auth/register', '/api/auth/logout', '/api/auth/challenge'].includes(pathname);
 
 export function createAuth({ db, config }) {
   finishLegacySecrets(db, config);
   const failures = new Map();
+  const authProof = config.requireAuthProof ? createAuthProof() : null;
   let sweepAt = 0;
   const clearExpired = (now) => {
     if (now < sweepAt) return;
     sweepAt = now + WINDOW;
     for (const [key, times] of failures) if (times.at(-1) <= now - WINDOW) failures.delete(key);
   };
-  const checkFailures = (key, now) => {
+  const checkFailures = (key, now, limit = 5) => {
     clearExpired(now);
     const times = failures.get(key) ?? [];
-    if ((!times.length && failures.size >= 10000) || (times.length >= 5 && times.at(-1) > now - WINDOW)) {
+    if ((!times.length && failures.size >= 10000) || (times.length >= limit && times.at(-1) > now - WINDOW)) {
       throw rateLimitError();
     }
     return times.filter(at => at > now - WINDOW);
   };
-  const fail = (key, now) => {
-    const times = [...checkFailures(key, now), now];
+  const fail = (key, now, limit = 5) => {
+    const times = [...checkFailures(key, now, limit), now];
     failures.set(key, times);
-    return times.length >= 5;
+    return times.length >= limit;
   };
 
   const users = () => db.all('SELECT * FROM users ORDER BY created_at,id').map(adminUser);
-  const invites = at => db.all('SELECT * FROM invite_codes ORDER BY created_at DESC,rowid DESC').map(row => inviteView(row, at));
   const byId = id => db.get('SELECT * FROM users WHERE id=?', id);
-  const addUser = (id, username, name, role, passwordHash, at) => {
-    if (db.get('SELECT 1 FROM users WHERE username=?', username)) throw new UserError('这个账号名已存在', 409);
-    db.run('INSERT INTO users(id,username,display_name,role,password_hash,created_at,last_login_at) VALUES (?,?,?,?,?,?,?)',
-      id, username, name, role, passwordHash, at, at);
-  };
   const revokeOthers = (userId, sessionId, at) => Number(db.run(
     `UPDATE sessions SET revoked_at=? WHERE user_id=? AND id<>? AND ${activeSession}`, at, userId, sessionId, at).changes);
 
@@ -232,54 +277,34 @@ export function createAuth({ db, config }) {
     }));
 
     switch (`${method} ${pathname}`) {
-      case 'GET /api/auth/status': {
-        const setupRequired = !accountCount(db);
-        return { authenticated: Boolean(user), setupRequired, legacyDataPresent: setupRequired && hasLegacyData(db, config),
-          registrationEnabled: Boolean(db.get(`SELECT 1 FROM invite_codes WHERE ${activeInvite} LIMIT 1`, at)),
-          allowRemote: Boolean(config.allowRemote), user: user ?? null };
-      }
-      case 'POST /api/auth/setup': {
-        if (accountCount(db)) throw new UserError('管理员账号已初始化', 409);
-        const { username, name, password } = accountInput(body);
-        const passwordHash = await hashPassword(password);
-        const id = randomUUID();
-        const copies = [];
-        let result;
-        let setSession;
-        try {
-          result = db.tx(() => {
-            if (accountCount(db)) throw new UserError('管理员账号已初始化', 409);
-            const migratedLegacy = hasLegacyData(db, config);
-            addUser(id, username, name, 'owner', passwordHash, at);
-            claimLegacy(db, id);
-            seedDimensions(db.forUser(id));
-            stageLegacySecrets(config, id, copies);
-            if (copies.length) db.systemDb().kvSet(LEGACY_SECRET_CLEANUP, copies.map(({ name, identity }) => ({ name, identity })));
-            const row = byId(id);
-            audit('setup', row);
-            setSession = createSession(db, config, ctx, id, body.remember !== false, now);
-            return { ok: true, user: publicUser(row), migratedLegacy };
-          });
-        } catch (err) {
-          for (const { target } of copies) fs.rmSync(target, { force: true });
-          throw err;
-        }
-        // 先保留原文件，直到 SQLite 提交成功，进程中断时仍至少保留一份。
-        finishLegacySecrets(db, config);
-        setSession();
-        return result;
+      case 'GET /api/auth/status':
+        return {
+          authenticated: Boolean(user), allowRemote: Boolean(config.allowRemote), user: user ?? null,
+          ...(config.registrationOpen === false && { registrationOpen: false }),
+          ...(authProof && { authProofRequired: true }),
+        };
+      case 'POST /api/auth/challenge': {
+        if (!authProof) throw new UserError('此实例未启用安全验证', 404);
+        const { action } = body;
+        if (action !== 'login' && action !== 'register') throw new UserError('未知的验证用途', 400);
+        if (action === 'register' && config.registrationOpen === false) throw new UserError('预发暂由管理员开通账号', 403);
+        fail(JSON.stringify(['challenge', ip]), +now, 80);
+        return authProof.issue(ip, action, +now);
       }
       case 'POST /api/auth/login': {
         const username = usernameOf(body.username).slice(0, 128);
         const key = JSON.stringify(['login', ip, username]);
-        checkFailures(key, +now);
+        const limits = [[key, 5], [JSON.stringify(['login-ip', ip]), 45], [JSON.stringify(['login-user', username]), 20]];
+        for (const [scope, limit] of limits) checkFailures(scope, +now, limit);
+        if (authProof) await authProof.consume(ip, 'login', body.authProof, +now);
         const candidate = db.get('SELECT * FROM users WHERE username=?', username);
         const valid = await matches(body.password, candidate?.password_hash);
-        checkFailures(key, Date.now());
+        const checkedAt = Date.now();
+        for (const [scope, limit] of limits) checkFailures(scope, checkedAt, limit);
         const login = db.tx(() => {
           const row = candidate && byId(candidate.id);
           if (!row || row.disabled || !valid || candidate.password_hash !== row.password_hash) {
-            const limited = fail(key, Date.now());
+            const limited = limits.map(([scope, limit]) => fail(scope, checkedAt, limit)).some(Boolean);
             audit('login_fail', row ?? null, !row ? 'bad_user' : row.disabled ? 'disabled' : 'bad_pwd', username);
             return { limited };
           }
@@ -294,33 +319,23 @@ export function createAuth({ db, config }) {
         return { ok: true, user: publicUser(login.row) };
       }
       case 'POST /api/auth/register': {
-        const key = JSON.stringify(['register', ip, usernameOf(body.username).slice(0, 128)]);
+        if (config.registrationOpen === false) throw new UserError('预发暂由管理员开通账号', 403);
+        const { username, name, password } = accountInput(body);
+        const key = JSON.stringify(['register', ip]);
         checkFailures(key, +now);
-        const codeHash = hash(typeof body.inviteCode === 'string' ? body.inviteCode.replace(/\s/g, '').toUpperCase() : '');
-        try {
-          const { username, name, password } = accountInput(body);
-          if (!db.get(`SELECT 1 FROM invite_codes WHERE code_hash=? AND ${activeInvite}`, codeHash, at)) {
-            throw new UserError('邀请码无效或已失效', 403);
-          }
-          const passwordHash = await hashPassword(password);
-          checkFailures(key, Date.now());
-          const id = randomUUID();
-          const setSession = db.tx(() => {
-            const used = db.run(`UPDATE invite_codes SET used_count=used_count+1 WHERE code_hash=? AND ${activeInvite}`,
-              codeHash, new Date().toISOString());
-            if (!used.changes) throw new UserError('邀请码无效或已失效', 403);
-            addUser(id, username, name, 'member', passwordHash, at);
-            seedDimensions(db.forUser(id));
-            audit('register', byId(id));
-            return createSession(db, config, ctx, id, body.remember !== false, now);
-          });
-          failures.delete(key);
-          setSession();
-          return { ok: true, user: publicUser(byId(id)) };
-        } catch (err) {
-          if (err instanceof UserError && err.status !== 429 && fail(key, Date.now())) throw rateLimitError();
-          throw err;
-        }
+        if (authProof) await authProof.consume(ip, 'register', body.authProof, +now);
+        fail(key, Date.now());
+        const passwordHash = await hashPassword(password);
+        const id = randomUUID();
+        const setSession = db.tx(() => {
+          addUser(db, id, username, name, 'member', passwordHash, at);
+          db.run('UPDATE users SET last_login_at=? WHERE id=?', at, id);
+          seedDimensions(db.forUser(id));
+          audit('register', byId(id));
+          return createSession(db, config, ctx, id, body.remember !== false, now);
+        });
+        setSession();
+        return { ok: true, user: publicUser(byId(id)) };
       }
       case 'POST /api/auth/logout': {
         if (sessionId) db.tx(() => {
@@ -351,29 +366,6 @@ export function createAuth({ db, config }) {
       }
       case 'GET /api/auth/sessions':
         return { sessions: sessions() };
-      case 'GET /api/admin/invites':
-        return { invites: invites(at) };
-      case 'POST /api/admin/invites': {
-        const maxUses = boundedInt(body.maxUses === undefined ? 1 : body.maxUses, 100, '可用次数须为 1 到 100');
-        const days = body.expiresInDays == null || body.expiresInDays === '' ? null
-          : boundedInt(body.expiresInDays, 365, '有效天数须为 1 到 365');
-        const expiresAt = days === null ? null : new Date(+now + days * DAY).toISOString();
-        const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) : '';
-        return db.tx(() => {
-          const group = () => Array.from({ length: 4 }, () => INVITE_ALPHABET[randomInt(INVITE_ALPHABET.length)]).join('');
-          const id = randomUUID();
-          let code;
-          let inserted;
-          do {
-            code = `NIAN-${group()}-${group()}`;
-            inserted = db.run(`INSERT INTO invite_codes(id,code_hash,code_prefix,note,created_by,max_uses,expires_at,created_at)
-              VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(code_hash) DO NOTHING`, id, hash(code), `${code.slice(0, 9)}...`, note, user.id, maxUses, expiresAt, at);
-          } while (!inserted.changes);
-          audit('invite_create', user, id);
-          const row = db.get('SELECT * FROM invite_codes WHERE id=?', id);
-          return { invite: { ...inviteView(row, at), code }, invites: invites(at) };
-        });
-      }
       case 'GET /api/admin/users':
         return { users: users() };
     }
@@ -389,13 +381,6 @@ export function createAuth({ db, config }) {
       }
       audit('revoke_session', user, id);
       return { ok: true, sessions: sessions() };
-    });
-    const invite = pathname.match(/^\/api\/admin\/invites\/([\w-]+)\/revoke$/);
-    if (method === 'POST' && invite) return db.tx(() => {
-      const revoked = db.run('UPDATE invite_codes SET revoked_at=COALESCE(revoked_at,?) WHERE id=?', at, invite[1]);
-      if (!revoked.changes) throw new UserError('没有这个邀请码', 404);
-      audit('invite_revoke', user, invite[1]);
-      return { ok: true, invites: invites(at) };
     });
     const member = pathname.match(/^\/api\/admin\/users\/([\w-]+)\/status$/);
     if (method === 'PUT' && member) return db.tx(() => {

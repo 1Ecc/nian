@@ -24,9 +24,9 @@ export function createCliLlm(config, { runImpl = run } = {}) {
   return {
     name: 'cli',
     live: true,
-    async json({ step, model, system, shared = '', user, schema }) {
+    async json({ step, model, system, shared = '', user, schema, jsonSchema: remoteSchema }) {
       // 命令行工具不认结构定义里的 $schema 声明，带着会被整个拒掉。
-      const { $schema: _drop, ...jsonSchema } = z.toJSONSchema(schema);
+      const { $schema: _drop, ...jsonSchema } = schema ? z.toJSONSchema(schema) : remoteSchema;
       const args = ['-p', '--output-format', 'json', '--tools', '', '--system-prompt', system, '--json-schema', JSON.stringify(jsonSchema)];
       if (model) args.push('--model', model);
       const { code, out, err } = await runImpl(cmd, args, [shared, user].filter(Boolean).join('\n\n'), 15 * 60 * 1000);
@@ -56,7 +56,7 @@ export function createCliLlm(config, { runImpl = run } = {}) {
         }
       }
       const u = res.usage || {};
-      return { data: validate(schema, raw, step), usage: { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: 0 }, model: model || cmd };
+      return { data: schema ? validate(schema, raw, step) : raw, usage: { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: 0 }, model: model || cmd };
     },
   };
 }

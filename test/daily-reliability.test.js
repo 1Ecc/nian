@@ -59,41 +59,45 @@ test('同一 SQLite 文件的独立连接共享日租约，过期租约可接管
   const file = path.join(config.dataDir, 'shared.db');
   const firstDb = openDb(file);
   const secondDb = openDb(file);
-  t.after(() => { firstDb.close(); secondDb.close(); });
-  seedSources(firstDb);
-  firstDb.run("UPDATE sources SET enabled = id = 'aihot'");
-  firstDb.kvSet('profile', { confirmed: true, hours: 4, goals: ['先做小样'] });
-  const key = `run_lock:${DAY}`;
-  firstDb.kvSet(key, { owner: 'crashed', expiresAt: Date.now() - 1 });
-  const gate = Promise.withResolvers();
-  const entered = Promise.withResolvers();
-  let count = 0;
-  const ctx = { fetchImpl: async () => {
-    count += 1;
-    entered.resolve();
-    await gate.promise;
-    return Response.json({ items: [] });
-  } };
-  const options = { config, llm, day: DAY, ctx };
-  const first = runDaily({ ...options, db: firstDb });
   try {
-    await entered.promise;
-    const lease = secondDb.kvGet(key);
-    assert.notEqual(lease.owner, 'crashed');
-    const remaining = lease.expiresAt - Date.now();
-    assert.ok(remaining <= 20 * 60_000 && remaining > 19 * 60_000, String(remaining));
-    const duplicate = runDaily({ ...options, db: firstDb });
-    assert.equal(duplicate, first);
-    assert.equal((await runDaily({ ...options, db: secondDb, force: true })).stage, 'fetching');
+    seedSources(firstDb);
+    firstDb.run("UPDATE sources SET enabled = id = 'aihot'");
+    firstDb.kvSet('profile', { confirmed: true, hours: 4, goals: ['先做小样'] });
+    const key = `run_lock:${DAY}`;
+    firstDb.kvSet(key, { owner: 'crashed', expiresAt: Date.now() - 1 });
+    const gate = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    let count = 0;
+    const ctx = { fetchImpl: async () => {
+      count += 1;
+      entered.resolve();
+      await gate.promise;
+      return Response.json({ items: [] });
+    } };
+    const options = { config, llm, day: DAY, ctx };
+    const first = runDaily({ ...options, db: firstDb });
+    try {
+      await entered.promise;
+      const lease = secondDb.kvGet(key);
+      assert.notEqual(lease.owner, 'crashed');
+      const remaining = lease.expiresAt - Date.now();
+      assert.ok(remaining <= 20 * 60_000 && remaining > 19 * 60_000, String(remaining));
+      const duplicate = runDaily({ ...options, db: firstDb });
+      assert.equal(duplicate, first);
+      assert.equal((await runDaily({ ...options, db: secondDb, force: true })).stage, 'fetching');
+      assert.equal(count, 1);
+      assert.deepEqual(secondDb.kvGet(key), lease);
+    } finally {
+      gate.resolve();
+    }
+    assert.equal((await first).stage, 'done');
+    assert.equal(secondDb.kvGet(key), null);
+    assert.equal((await runDaily({ ...options, db: secondDb })).stage, 'done');
     assert.equal(count, 1);
-    assert.deepEqual(secondDb.kvGet(key), lease);
   } finally {
-    gate.resolve();
+    firstDb.close();
+    secondDb.close();
   }
-  assert.equal((await first).stage, 'done');
-  assert.equal(secondDb.kvGet(key), null);
-  assert.equal((await runDaily({ ...options, db: secondDb })).stage, 'done');
-  assert.equal(count, 1);
 });
 
 test('首次确认标记七天回溯，失败保留标记，同日成功后恢复普通抓取', async t => {

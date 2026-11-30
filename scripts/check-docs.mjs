@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,12 @@ for (const dir of [ROOT, path.join(ROOT, 'docs')]) {
   }
   const lstat = fs.lstatSync(geminiPath);
   if (!lstat.isSymbolicLink()) {
+    // Git for Windows may check out a tracked symlink as a file containing its target.
+    const indexPath = rel(geminiPath).split(path.sep).join('/');
+    const windowsLink = process.platform === 'win32' && lstat.isFile()
+      && fs.readFileSync(geminiPath, 'utf8') === 'AGENTS.md'
+      && spawnSync('git', ['ls-files', '-s', '--', indexPath], { cwd: ROOT, encoding: 'utf8' }).stdout?.startsWith('120000 ');
+    if (windowsLink) continue;
     fail(`${rel(geminiPath)} must be a symlink to AGENTS.md`);
     continue;
   }

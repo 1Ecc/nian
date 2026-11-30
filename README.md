@@ -34,7 +34,7 @@ npm install
 npm start
 ```
 
-浏览器打开 <http://localhost:4180>（第一次会进入旧版五步建档页；若本地已有运行数据则直接进入旧版界面）。
+浏览器打开 <http://localhost:4180>。空实例也可直接注册普通账号。如果需要管理权限，在运行 Nian 的电脑上执行 `node server/cli.js admin:create <账号名>`。
 *(如需查看更早期的 A/B 形态静态对照原型，可运行 `python3 -m http.server 4173 --directory prototype` 后访问 <http://localhost:4173/a/> 与 <http://localhost:4173/b/>。)*
 
 常用命令：
@@ -59,9 +59,9 @@ scripts/service.sh logs
 
 ## 接上模型与推送
 
-- **接上模型**：没接模型时只做抓取与规则去重，不能归并和写卡。打开界面配置入口（v0.1 在 **我 → 配置**，v2.0 迁入独立 **设置 → 模型连接**），支持 **本机订阅连接**（Claude Code / Codex CLI，不复制 token）与 **自带密钥（BYOK）**（OpenAI / Anthropic / DeepSeek / 通义千问 / Kimi / 智谱 / OpenRouter / 自定义兼容接口）。平台不提供模型，也不承担用户模型调用费用。凭据保存在 `.secrets/llm-connections.json`（仅本人可读，不进 Git）。详见 [docs/global/architecture/模型与Agent连接.md](docs/global/architecture/模型与Agent连接.md)。
-- **接上推送**：在 `.secrets/push.env` 中配置 `PAIBAN_SERVERCHAN_KEY`（Server酱 SendKey）或 `PAIBAN_WECOM_WEBHOOK`（企业微信群机器人地址），重启服务后发测试消息。外网部署时在 `.env` 配置 `PAIBAN_PUBLIC_URL`。
-- **安全提醒**：当前没有登录或访问口令，服务默认只监听 `127.0.0.1`，**开放局域网或公网前必须先加访问控制（R40）**。
+- **接上模型**。打开「设置 → 模型连接」，填写自己的 API Key，或先在这台电脑上登录 Claude Code / Codex，再按「配对电脑」的提示运行本机程序。保持终端在线后，在网页选择设备、测试并启用。关闭终端后，依赖该设备的任务可在重新上线后重试。
+- **接上推送**：在 `.secrets/push.env` 中配置 `NIAN_SERVERCHAN_KEY`（Server酱 SendKey）或 `NIAN_WECOM_WEBHOOK`（企业微信群机器人地址），重启服务后发测试消息。外网部署时在 `.env` 配置 `NIAN_PUBLIC_URL`。
+- **远程访问**。先在实例终端创建管理员，再配置远程监听和 HTTPS。
 
 ---
 
