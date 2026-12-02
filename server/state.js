@@ -4,6 +4,7 @@ import { channels, safePushError } from './push.js';
 import { getProfile, profileReady } from './profile.js';
 import { dayOf, daysBetween, shiftDay } from './util.js';
 import { getSettings } from './settings.js';
+import { sourceWebsite } from './pipeline/sources.js';
 
 import { getMe } from './me.js';
 import { funnel } from './signals.js';
@@ -83,6 +84,7 @@ export function buildState({ db, config, llm, day }) {
       id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin), runnable: s.kind !== 'x-account',
       scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
       lastOkAt: s.last_ok_at, error: s.last_error,
+      websiteUrl: sourceWebsite(s, JSON.parse(s.config)),
     }));
 
   const lastPush = db.get(`SELECT day, channel, body, sent_at, ok, error FROM pushes WHERE user_id = $user AND channel != 'test' ORDER BY id DESC LIMIT 1`);

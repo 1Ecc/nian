@@ -1,7 +1,8 @@
 // 刷：各个信号源的抓取。每个源返回统一结构的条目：
 //   { extId, url, title, summary, author, publishedAt, score }
 // 选型理由、访问限制和成本见 docs/调研-信号源.md。
-import { clip, decodeEntities, fetchJson, isPublicHttpUrl, sleep, stripHtml } from '../util.js';
+import { fetch as proxyFetch, Socks5ProxyAgent } from 'undici';
+import { clip, decodeEntities, evidenceUrl, fetchJson, isPublicHttpUrl, sleep, stripHtml } from '../util.js';
 import { UserError } from '../follow.js';
 import { fetchPublicText } from './drop-page.js';
 
@@ -26,20 +27,49 @@ function fromAihot(it) {
 
 async function fetchAihot(source, ctx) {
   const cfg = source.config;
-  const maxPages = cfg.q ? 1 : (cfg.maxPages || 6);
+  const maxPages = ctx.maxPages || (cfg.q ? 1 : (cfg.maxPages || 6));
   const out = [];
-  let cursor = '';
-  for (let page = 0; page < maxPages; page += 1) {
-    const params = new URLSearchParams({ mode: 'all', window: cfg.q || ctx.backfill ? '7d' : '24h', limit: cfg.q ? '30' : '100' });
-    if (cfg.q) params.set('q', cfg.q);
-    if (cursor) params.set('cursor', cursor);
-    const data = await fetchJson(`${ctx.aihotBase || AIHOT}?${params}`, { headers: { 'User-Agent': 'aihot-api/2.0.0' }, fetchImpl: ctx.fetchImpl });
-    out.push(...(data.items || []).map(fromAihot));
-    cursor = data.page?.hasMore ? data.page.nextCursor : '';
-    if (!cursor) break;
-    await sleep(ctx.politeMs ?? 1100);
+  let dispatcher;
+  try {
+    // 浏览器的 PAC 由浏览器执行。后端只给固定的 AIHOT 接口配置 SOCKS 出口。
+    if (ctx.aihotSocksProxy && !ctx.fetchImpl && !ctx.aihotBase) {
+      try {
+        dispatcher = new Socks5ProxyAgent(ctx.aihotSocksProxy);
+      } catch {
+        throw new Error('AIHOT 的 SOCKS5 配置无效，请检查服务端配置');
+      }
+    }
+    const fetchImpl = dispatcher ? (url, init) => proxyFetch(url, { ...init, dispatcher }) : ctx.fetchImpl;
+    let cursor = '';
+    for (let page = 0; page < maxPages; page += 1) {
+      const params = new URLSearchParams({ mode: 'all', window: cfg.q || ctx.backfill ? '7d' : '24h', limit: cfg.q ? '30' : '100' });
+      if (cfg.q) params.set('q', cfg.q);
+      if (cursor) params.set('cursor', cursor);
+      const url = `${ctx.aihotBase || AIHOT}?${params}`;
+      const options = {
+        headers: { 'User-Agent': 'aihot-api/2.0.0' }, fetchImpl, redirect: dispatcher ? 'error' : 'follow',
+      };
+      const data = await fetchJson(url, options).catch(err => {
+        if (!dispatcher || !['ECONNRESET', 'UND_ERR_SOCKET'].includes(err.cause?.code)) throw err;
+        return fetchJson(url, options);
+      });
+      out.push(...(data.items || []).map(fromAihot));
+      cursor = data.page?.hasMore ? data.page.nextCursor : '';
+      if (!cursor) break;
+      await sleep(ctx.politeMs ?? 1100);
+    }
+    return out;
+  } catch (err) {
+    if ((err instanceof TypeError && err.message === 'fetch failed') || err?.name === 'TimeoutError') {
+      const detail = err.cause?.code || (err.name === 'TimeoutError' ? 'TIMEOUT' : '');
+      const code = /^[A-Z][A-Z0-9_]{1,40}$/.test(detail) ? `（${detail}）` : '';
+      const route = dispatcher ? 'SOCKS5 代理' : '服务端网络';
+      throw new Error(`AIHOT 连接失败${code}，请检查${route}`, { cause: err });
+    }
+    throw err;
+  } finally {
+    await dispatcher?.destroy();
   }
-  return out;
 }
 
 // ---------- Hacker News：官方数据的 Algolia 检索接口，免费，无需密钥 ----------
@@ -141,7 +171,7 @@ export function parseFeed(xml) {
 }
 
 async function fetchRss(source, ctx) {
-  const xml = await fetchPublicText(source.config.url, { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl });
+  const xml = await fetchPublicText(source.config.url, { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp) });
   const since = Date.parse(ctx.sinceIso);
   return parseFeed(xml)
     .filter((it) => !it.publishedAt || Date.parse(it.publishedAt) >= since)
@@ -168,6 +198,22 @@ export const SOURCE_KINDS = {
   rss: fetchRss,
   keyword: fetchKeyword,
 };
+
+const sourceHomepages = {
+  aihot: 'https://aihot.news/',
+  hn: 'https://news.ycombinator.com/',
+  github: 'https://github.com/trending',
+};
+
+export function sourceWebsite(source, config) {
+  if (source.kind === 'rss') return source.builtin && source.id === 'ph' ? 'https://www.producthunt.com/' : evidenceUrl(config?.url);
+  if (source.kind === 'x-account') {
+    const handle = config?.handle;
+    return typeof handle === 'string' && /^[A-Za-z0-9_]{2,15}$/.test(handle)
+      ? `https://x.com/${handle}` : evidenceUrl(handle);
+  }
+  return Object.hasOwn(sourceHomepages, source.kind) ? sourceHomepages[source.kind] : '';
+}
 
 /** 第一次启动时写入的默认信号源。 */
 export const DEFAULT_SOURCES = [

@@ -23,6 +23,7 @@ import {
   renderSignalsView,
   renderTodayRefinePane,
   renderTodayView,
+  safeUrl,
   summarizeUserAgent,
 } from './views.js';
 
@@ -92,8 +93,14 @@ const ui = {
   modelConfig: null,
   modelConfigLoading: false,
   modelDraft: null,
+  modelAdvancedOpen: false,
+  modelDevices: [],
+  devicePairCode: null,
   modelTestResult: null,
   modelTesting: false,
+  connTestResults: {},
+  testingConnId: null,
+  testingSourceId: null,
   editingConnId: null,
   deleteArmedConnId: null,
   onboarding: { step: 1, dims: ['interest', 'career'], note: '', submitting: false },
@@ -160,11 +167,15 @@ function resetSessionViewState() {
   ui.modelConfig = null;
   ui.modelConfigLoading = false;
   ui.modelDraft = null;
+  ui.modelAdvancedOpen = false;
   ui.modelDevices = [];
   ui.devicePairCode = null;
   ui.account = { loading: false, sessions: [], users: [] };
   ui.modelTestResult = null;
   ui.modelTesting = false;
+  ui.connTestResults = {};
+  ui.testingConnId = null;
+  ui.testingSourceId = null;
   ui.editingConnId = null;
   ui.deleteArmedConnId = null;
   ui.onboarding = { step: 1, dims: ['interest', 'career'], note: '', submitting: false };
@@ -318,44 +329,95 @@ function renderNav() {
   }
 }
 
-function initModelDraft(conn = null) {
+function initModelDraft(conn = null, preferredMode = null) {
   const cfg = ui.modelConfig;
   const providers = cfg?.providers || [];
+  const subs = cfg?.subscriptionAdapters || [];
   if (conn) {
+    const mode = conn.mode === 'subscription' ? 'subscription' : 'byok';
+    const providerId = conn.providerId || (mode === 'subscription' ? (subs[0]?.providerId || 'openai') : 'openai');
+    const presetModels = providers.find((p) => p.id === providerId)?.models || [];
+    const translateModel = conn.translateModel || '';
+    const customModel = mode === 'byok' && presetModels.length > 0 && Boolean(translateModel) && !presetModels.includes(translateModel);
+    const hasOverrides = Boolean(
+      (conn.siftModel && conn.siftModel !== translateModel)
+      || (conn.refineModel && conn.refineModel !== translateModel)
+      || (conn.learnModel && conn.learnModel !== translateModel),
+    );
     ui.modelDraft = {
       id: conn.id || '',
       name: conn.name || '',
-      target: `${conn.mode === 'subscription' ? 'sub' : 'byok'}:${conn.providerId || 'openai'}`,
+      mode,
+      providerId,
       baseUrl: conn.baseUrl || '',
       deviceId: conn.deviceId || '',
       apiKey: '',
-      translateModel: conn.translateModel || '',
+      translateModel,
+      customModel,
       siftModel: conn.siftModel || '',
       refineModel: conn.refineModel || '',
       learnModel: conn.learnModel || '',
       hasKey: Boolean(conn.hasKey),
     };
-  } else {
-    const def = providers.find((p) => p.id === 'deepseek') || providers[0] || { id: 'openai', baseUrl: 'https://api.openai.com/v1' };
+    ui.modelAdvancedOpen = hasOverrides;
+  } else if (preferredMode === 'subscription') {
+    const defSub = subs[0] || { providerId: 'openai' };
+    const firstOnline = (ui.modelDevices || []).find((d) => d.online) || (ui.modelDevices || [])[0];
     ui.modelDraft = {
       id: '',
       name: '',
-      target: `byok:${def.id}`,
-      baseUrl: def.baseUrl || '',
+      mode: 'subscription',
+      providerId: defSub.providerId,
+      baseUrl: '',
+      deviceId: firstOnline?.id || '',
       apiKey: '',
       translateModel: '',
+      customModel: false,
       siftModel: '',
       refineModel: '',
       learnModel: '',
       hasKey: false,
     };
+    ui.modelAdvancedOpen = false;
+  } else {
+    const def = providers.find((p) => p.id === 'deepseek') || providers[0] || { id: 'openai', baseUrl: 'https://api.openai.com/v1', models: [] };
+    ui.modelDraft = {
+      id: '',
+      name: '',
+      mode: 'byok',
+      providerId: def.id,
+      baseUrl: def.baseUrl || '',
+      deviceId: '',
+      apiKey: '',
+      translateModel: def.models?.[0] || '',
+      customModel: false,
+      siftModel: '',
+      refineModel: '',
+      learnModel: '',
+      hasKey: false,
+    };
+    ui.modelAdvancedOpen = false;
   }
   ui.modelTestResult = null;
 }
 
-function parseTarget(target) {
-  const [prefix, providerId = 'openai'] = String(target || 'byok:openai').split(':');
-  return { mode: prefix === 'sub' ? 'subscription' : 'byok', providerId };
+function readModelDraftFromForm(form) {
+  if (!form) return null;
+  const fd = new FormData(form);
+  const mode = String(fd.get('mode') || ui.modelDraft?.mode || 'byok') === 'subscription' ? 'subscription' : 'byok';
+  const providerId = String(fd.get('providerId') || (mode === 'subscription' ? 'openai' : 'deepseek')).trim();
+  return {
+    ...(String(fd.get('id') || '').trim() ? { id: String(fd.get('id')).trim() } : {}),
+    name: String(fd.get('name') || '').trim() || (mode === 'subscription' ? (providerId === 'anthropic' ? 'Claude 订阅' : 'Codex 订阅') : `${providerId} 连接`),
+    mode,
+    providerId,
+    ...(mode === 'byok' ? { baseUrl: String(fd.get('baseUrl') || '').trim() } : { deviceId: String(fd.get('deviceId') || '') }),
+    ...(mode === 'byok' && String(fd.get('apiKey') || '').trim() ? { apiKey: String(fd.get('apiKey')).trim() } : {}),
+    translateModel: String(fd.get('translateModel') || '').trim(),
+    siftModel: String(fd.get('siftModel') || '').trim(),
+    refineModel: String(fd.get('refineModel') || '').trim(),
+    learnModel: String(fd.get('learnModel') || '').trim(),
+  };
 }
 
 async function openSettingsModal(tab) {
@@ -411,24 +473,6 @@ async function ensureModelConfigLoaded(force = false) {
     ui.modelConfigLoading = false;
     if (ui.modal?.type === 'settings' && ui.settingsTab === 'models') renderModal();
   }
-}
-
-function readModelDraftFromForm(form) {
-  if (!form) return null;
-  const fd = new FormData(form);
-  const { mode, providerId } = parseTarget(fd.get('target'));
-  return {
-    ...(String(fd.get('id') || '').trim() ? { id: String(fd.get('id')).trim() } : {}),
-    name: String(fd.get('name') || '').trim() || (mode === 'subscription' ? (providerId === 'anthropic' ? 'Claude 订阅' : 'Codex 订阅') : `${providerId} 连接`),
-    mode,
-    providerId,
-    ...(mode === 'byok' ? { baseUrl: String(fd.get('baseUrl') || '').trim() } : { deviceId: String(fd.get('deviceId') || '') }),
-    ...(mode === 'byok' && String(fd.get('apiKey') || '').trim() ? { apiKey: String(fd.get('apiKey')).trim() } : {}),
-    translateModel: String(fd.get('translateModel') || '').trim(),
-    siftModel: String(fd.get('siftModel') || '').trim(),
-    refineModel: String(fd.get('refineModel') || '').trim(),
-    learnModel: String(fd.get('learnModel') || '').trim(),
-  };
 }
 
 function findLaunchSourceCard(cardId) {
@@ -1041,18 +1085,22 @@ function renderSettingsPane(tab) {
           ${sources.map((src) => {
             const ratioText = src.ratio != null ? `${src.ratio}%` : '—';
             const dotClass = !src.on ? 'off' : src.error ? 'warn' : 'ok';
+            const isTesting = ui.testingSourceId === src.id;
+            const websiteUrl = safeUrl(src.websiteUrl);
             return `
               <div class="row-item">
                 <div style="flex:1;min-width:220px;">
                   <div class="card-badges">
                     <span class="sig-health-dot ${dotClass}" aria-hidden="true"></span>
-                    <strong>${esc(src.name)}</strong>
+                    <strong>${websiteUrl === '#' ? esc(src.name)
+                      : `<a class="source-name-link" href="${esc(websiteUrl)}" target="_blank" rel="noopener noreferrer">${esc(src.name)}</a>`}</strong>
                     <span class="faint" style="font-size:12px;">${esc(src.kind)}</span>
                   </div>
                   <div class="muted mono" style="font-size:12px;margin-top:3px;">近 7 天抓取 ${src.scanned || 0} → 进卡 ${src.picked || 0}（产出比 ${ratioText}）</div>
                   ${src.error ? `<div class="faint" style="font-size:12px;color:var(--danger);margin-top:2px;">最近异常：${esc(src.error)}</div>` : src.desc ? `<div class="faint" style="font-size:12px;margin-top:2px;">${esc(src.desc)}</div>` : ''}
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;">
+                  ${src.runnable !== false ? `<button class="btn sm" type="button" data-action="test-source" data-id="${esc(src.id)}" ${isTesting ? 'disabled' : ''}>${isTesting ? '测试中…' : '测试'}</button>` : ''}
                   <button class="btn sm" type="button" data-action="toggle-source" data-id="${esc(src.id)}">${src.on ? '停用' : '启用'}</button>
                   ${!src.builtin ? `<button class="btn ghost sm" type="button" data-action="delete-source" data-id="${esc(src.id)}">删除</button>` : ''}
                 </div>
@@ -1071,123 +1119,227 @@ function renderSettingsPane(tab) {
     const providers = cfg?.providers || [];
     const subs = cfg?.subscriptionAdapters || [];
     const devices = ui.modelDevices || [];
-    const draft = ui.modelDraft || { id: '', name: '', target: 'byok:deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: '', translateModel: '', siftModel: '', refineModel: '', learnModel: '', hasKey: false };
-    const { mode, providerId } = parseTarget(draft.target);
-    const activeSub = mode === 'subscription' ? subs.find((sub) => sub.providerId === providerId) : null;
+    const draft = ui.modelDraft || { id: '', name: '', mode: 'byok', providerId: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', deviceId: '', apiKey: '', translateModel: '', customModel: false, siftModel: '', refineModel: '', learnModel: '', hasKey: false };
+    const mode = draft.mode === 'subscription' ? 'subscription' : 'byok';
+    const providerId = draft.providerId || (mode === 'subscription' ? (subs[0]?.providerId || 'openai') : 'deepseek');
+    const activeProvider = mode === 'byok' ? providers.find((p) => p.id === providerId) : null;
+    const presetModels = activeProvider?.models || [];
+    const activeSub = mode === 'subscription' ? (subs.find((sub) => sub.providerId === providerId) || subs[0]) : null;
     const isEditing = Boolean(draft.id);
+    const isCustomModel = mode === 'byok' && presetModels.length > 0 && (Boolean(draft.customModel) || (Boolean(draft.translateModel) && !presetModels.includes(draft.translateModel)));
+    const overrideCount = ['siftModel', 'refineModel', 'learnModel'].filter((k) => draft[k] && draft[k] !== draft.translateModel).length;
+    const renderTestBanner = (res) => !res ? '' : `
+      <div class="state-banner ${res.ok ? '' : 'warn'}" style="margin-top:4px;">
+        <div>
+          <div><strong>${res.ok ? `连通性测试通过（${res.ms || 0}ms）` : '测试未通过'}</strong></div>
+          ${(res.checks || []).map((ck) => `
+            <div style="font-size:12px;">${esc(ck.purpose)}（${esc(ck.model)}）：${ck.ok ? '通过' : esc(ck.error || '失败')}</div>
+          `).join('')}
+          ${res.error ? `<div style="font-size:12px;">${esc(res.error)}</div>` : ''}
+        </div>
+      </div>
+    `;
 
     return `
       <div>
-        <div class="card-top" style="margin-bottom:10px;">
-          <h3>模型连接</h3>
+        <div class="model-section-head">
+          <h3>已保存的连接</h3>
         </div>
-        <section class="account-section">
-          <div class="card-top">
-            <h3>我的模型设备</h3>
-            <button type="button" class="btn sm" data-action="pair-model-device">配对电脑</button>
-          </div>
-          ${ui.devicePairCode ? `<p>在要连接的电脑上，从 Nian 项目目录运行下面的命令，然后粘贴一次性配对码（10 分钟内有效）。</p>
-            <p><code>npm run device -- ${esc(location.origin)} --pair</code></p>
-            <p><code style="overflow-wrap:anywhere">${esc(ui.devicePairCode)}</code></p>` : ''}
-          <button type="button" class="btn ghost sm" data-action="refresh-model-devices">刷新设备</button>
-          ${devices.map(d => `<div class="row-item">
-            <span>${esc(d.name)} · ${d.online ? '在线' : '离线'}</span>
-            <button type="button" class="btn sm" data-action="revoke-model-device" data-id="${esc(d.id)}">解除配对</button>
-          </div>`).join('')}
-        </section>
         ${ui.modelConfigLoading ? '<p class="faint">正在读取模型连接配置…</p>' : `
           <div style="display:grid;gap:10px;">
             ${conns.length ? conns.map((c) => {
               const isActive = c.id === activeId;
               const isSub = c.mode === 'subscription';
+              const isTesting = ui.testingConnId === c.id;
               const modelLabel = isSub ? (c.translateModel || '使用本机订阅默认模型') : (c.translateModel || '—');
+              const baseModel = c.translateModel || '';
+              const overrides = [
+                ['归并', c.siftModel],
+                ['改一改', c.refineModel],
+                ['归纳', c.learnModel],
+              ].filter(([, m]) => m && m !== baseModel);
+              const modelLine = [
+                `默认模型：${esc(modelLabel)}`,
+                ...overrides.map(([label, m]) => `${label}：${esc(m)}`),
+              ].join(' · ');
+              const dev = isSub ? devices.find((d) => d.id === c.deviceId) : null;
+              const testRes = ui.connTestResults?.[c.id];
               return `
                 <div class="model-conn-card ${isActive ? 'active' : ''}">
                   <div class="model-conn-head">
-                    <div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                       <strong>${esc(c.name || c.providerId)}</strong>
-                      <span class="pill ${isActive ? 'live' : ''}" style="margin-left:6px;">${isActive ? '当前使用中' : '未启用'}</span>
+                      <span class="pill">${isSub ? '本机订阅' : 'API 密钥'}</span>
+                      <span class="pill ${isActive ? 'live' : ''}">${isActive ? '当前使用中' : '未启用'}</span>
                     </div>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button class="btn sm" type="button" data-action="test-saved-conn" data-id="${esc(c.id)}" ${isTesting ? 'disabled' : ''}>${isTesting ? '测试中…' : '测试'}</button>
+                      <button class="btn sm" type="button" data-action="edit-conn" data-id="${esc(c.id)}">编辑</button>
                       ${isActive
                         ? `<button class="btn sm" type="button" data-action="pause-conn">暂停</button>`
                         : `<button class="btn primary sm" type="button" data-action="activate-conn" data-id="${esc(c.id)}">使用这条</button>`}
-                      ${(c.id !== 'legacy' || isSub) ? `<button class="btn sm" type="button" data-action="edit-conn" data-id="${esc(c.id)}">编辑</button>` : ''}
-                      ${!isActive && c.id !== 'legacy' ? `
+                      ${!isActive ? `
                         <button class="btn danger sm" type="button" data-action="del-conn" data-id="${esc(c.id)}">
                           ${ui.deleteArmedConnId === c.id ? '确认删除？' : '删除'}
                         </button>
                       ` : ''}
                     </div>
                   </div>
-                  <div class="faint mono" style="font-size:12px;">
-                    ${isSub ? '本机订阅' : 'API 密钥'} · 写卡：${esc(modelLabel)} · 归并：${esc(c.siftModel || '跟随写卡')} · 改一改：${esc(c.refineModel || '跟随写卡')} · 归纳：${esc(c.learnModel || '跟随写卡')}
-                  </div>
+                  <div class="faint mono" style="font-size:12px;">${modelLine}</div>
+                  ${isSub ? `<div class="faint" style="font-size:12px;">执行电脑：${dev ? `${esc(dev.name)}（${dev.online ? '在线' : '离线'}）` : '尚未绑定已配对电脑（点「编辑」选择）'}</div>` : ''}
                   ${c.test ? `<div class="faint" style="font-size:12px;">上次测试：${c.test.ok ? '通过' : esc(c.test.error || '失败')}</div>` : ''}
+                  ${renderTestBanner(testRes)}
                 </div>
               `;
-            }).join('') : '<div class="faint" style="font-size:13px;">还没有保存模型连接，在下面新建一条吧。</div>'}
+            }).join('') : '<div class="faint" style="font-size:13px;">还没有保存模型连接，在下面新增一条吧。</div>'}
           </div>
         `}
       </div>
 
-      <form id="model-conn-form" class="panel" style="padding:14px;display:grid;gap:10px;" data-action="save-conn">
+      <form id="model-conn-form" class="panel" style="padding:14px;display:grid;gap:12px;" data-action="save-conn">
         <div class="card-top">
-          <strong>${isEditing ? `编辑连接：${esc(draft.name)}` : '新增 / 测试模型连接'}</strong>
-          ${isEditing ? '<button type="button" class="btn ghost sm" data-action="reset-conn-form">改为新建</button>' : ''}
+          <div>
+            <strong>${isEditing ? `编辑连接：${esc(draft.name)}` : '新增模型连接'}</strong>
+            <div class="faint" style="font-size:12px;margin-top:2px;">先选接入方式：填 API 密钥直接调用，或用配对电脑跑你本机的订阅额度。</div>
+          </div>
+          ${isEditing ? '<button type="button" class="btn ghost sm" data-action="reset-conn-form">取消编辑</button>' : ''}
         </div>
         <input type="hidden" name="id" value="${esc(draft.id || '')}">
-        <div class="settings-form-grid">
-          <input class="input" name="name" placeholder="连接名称（如：我的 Claude / DeepSeek）" value="${esc(draft.name || '')}" required>
-          <select class="input" name="target" data-action="conn-target-change">
-            ${subs.map((sub) => `
-              <option value="sub:${esc(sub.providerId)}" ${draft.target === `sub:${sub.providerId}` ? 'selected' : ''}>本机订阅：${esc(sub.name)}</option>
-            `).join('')}
-            ${providers.map((p) => `
-              <option value="byok:${esc(p.id)}" ${draft.target === `byok:${p.id}` ? 'selected' : ''}>自有密钥：${esc(p.name)}</option>
-            `).join('')}
-          </select>
+        <input type="hidden" name="mode" value="${mode}">
+
+        <div class="model-mode-switch" role="tablist" aria-label="模型接入方式">
+          <button type="button" role="tab" aria-selected="${mode === 'byok'}" class="model-mode-tab ${mode === 'byok' ? 'active' : ''}" data-action="conn-mode-switch" data-mode="byok">API 密钥</button>
+          <button type="button" role="tab" aria-selected="${mode === 'subscription'}" class="model-mode-tab ${mode === 'subscription' ? 'active' : ''}" data-action="conn-mode-switch" data-mode="subscription">本机订阅（我的电脑）${devices.length ? ` · ${devices.length} 台` : ''}</button>
         </div>
 
-        ${activeSub ? `
-          <div class="faint" style="font-size:12.5px;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface-2);">
-            ${esc(activeSub.description)} 登录命令 <code>${esc(activeSub.login)}</code>
-            <label>执行设备
+        ${mode === 'byok' ? `
+          <div class="settings-form-grid">
+            <label class="settings-field">
+              <span>服务商</span>
+              <select class="input" name="providerId" data-action="conn-provider-change">
+                ${providers.map((p) => `
+                  <option value="${esc(p.id)}" ${providerId === p.id ? 'selected' : ''}>${esc(p.name)}</option>
+                `).join('')}
+              </select>
+            </label>
+            <label class="settings-field">
+              <span>连接名称</span>
+              <input class="input" name="name" placeholder="例如：我的 DeepSeek" value="${esc(draft.name || '')}" required>
+            </label>
+          </div>
+          <div class="settings-form-grid">
+            <label class="settings-field">
+              <span>接口地址</span>
+              <input class="input" name="baseUrl" placeholder="https://api.deepseek.com/v1" value="${esc(draft.baseUrl || '')}">
+            </label>
+            <label class="settings-field">
+              <span>API Key（只写不读）</span>
+              <input class="input" type="password" name="apiKey" value="${esc(draft.apiKey || '')}" placeholder="${isEditing && draft.hasKey ? '已保存密钥，留空保持不变' : '填写你的 API Key'}">
+            </label>
+          </div>
+        ` : `
+          <div class="settings-form-grid">
+            <label class="settings-field">
+              <span>订阅工具</span>
+              <select class="input" name="providerId" data-action="conn-provider-change">
+                ${subs.map((sub) => `
+                  <option value="${esc(sub.providerId)}" ${providerId === sub.providerId ? 'selected' : ''}>${esc(sub.name)}</option>
+                `).join('')}
+              </select>
+            </label>
+            <label class="settings-field">
+              <span>连接名称</span>
+              <input class="input" name="name" placeholder="例如：家里的 Claude 订阅" value="${esc(draft.name || '')}" required>
+            </label>
+          </div>
+
+          <div class="model-sub-box">
+            <div class="faint" style="font-size:12.5px;line-height:1.5;">
+              ${esc(activeSub?.description || '配对你的个人电脑后，小念会通过你电脑上已登录的订阅工具运行模型，不走 API 计费。')}
+              ${activeSub?.login ? ` 登录命令：<code>${esc(activeSub.login)}</code>` : ''}
+            </div>
+            <div class="card-top" style="gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:13px;">执行电脑（已配对 ${devices.length} 台）</strong>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn sm" data-action="pair-model-device">配对新电脑</button>
+                <button type="button" class="btn ghost sm" data-action="refresh-model-devices">刷新状态</button>
+              </div>
+            </div>
+            ${ui.devicePairCode ? `
+              <div class="model-pair-box">
+                <div>在要连接的电脑上，从 Nian 项目目录运行下面命令并粘贴一次性配对码（10 分钟内有效）：</div>
+                <div><code>npm run device -- ${esc(location.origin)} --pair</code></div>
+                <div>配对码：<code>${esc(ui.devicePairCode)}</code></div>
+              </div>
+            ` : ''}
+            <label class="settings-field">
+              <span>选择运行任务的电脑</span>
               <select class="input" name="deviceId" required>
                 <option value="">请选择已配对的电脑</option>
                 ${devices.map(d => `<option value="${esc(d.id)}" ${draft.deviceId === d.id ? 'selected' : ''}>${esc(d.name)} · ${d.online ? '在线' : '离线'}</option>`).join('')}
               </select>
             </label>
-          </div>
-        ` : `
-          <div class="settings-form-grid">
-            <input class="input" name="baseUrl" placeholder="接口地址（如 https://api.deepseek.com/v1）" value="${esc(draft.baseUrl || '')}">
-            <input class="input" type="password" name="apiKey" value="${esc(draft.apiKey || '')}" placeholder="${isEditing && draft.hasKey ? '已保存密钥，留空保持不变' : 'API Key（只写不读）'}">
+            ${devices.length ? `
+              <div class="model-device-list">
+                ${devices.map(d => `
+                  <div class="row-item">
+                    <span style="font-size:13px;">${esc(d.name)} · <span class="faint">${d.online ? '在线' : '离线'}</span></span>
+                    <button type="button" class="btn ghost sm" data-action="revoke-model-device" data-id="${esc(d.id)}">解除配对</button>
+                  </div>
+                `).join('')}
+              </div>
+            ` : '<div class="faint" style="font-size:12px;">还没有配对电脑，先点上方「配对新电脑」。</div>'}
           </div>
         `}
 
-        <div class="settings-form-grid">
-          <input class="input" name="translateModel" placeholder="${mode === 'subscription' ? '写卡模型（留空用订阅默认）' : '写卡模型（必填）'}" value="${esc(draft.translateModel || '')}" ${mode === 'byok' ? 'required' : ''}>
-          <input class="input" name="siftModel" placeholder="归并模型（留空跟随写卡）" value="${esc(draft.siftModel || '')}">
-          <input class="input" name="refineModel" placeholder="改一改模型（留空跟随写卡）" value="${esc(draft.refineModel || '')}">
-          <input class="input" name="learnModel" placeholder="归纳模型（留空跟随写卡）" value="${esc(draft.learnModel || '')}">
+        <div class="settings-field">
+          <span>默认模型${mode === 'subscription' ? '（留空使用本机订阅默认模型）' : ''}</span>
+          ${mode === 'byok' && presetModels.length ? `
+            <select class="input" data-action="conn-model-select" ${!isCustomModel ? 'required' : ''}>
+              <option value="">请选择常用模型</option>
+              ${presetModels.map((m) => `
+                <option value="${esc(m)}" ${!isCustomModel && draft.translateModel === m ? 'selected' : ''}>${esc(m)}</option>
+              `).join('')}
+              <option value="__custom__" ${isCustomModel ? 'selected' : ''}>自定义模型名…</option>
+            </select>
+            ${isCustomModel
+              ? `<input class="input" name="translateModel" placeholder="输入自定义模型名（如 deepseek-v4-pro）" value="${esc(draft.translateModel || '')}" required>`
+              : `<input type="hidden" name="translateModel" value="${esc(draft.translateModel || '')}">`}
+          ` : `
+            <input class="input" name="translateModel" placeholder="${mode === 'subscription' ? '留空使用订阅默认模型' : '输入模型名称（必填）'}" value="${esc(draft.translateModel || '')}" ${mode === 'byok' ? 'required' : ''}>
+          `}
         </div>
 
-        ${ui.modelTestResult ? `
-          <div class="state-banner ${ui.modelTestResult.ok ? '' : 'warn'}">
-            <div>
-              <div><strong>${ui.modelTestResult.ok ? `连通性测试通过（${ui.modelTestResult.ms || 0}ms）` : '测试未通过'}</strong></div>
-              ${(ui.modelTestResult.checks || []).map((ck) => `
-                <div style="font-size:12px;">${esc(ck.purpose)}（${esc(ck.model)}）：${ck.ok ? '通过' : esc(ck.error || '失败')}</div>
-              `).join('')}
-              ${ui.modelTestResult.error ? `<div style="font-size:12px;">${esc(ui.modelTestResult.error)}</div>` : ''}
-            </div>
+        <datalist id="model-provider-presets">
+          ${presetModels.map((m) => `<option value="${esc(m)}"></option>`).join('')}
+        </datalist>
+
+        <div class="model-advanced-block">
+          <button type="button" class="model-advanced-toggle" data-action="toggle-model-advanced" aria-expanded="${Boolean(ui.modelAdvancedOpen)}">
+            <span>按模块分别指定模型（可选）${overrideCount ? ` · 已设 ${overrideCount} 项` : ''}</span>
+            <span aria-hidden="true">${ui.modelAdvancedOpen ? '▴' : '▾'}</span>
+          </button>
+          <div class="model-advanced-grid" ${ui.modelAdvancedOpen ? '' : 'hidden'}>
+            <label class="settings-field">
+              <span>归并模型</span>
+              <input class="input" name="siftModel" list="model-provider-presets" placeholder="留空跟随默认模型" value="${esc(draft.siftModel || '')}">
+            </label>
+            <label class="settings-field">
+              <span>改一改模型</span>
+              <input class="input" name="refineModel" list="model-provider-presets" placeholder="留空跟随默认模型" value="${esc(draft.refineModel || '')}">
+            </label>
+            <label class="settings-field">
+              <span>归纳模型</span>
+              <input class="input" name="learnModel" list="model-provider-presets" placeholder="留空跟随默认模型" value="${esc(draft.learnModel || '')}">
+            </label>
           </div>
-        ` : ''}
+        </div>
+
+        ${renderTestBanner(ui.modelTestResult)}
 
         <div style="display:flex;gap:8px;justify-content:flex-end;">
           <button class="btn sm" type="button" data-action="test-conn-draft" ${ui.modelTesting ? 'disabled' : ''}>${ui.modelTesting ? '测试中…' : '测试连接'}</button>
-          <button class="btn primary sm" type="submit">保存连接</button>
+          <button class="btn primary sm" type="submit">${isEditing ? '保存修改' : '保存连接'}</button>
         </div>
       </form>
     `;
@@ -1211,6 +1363,7 @@ function renderSettingsPane(tab) {
               ${ch.serverchanConfigured ? '<button type="button" class="btn ghost sm" data-action="clear-push-channel" data-channel="serverchan">清除</button>' : ''}
             </div>
           </div>
+          <p class="faint" style="font-size:12px;margin:0;">通过 Server酱把晨间提醒推到个人微信（支持 SCT… 与新版 sctp… SendKey）；仅当有新卡、叫醒或到期试做时发送，密钥只写不读。</p>
           <input class="input" type="password" name="serverchanKey" placeholder="${ch.serverchanConfigured ? '已保存，留空保持不变；填写新值将覆盖' : '填写 SCT... SendKey（只写不读）'}">
         </div>
 
@@ -1222,6 +1375,7 @@ function renderSettingsPane(tab) {
               ${ch.wecomConfigured ? '<button type="button" class="btn ghost sm" data-action="clear-push-channel" data-channel="wecom">清除</button>' : ''}
             </div>
           </div>
+          <p class="faint" style="font-size:12px;margin:0;">把晨间提醒发到指定的企业微信群（仅接受 https://qyapi.weixin.qq.com 地址）。</p>
           <input class="input" type="password" name="wecomWebhook" placeholder="${ch.wecomConfigured ? '已保存，留空保持不变；填写新 HTTPS Webhook 将覆盖' : 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...' }">
         </div>
 
@@ -1276,33 +1430,42 @@ function renderSettingsPane(tab) {
           <span class="faint" style="font-size:12px;">修改后将自动下线其他已登录设备</span>
         </div>
         <form class="account-pwd-form" data-action="change-account-password">
+          <label class="settings-field">
+            <span>当前密码</span>
+            <input class="input" type="password" name="currentPassword" placeholder="输入当前密码" autocomplete="current-password" required>
+          </label>
           <div class="settings-form-grid">
-            <input class="input" type="password" name="currentPassword" placeholder="当前密码" autocomplete="current-password" required>
-            <input class="input" type="password" name="newPassword" placeholder="新密码（至少 8 位）" autocomplete="new-password" minlength="8" maxlength="128" required>
+            <label class="settings-field">
+              <span>新密码（至少 8 位）</span>
+              <input class="input" type="password" name="newPassword" placeholder="8–128 位字符" autocomplete="new-password" minlength="8" maxlength="128" required>
+            </label>
+            <label class="settings-field">
+              <span>确认新密码</span>
+              <input class="input" type="password" name="confirmPassword" placeholder="再次输入新密码" autocomplete="new-password" minlength="8" maxlength="128" required>
+            </label>
           </div>
-          <div class="refine-form">
-            <input class="input" type="password" name="confirmPassword" placeholder="确认新密码" autocomplete="new-password" minlength="8" maxlength="128" required>
-            <button class="btn sm" type="submit">更新密码</button>
+          <div class="account-pwd-actions">
+            <button class="btn primary sm" type="submit">更新密码</button>
           </div>
         </form>
       </section>
 
       <section class="account-section">
         <div class="card-top">
-          <h3>已登录设备（${sessions.length}）</h3>
-          ${otherSessions.length ? '<button type="button" class="btn ghost sm" data-action="revoke-other-sessions">退出其他全部设备</button>' : ''}
+          <h3>已登录会话（${sessions.length}）</h3>
+          ${otherSessions.length ? '<button type="button" class="btn ghost sm" data-action="revoke-other-sessions">退出其他全部会话</button>' : ''}
         </div>
-        ${ui.account?.loading && !sessions.length ? '<p class="faint" style="font-size:13px;">正在读取已登录设备…</p>' : `
+        ${ui.account?.loading && !sessions.length ? '<p class="faint" style="font-size:13px;">正在读取已登录会话…</p>' : `
           <div class="account-list">
             ${sessions.length ? sessions.map((sess) => `
               <div class="row-item session-row">
                 <div style="min-width:0;flex:1;">
                   <div class="card-badges">
                     <strong>${esc(summarizeUserAgent(sess.userAgent))}</strong>
-                    ${sess.current ? '<span class="pill live">当前设备</span>' : ''}
+                    ${sess.current ? '<span class="pill live">当前会话</span>' : ''}
                   </div>
                   <div class="faint mono" style="font-size:12px;margin-top:2px;">
-                    ${sess.ip ? `${esc(sess.ip)} · ` : ''}最近活跃：${esc(formatAt(sess.lastSeenAt))}
+                    ${sess.ip ? `${esc(sess.ip)} · ` : ''}登录于 ${esc(formatAt(sess.createdAt))} · 最近活跃：${esc(formatAt(sess.lastSeenAt))}
                   </div>
                 </div>
                 ${!sess.current ? `<button type="button" class="btn sm" data-action="revoke-session" data-id="${esc(sess.id)}">下线</button>` : ''}
@@ -1377,7 +1540,10 @@ function signalsQueryKey() {
 async function ensureSignalsLoaded(force = false) {
   const key = signalsQueryKey();
   const sd = ui.signalsData;
-  if (!force && sd.key === key) return;
+  if (!force && sd.key === key) {
+    render();
+    return;
+  }
   sd.key = key;
   sd.loading = true;
   render();
@@ -1414,6 +1580,7 @@ async function ensureSignalsLoaded(force = false) {
       if (sd.key === key) sd.cards = res.cards || [];
     }
   } catch (err) {
+    if (sd.key === key) sd.key = '';
     toast(err.message);
   } finally {
     if (sd.key === key) sd.loading = false;
@@ -1622,7 +1789,7 @@ function render() {
 }
 
 function syncRouteFromHash() {
-  const h = (location.hash || '#/today').replace(/^#\//, '');
+  const h = (location.hash || '#/today').replace(/^#\//, '').split('?')[0];
   if (!ui.auth.checked) {
     render();
     return;
@@ -1736,6 +1903,7 @@ document.addEventListener('click', async (e) => {
     try {
       const next = await client.runPipeline();
       applyServerState(next);
+      ui.signalsData.key = '';
       if (ui.route === 'signals') invalidateSignalsAndLoad();
       toast('今日扫描完成');
     } catch (err) {
@@ -2084,9 +2252,13 @@ document.addEventListener('click', async (e) => {
     } else {
       if (!ui.signalsData.cards.some((x) => x.id === id)) {
         try {
-          const res = await client.getSignalCards({ range: ui.funnelRange || 'week' });
+          const res = await client.getSignalCards({ range: 30 });
           ui.signalsData.cards = res.cards || [];
         } catch { /* ignore */ }
+      }
+      if (!ui.signalsData.cards.some((x) => x.id === id)) {
+        toast('该历史卡已超出 30 天预览范围，可去「跟进」查看');
+        return;
       }
       ui.modal = { type: 'sig-card-preview', cardId: id };
       renderModal();
@@ -2434,6 +2606,22 @@ document.addEventListener('click', async (e) => {
     return;
   }
 
+  if (act === 'test-source') {
+    if (ui.testingSourceId) return;
+    ui.testingSourceId = id;
+    renderModal();
+    try {
+      const res = await client.testSource(id);
+      if (res.state) applyServerState(res.state);
+      toast(res.ok ? `测试正常，抓到 ${res.count} 条（${res.ms || 0}ms）` : `测试失败：${res.error || '未知错误'}`);
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      ui.testingSourceId = null;
+      render();
+    }
+    return;
+  }
   if (act === 'toggle-source') {
     try {
       applyServerState(await client.toggleSource(id));
@@ -2492,11 +2680,75 @@ document.addEventListener('click', async (e) => {
     } catch (err) { toast(err.message); }
     return;
   }
+  if (act === 'conn-mode-switch') {
+    const nextMode = el.dataset.mode === 'subscription' ? 'subscription' : 'byok';
+    const form = document.getElementById('model-conn-form');
+    const prev = readModelDraftFromForm(form) || ui.modelDraft || {};
+    const providers = ui.modelConfig?.providers || [];
+    const subs = ui.modelConfig?.subscriptionAdapters || [];
+    const defProvider = nextMode === 'subscription'
+      ? (subs.find((s) => s.providerId === prev.providerId)?.providerId || subs[0]?.providerId || 'openai')
+      : (providers.find((p) => p.id === prev.providerId)?.id || providers.find((p) => p.id === 'deepseek')?.id || providers[0]?.id || 'openai');
+    const preset = nextMode === 'byok' ? providers.find((p) => p.id === defProvider) : null;
+    const presetModels = preset?.models || [];
+    const nextModel = nextMode === 'byok'
+      ? (prev.translateModel || presetModels[0] || '')
+      : (prev.translateModel || '');
+    const firstDevice = (ui.modelDevices || []).find((d) => d.online) || (ui.modelDevices || [])[0];
+    ui.modelDraft = {
+      ...prev,
+      mode: nextMode,
+      providerId: defProvider,
+      baseUrl: nextMode === 'byok' ? (prev.mode === 'byok' && prev.baseUrl ? prev.baseUrl : (preset?.baseUrl ?? '')) : '',
+      deviceId: nextMode === 'subscription' ? (prev.deviceId || firstDevice?.id || '') : '',
+      translateModel: nextModel,
+      customModel: nextMode === 'byok' && presetModels.length > 0 && Boolean(nextModel) && !presetModels.includes(nextModel),
+      hasKey: Boolean(ui.modelDraft?.hasKey && prev.id === ui.modelDraft?.id),
+    };
+    ui.modelTestResult = null;
+    renderModal();
+    return;
+  }
+  if (act === 'toggle-model-advanced') {
+    const prev = readModelDraftFromForm(document.getElementById('model-conn-form'));
+    if (prev) ui.modelDraft = { ...ui.modelDraft, ...prev };
+    ui.modelAdvancedOpen = !ui.modelAdvancedOpen;
+    renderModal();
+    return;
+  }
+  if (act === 'test-saved-conn') {
+    const conn = (ui.modelConfig?.connections || []).find((c) => c.id === id);
+    if (!conn || ui.testingConnId) return;
+    ui.testingConnId = id;
+    ui.connTestResults[id] = null;
+    renderModal();
+    const payload = {
+      id: conn.id,
+      name: conn.name,
+      mode: conn.mode,
+      providerId: conn.providerId,
+      ...(conn.mode === 'byok' ? { baseUrl: conn.baseUrl } : { deviceId: conn.deviceId || '' }),
+      translateModel: conn.translateModel || '',
+      siftModel: conn.siftModel || '',
+      refineModel: conn.refineModel || '',
+      learnModel: conn.learnModel || '',
+    };
+    try {
+      ui.connTestResults[id] = await client.testModelConnection(payload);
+    } catch (err) {
+      ui.connTestResults[id] = { ok: false, error: err.message, checks: [] };
+    } finally {
+      ui.testingConnId = null;
+      renderModal();
+    }
+    return;
+  }
   if (act === 'edit-conn') {
     const conn = (ui.modelConfig?.connections || []).find((c) => c.id === id);
     if (conn) initModelDraft(conn);
     ui.deleteArmedConnId = null;
     renderModal();
+    document.getElementById('model-conn-form')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     return;
   }
   if (act === 'reset-conn-form') {
@@ -2509,6 +2761,7 @@ document.addEventListener('click', async (e) => {
       try {
         ui.modelConfig = await client.deleteModelConnection(id);
         ui.deleteArmedConnId = null;
+        delete ui.connTestResults[id];
         if (ui.modelDraft?.id === id) initModelDraft(null);
         renderModal();
         toast('已删除模型连接');
@@ -2524,9 +2777,9 @@ document.addEventListener('click', async (e) => {
     const payload = readModelDraftFromForm(form);
     if (!payload) return;
     ui.modelDraft = {
+      ...ui.modelDraft,
       ...payload,
-      target: form.querySelector('[name="target"]').value,
-      hasKey: ui.modelDraft?.hasKey,
+      hasKey: Boolean(ui.modelDraft?.hasKey && payload.id === ui.modelDraft?.id),
     };
     ui.modelTesting = true;
     ui.modelTestResult = null;
@@ -2584,16 +2837,45 @@ document.addEventListener('change', async (e) => {
     return;
   }
 
-  if (act === 'conn-target-change') {
+  if (act === 'conn-provider-change') {
     const form = document.getElementById('model-conn-form');
     const prev = readModelDraftFromForm(form) || {};
-    const { mode, providerId } = parseTarget(el.value);
-    const preset = (ui.modelConfig?.providers || []).find((p) => p.id === providerId);
+    const mode = prev.mode === 'subscription' ? 'subscription' : 'byok';
+    const providerId = el.value;
+    const providers = ui.modelConfig?.providers || [];
+    const prevPresetModels = mode === 'byok' ? (providers.find((p) => p.id === ui.modelDraft?.providerId)?.models || []) : [];
+    const preset = mode === 'byok' ? providers.find((p) => p.id === providerId) : null;
+    const nextPresetModels = preset?.models || [];
+    let nextModel = prev.translateModel || '';
+    if (mode === 'byok' && (!nextModel || prevPresetModels.includes(nextModel))) {
+      nextModel = nextPresetModels[0] || '';
+    }
     ui.modelDraft = {
       ...prev,
-      target: el.value,
+      mode,
+      providerId,
       baseUrl: mode === 'byok' ? (preset?.baseUrl ?? '') : '',
-      hasKey: ui.modelDraft?.hasKey && prev.id === ui.modelDraft?.id,
+      translateModel: nextModel,
+      customModel: mode === 'byok' && nextPresetModels.length > 0 && Boolean(nextModel) && !nextPresetModels.includes(nextModel),
+      hasKey: Boolean(ui.modelDraft?.hasKey && prev.id === ui.modelDraft?.id),
+    };
+    ui.modelTestResult = null;
+    renderModal();
+    return;
+  }
+
+  if (act === 'conn-model-select') {
+    const form = document.getElementById('model-conn-form');
+    const prev = readModelDraftFromForm(form) || {};
+    const providers = ui.modelConfig?.providers || [];
+    const presetModels = providers.find((p) => p.id === prev.providerId)?.models || [];
+    const isCustom = el.value === '__custom__';
+    ui.modelDraft = {
+      ...ui.modelDraft,
+      ...prev,
+      customModel: isCustom,
+      translateModel: isCustom ? (presetModels.includes(prev.translateModel) ? '' : (prev.translateModel || '')) : el.value,
+      hasKey: Boolean(ui.modelDraft?.hasKey && prev.id === ui.modelDraft?.id),
     };
     ui.modelTestResult = null;
     renderModal();
@@ -2884,6 +3166,7 @@ document.addEventListener('submit', async (e) => {
     try {
       const res = await client.saveModelConnection(payload);
       ui.modelConfig = res;
+      if (payload.id) delete ui.connTestResults[payload.id];
       applyServerState(res);
       initModelDraft(null);
       renderModal();
@@ -3092,7 +3375,7 @@ async function completeAuthSignIn(authRes) {
   if (location.hash !== targetHash) {
     history.replaceState?.(null, '', targetHash);
   }
-  const h = (targetHash || '#/today').replace(/^#\//, '');
+  const h = (targetHash || '#/today').replace(/^#\//, '').split('?')[0];
   ui.route = ['today', 'follow', 'signals', 'me'].includes(h) ? h : 'today';
   if (ui.route === 'signals') await ensureSignalsLoaded(true);
 }

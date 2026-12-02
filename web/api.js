@@ -122,6 +122,7 @@ export const client = {
 
   addSource: (text) => api('POST', '/api/sources', { text }),
   toggleSource: (id) => api('POST', `/api/sources/${enc(id)}/toggle`, {}),
+  testSource: (id) => api('POST', `/api/sources/${enc(id)}/test`, {}),
   deleteSource: (id) => api('DELETE', `/api/sources/${enc(id)}`, {}),
 
   addDrop: (text) => api('POST', '/api/drops', { text }),

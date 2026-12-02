@@ -47,7 +47,7 @@ function readBody(req, maxBody = MAX_BODY) {
 }
 
 function serveStatic(webDir, pathname, res) {
-  const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+  const rel = pathname === '/' ? 'index.html' : pathname === '/favicon.ico' ? 'icon.svg' : decodeURIComponent(pathname).replace(/^\/+/, '');
   const file = path.resolve(webDir, rel);
   if (file !== webDir && !file.startsWith(webDir + path.sep)) return false; // 不许跳出 web 目录
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return false;

@@ -126,3 +126,29 @@ test('公网读取允许三次跳转，逐字节限制页面和 RSS 响应体', 
   await assert.rejects(read(async () => new Response(chunks)), /页面过大/);
   assert.equal((await read(async () => new Response(new Uint8Array(MAX)))).length, MAX);
 });
+
+test('网站图标与 /favicon.ico 均返回新版「念」SVG 图标', async t => {
+  const context = fixture(t);
+  const server = createServer(context);
+  const fav = await requestInProcess(server, '/favicon.ico', { method: 'GET' });
+  assert.equal(fav.status, 200);
+  assert.equal(fav.headers.get('content-type'), 'image/svg+xml');
+  const body = await fav.text();
+  assert.match(body, /念/);
+  assert.doesNotMatch(body, /拍/);
+});
+
+test('本机回环兼容 VPN Fake-IP（198.18.0.0/15），远程模式严格拒绝，私网地址一律拦截', async t => {
+  const { default: dns } = await import('node:dns');
+  const { createPublicLookup } = await import('../server/pipeline/drop-page.js');
+  let addrs = ['198.18.0.96'];
+  t.mock.method(dns, 'lookup', (_host, _opts, cb) => cb(null, addrs.map(address => ({ address, family: 4 }))));
+  const check = (lookup) => new Promise((resolve, reject) => lookup('api.deepseek.com', { all: false }, (err, ip) => err ? reject(err) : resolve(ip)));
+  await assert.rejects(check(publicLookup), /公网/);
+  const localLookup = createPublicLookup({ allowFakeIp: true });
+  assert.equal(await check(localLookup), '198.18.0.96');
+  for (const blocked of ['127.0.0.1', '10.0.0.1', '192.168.1.1', '169.254.169.254']) {
+    addrs = [blocked];
+    await assert.rejects(check(localLookup), /公网/);
+  }
+});

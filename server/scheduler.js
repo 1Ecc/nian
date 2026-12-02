@@ -65,7 +65,10 @@ export function startScheduler({ db, config, llm, ctx = {}, log = () => {}, now 
         }
       }
       if (!work.length) return;
-      const shared = await fetchSharedSources({ db, day, ctx, backfill: work.some(({ scope }) => scope.db.kvGet('needs_backfill') === true) });
+      const shared = await fetchSharedSources({
+        db, day, ctx: { aihotSocksProxy: config.aihotSocksProxy, ...ctx },
+        backfill: work.some(({ scope }) => scope.db.kvGet('needs_backfill') === true),
+      });
       if (!shared) return;
       for (const { scope, push, pushed, a } of work) {
         try {

@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { getProfile, saveProfile, cleanProfile } from './profile.js';
 import { runDailyForUser } from './pipeline/run.js';
 import { ProfileDraft } from './pipeline/schemas.js';
-import { sourceFromText } from './pipeline/sources.js';
+import { SOURCE_KINDS, sourceFromText } from './pipeline/sources.js';
 import { buildMorning, channels, PUSH_TITLE, sendAll } from './push.js';
 import { buildState } from './state.js';
 import { exportData, getSettings, saveSettings as saveAppSettings } from './settings.js';
@@ -163,6 +163,40 @@ function userApi({ db, config, llm, ctx, now, user }) {
           DO UPDATE SET enabled=excluded.enabled,updated_at=excluded.updated_at`, id, Number(!s.enabled), nowIso());
       });
       return state();
+    }],
+    ['POST', /^\/api\/sources\/([\w-]+)\/test$/, async ([id]) => {
+      const s = db.get(`SELECT * FROM ${visibleSources} WHERE id = ?`, id);
+      if (!s) throw new UserError('没有这个信号源', 404);
+      if (s.kind === 'x-account' || !Object.hasOwn(SOURCE_KINDS, s.kind)) {
+        throw new UserError('这个信号源暂不支持在线抓取测试', 409);
+      }
+      const started = Date.now();
+      try {
+        const items = await SOURCE_KINDS[s.kind](
+          { ...s, config: JSON.parse(s.config) },
+          {
+            aihotSocksProxy: config.aihotSocksProxy, ...ctx,
+            sinceIso: new Date(Date.now() - 24 * 3600 * 1000).toISOString(), maxPages: 1, allowFakeIp: !config.allowRemote,
+          },
+        );
+        db.tx(() => {
+          db.run('UPDATE sources SET last_ok_at=?, last_error=NULL WHERE id=? AND owner_user_id IS ?', nowIso(), s.id, s.owner_user_id);
+          if (s.owner_user_id === null) {
+            const system = db.systemDb();
+            const sharedKey = `shared:${today()}`;
+            const shared = system.kvGet(sharedKey);
+            if (shared?.bySource?.[s.id]?.error) {
+              shared.bySource[s.id] = { fetched: items.length, fresh: shared.bySource[s.id].fresh || 0 };
+              system.kvSet(sharedKey, shared);
+            }
+          }
+        });
+        return { ok: true, count: items.length, ms: Date.now() - started, state: state() };
+      } catch (err) {
+        const msg = clip(err?.message || String(err), 160);
+        db.run('UPDATE sources SET last_error=? WHERE id=? AND owner_user_id IS ?', msg, s.id, s.owner_user_id);
+        return { ok: false, error: msg, ms: Date.now() - started, state: state() };
+      }
     }],
     ['DELETE', /^\/api\/sources\/([\w-]+)$/, ([id]) => {
       const deleted = db.run('DELETE FROM sources WHERE id=? AND builtin=0 AND owner_user_id=$user', id);

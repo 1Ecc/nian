@@ -9,23 +9,32 @@ const Recipe = z.object({
   effort: z.string(), cost: z.string(),
 });
 
-export const SiftOutput = z.object({
-  shifts: z.array(z.object({
-    title: z.string(),
-    shift: z.string(),
-    who: z.string(),
-    kind: ShiftKind,
-    stage: z.enum(['formed', 'emerging']).optional(),
-    continues: z.string().optional(),
-    missingEvidence: z.string().optional(),
-    recipe: Recipe.optional(),
-    items: z.array(z.number().int()),
-  }).refine(s => s.stage !== 'emerging' || (s.missingEvidence?.trim() && s.items.length >= 1 && s.items.length <= 2),
-    '预告需要一至两条线索与缺失证据说明')),
+export const SiftShiftWire = z.object({
+  title: z.string(),
+  shift: z.string(),
+  who: z.string(),
+  kind: ShiftKind,
+  stage: z.enum(['formed', 'emerging']).optional(),
+  continues: z.string().optional(),
+  missingEvidence: z.string().optional(),
+  recipe: Recipe.optional(),
+  items: z.array(z.number().int()),
+});
+
+export const SiftWireOutput = z.object({
+  shifts: z.array(SiftShiftWire),
   ignored: z.array(z.object({
     reason: z.string(),
     items: z.array(z.number().int()),
   })),
+});
+
+export const SiftOutput = z.object({
+  shifts: z.array(SiftShiftWire.refine(
+    s => s.stage !== 'emerging' || (s.missingEvidence?.trim() && s.items.length >= 1 && s.items.length <= 2),
+    '预告需要一至两条线索与缺失证据说明',
+  )),
+  ignored: SiftWireOutput.shape.ignored,
 });
 
 export const CardDraft = z.object({

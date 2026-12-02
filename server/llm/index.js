@@ -7,7 +7,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { createAnthropicLlm } from './anthropic.js';
 import { createCliLlm } from './cli.js';
-import { fetchPublicModel } from './public-fetch.js';
+import { createPublicModelFetch } from './public-fetch.js';
 import { createOpenAiLlm } from './openai.js';
 import { activeRuntime } from './connections.js';
 import { createSubscriptionLlm } from './subscription-cli.js';
@@ -21,12 +21,14 @@ export class LlmPending extends Error {
   }
 }
 
-/** 模型调用失败：鉴权、限流、拒答、输出不合结构等。 */
+/** 模型调用失败：鉴权、限流、拒答、输出截断、输出不合结构等。 */
 export class LlmError extends Error {
-  constructor(message, { cause, retryable = false } = {}) {
+  constructor(message, { cause, retryable = false, code = '', meta = null } = {}) {
     super(message, { cause });
     this.name = 'LlmError';
     this.retryable = retryable;
+    this.code = code;
+    this.meta = meta;
   }
 }
 
@@ -119,7 +121,7 @@ export function createLlm(config, deps = {}) {
       },
     };
   }
-  if (config.user) deps = { fetchImpl: fetchPublicModel, ...deps };
+  if (config.user) deps = { fetchImpl: createPublicModelFetch({ allowFakeIp: !config.allowRemote }), ...deps };
   switch (provider) {
     case 'anthropic': return createAnthropicLlm(config, deps);
     case 'openai': return createOpenAiLlm(config, deps);

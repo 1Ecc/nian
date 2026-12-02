@@ -76,7 +76,8 @@ export function readConnections(config, user = config.user) {
   const providerId = old.provider === 'cli' || old.provider === 'anthropic' ? 'anthropic'
     : PROVIDERS.find((p) => p.id !== 'custom' && old.baseUrl?.replace(/\/+$/, '') === p.baseUrl)?.id || 'custom';
   const translateModel = old.translateModel || old.siftModel || (old.provider === 'anthropic' ? 'claude-opus-5-5' : '');
-  const input = { ...old, translateModel, siftModel: old.siftModel || translateModel, providerId, mode: old.provider === 'cli' ? 'subscription' : 'byok', name: '原有模型连接', credentialSource: saved ? 'connection' : 'environment' };
+  const defaultName = `${getProvider(providerId).name} · 默认连接`;
+  const input = { ...old, translateModel, siftModel: old.siftModel || translateModel, providerId, mode: old.provider === 'cli' ? 'subscription' : 'byok', name: defaultName, credentialSource: saved ? 'connection' : 'environment' };
   const built = buildConnection(fallback, input, 'legacy', { legacy: true });
   replace(fallback, built);
   fallback.activeConnectionId = 'legacy';
@@ -94,13 +95,22 @@ function checkConnection(config, input) {
   }
 }
 
+function buildForSaved(state, input, id) {
+  const isEnvLegacy = id === 'legacy' && !clean(input.apiKey, 4000) && state.connections.some((c) =>
+    c.id === 'legacy' && c.credentialSource === 'environment' && c.providerId === input.providerId && c.mode === input.mode
+    && c.baseUrl === (input.mode === 'byok' ? endpoint(input.baseUrl || getProvider(input.providerId).baseUrl) : ''));
+  return isEnvLegacy
+    ? buildConnection(state, { ...input, credentialSource: 'environment' }, id, { legacy: true })
+    : buildConnection(state, input, id);
+}
+
 export function saveConnection(config, input, user = config.user) {
   if (user !== config.user) config = { ...config, user };
   checkConnection(config, input);
   const state = readConnections(config);
   const id = input.id ? clean(input.id, 80) : crypto.randomUUID();
   if (input.id && !state.connections.some((c) => c.id === id)) throw new Error('找不到这条连接，请重新打开');
-  const built = buildConnection(state, input, id);
+  const built = buildForSaved(state, input, id);
   replace(state, built);
   writeSecret(location(config), state);
   return id;
@@ -134,7 +144,7 @@ export function prepareConnection(config, input, user = config.user) {
   checkConnection(config, input);
   const state = readConnections(config);
   const id = input.id || 'draft';
-  const built = buildConnection(state, input, id);
+  const built = buildForSaved(state, input, id);
   replace(state, built);
   return runtimeFor(config, state, built.connection);
 }
@@ -168,14 +178,19 @@ export function publicConnections(config, user = config.user) {
   const state = readConnections(config);
   return {
     version: 2, activeConnectionId: state.activeConnectionId, providers: PROVIDERS, subscriptionAdapters: SUBSCRIPTION_ADAPTERS,
-    connections: state.connections.map(c => ({
-      id: c.id, name: c.name, providerId: c.providerId, mode: c.mode, baseUrl: c.baseUrl, cliCommand: '', deviceId: c.deviceId || '',
-      modelIds: c.modelIds, subscriptionId: c.subscriptionId, credentialSource: c.credentialSource,
-      updatedAt: c.updatedAt, test: c.test, ...connectionModels(state, c),
-      hasKey: Boolean(state.credentials[c.id]?.apiKey || !user && c.providerId === 'anthropic'
-        && c.credentialSource === 'environment' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)),
-      subscription: state.subscriptions.find(s => s.id === c.subscriptionId) || null,
-    })),
+    connections: state.connections.map(c => {
+      const displayName = c.id === 'legacy' && c.name === '原有模型连接'
+        ? `${getProvider(c.providerId).name} · 默认连接`
+        : c.name;
+      return {
+        id: c.id, name: displayName, providerId: c.providerId, mode: c.mode, baseUrl: c.baseUrl, cliCommand: '', deviceId: c.deviceId || '',
+        modelIds: c.modelIds, subscriptionId: c.subscriptionId, credentialSource: c.credentialSource,
+        updatedAt: c.updatedAt, test: c.test, ...connectionModels(state, c),
+        hasKey: Boolean(state.credentials[c.id]?.apiKey || !user && c.providerId === 'anthropic'
+          && c.credentialSource === 'environment' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)),
+        subscription: state.subscriptions.find(s => s.id === c.subscriptionId) || null,
+      };
+    }),
   };
 }
 

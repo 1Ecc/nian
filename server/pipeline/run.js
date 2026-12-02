@@ -116,7 +116,7 @@ async function ingestDrops({ db, day, ctx }) {
     let summary = d.text;
     if (url && isPublicHttpUrl(url)) {
       try {
-        const html = await fetchPublicText(url, { fetchImpl: ctx.fetchImpl });
+        const html = await fetchPublicText(url, { fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp) });
         const pageTitle = stripHtml(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '');
         if (pageTitle) title = clip(pageTitle, 100);
         summary = `${d.text}\n${clip(stripHtml(html), 1000)}`;
@@ -256,6 +256,7 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
   run.error = null;
   run.note = '';
 
+  const effectiveCtx = { aihotSocksProxy: config.aihotSocksProxy, allowFakeIp: !config.allowRemote, ...ctx };
   try {
     if (backfillRequested && (!run.stats.backfill || (run.stage === 'done' && run.stats.fetched))) {
       run.stats = { since: new Date(Date.now() - 7 * 86400000).toISOString(), backfill: true };
@@ -264,18 +265,18 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
     if (!run.stats.fetched) {
       run.stage = 'fetching';
       saveRun(db, run);
-      const publicResults = shared ?? await fetchSharedSources({ db, day, ctx, backfill: run.stats.backfill === true });
+      const publicResults = shared ?? await fetchSharedSources({ db, day, ctx: effectiveCtx, backfill: run.stats.backfill === true });
       if (!publicResults) return run;
       const custom = supported(db.all('SELECT * FROM sources WHERE owner_user_id=$user AND enabled=1'));
       const privateResults = await fetchSources({
-        db, day, sinceIso: run.stats.since, ctx: { ...ctx, backfill: run.stats.backfill === true }, sources: custom,
+        db, day, sinceIso: run.stats.since, ctx: { ...effectiveCtx, backfill: run.stats.backfill === true }, sources: custom,
       });
       const disabledSources = new Set(db.all('SELECT source_id FROM user_source_prefs WHERE user_id=$user AND enabled=0').map(s => s.source_id));
       run.stats.bySource = { ...Object.fromEntries(Object.entries(publicResults).filter(([id]) => !disabledSources.has(id))), ...privateResults };
       const sources = Object.values(run.stats.bySource);
       run.stats.runnableSources = sources.length;
       run.stats.failedSources = sources.filter(source => source.error).length;
-      run.stats.drops = await ingestDrops({ db, day, ctx });
+      run.stats.drops = await ingestDrops({ db, day, ctx: effectiveCtx });
       run.stats.scanned = db.get(`SELECT COUNT(*) AS n FROM ${visibleItems} WHERE day=?`, day).n;
       const allFailed = run.stats.runnableSources > 0 && run.stats.failedSources === run.stats.runnableSources;
       if (allFailed && !run.stats.drops && !run.stats.scanned) throw new Error('所有信号源抓取失败');
@@ -293,7 +294,21 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
         if (run.stats[key]) continue;
         run.stats[key] = await siftDay({
           db, llm, config, day, scope,
-          onComplete: stats => saveRun(db, { ...run, stats: { ...run.stats, [key]: stats } }),
+          progress: run.stats.siftProgress?.[scope],
+          onProgress: (progress) => {
+            const siftProgress = { ...(run.stats.siftProgress || {}), [scope]: progress };
+            saveRun(db, { ...run, stats: { ...run.stats, siftProgress } });
+            run.stats.siftProgress = siftProgress;
+          },
+          onComplete: (stats) => {
+            const siftProgress = { ...(run.stats.siftProgress || {}) };
+            delete siftProgress[scope];
+            const nextStats = { ...run.stats, [key]: stats };
+            if (Object.keys(siftProgress).length) nextStats.siftProgress = siftProgress;
+            else delete nextStats.siftProgress;
+            saveRun(db, { ...run, stats: nextStats });
+            run.stats = nextStats;
+          },
         });
       }
     }
@@ -308,6 +323,7 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
     }
     settleDrops(db);
     delete run.stats.pending;
+    delete run.stats.siftProgress;
     run.stage = 'done';
     run.note = '';
     run.finished_at = nowIso();

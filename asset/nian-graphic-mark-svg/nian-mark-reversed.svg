@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="480" height="480" viewBox="0 0 48 48"
+     role="img" aria-labelledby="title desc">
+  <title id="title">NIAN Graphic Mark — Reversed</title>
+  <desc id="desc">NIAN arch-shaped graphic mark with a centered circular dot.</desc>
+  <path d="M6 36 V24 A18 18 0 0 1 42 24 V36 H34 V24 A10 10 0 0 0 14 24 V36 Z" fill="#F7F7F5"/>
+  <circle cx="24" cy="32" r="4" fill="#F7F7F5"/>
+</svg>

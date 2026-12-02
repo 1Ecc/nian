@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { openDb } from '../server/db.js';
-import { createFixtureLlm, createLlm, createSwitchableLlm, LlmPending } from '../server/llm/index.js';
+import { createFixtureLlm, createLlm, createSwitchableLlm, LlmError, LlmPending } from '../server/llm/index.js';
 import { getRun, runDaily, seedSources } from '../server/pipeline/run.js';
 import { siftDay } from '../server/pipeline/sift.js';
 import { saveItemState, saveRescue, visibleItems, visibleShifts } from '../server/visibility.js';
@@ -264,4 +264,73 @@ test('手动模式的同一范围和输入在不同账号使用独立文件', as
     return true;
   });
   assert.equal((await calls(owner)).shifts, 1);
+});
+
+test('分批归并支持跨批合并、断点续跑、截断对半拆批与单条预告容错', async t => {
+  const { db, config } = setup({ siftBatchSize: 3, siftBatchChars: 16000 });
+  t.after(() => db.close());
+  seedItems(db, day, Array.from({ length: 6 }, (_, i) => item(i + 1)));
+
+  let failSecondBatch = true;
+  let siftCalls = 0;
+  const llm = createFixtureLlm({
+    sift: () => {
+      siftCalls += 1;
+      if (siftCalls === 1) {
+        return {
+          shifts: [
+            { title: '开源语音工具链降本上线', shift: '一批发现可本地运行', who: '独立开发者', kind: '工具', items: [1] },
+            { title: '缺少说明的弱预告', shift: '只有一条线索', who: '个人', kind: '能力', stage: 'emerging', items: [2, 3, 2], missingEvidence: '' },
+          ],
+          ignored: [],
+        };
+      }
+      if (failSecondBatch) {
+        failSecondBatch = false;
+        throw new LlmPending('第二批等待恢复');
+      }
+      return {
+        shifts: [
+          { title: '开源语音工具链降本上线了', shift: '二批补充更多实测', who: '独立开发者', kind: '工具', items: [1] },
+        ],
+        ignored: [{ reason: '纯热度', items: [2, 3] }],
+      };
+    },
+    translate: noCards,
+  });
+
+  const paused = await runDaily({ db, config, llm, day });
+  assert.equal(paused.stage, 'awaiting-llm');
+  assert.equal(getRun(db, day).stats.siftProgress.public.batches.filter(Boolean).length, 1);
+
+  const resumed = await runDaily({ db, config, llm, day });
+  assert.equal(resumed.stage, 'done', resumed.error || resumed.note);
+  assert.equal(siftCalls, 3, '续跑只重跑第二批，不重复跑第一批');
+  assert.equal(resumed.stats.sift.batches, 2);
+
+  const savedShifts = db.all(`SELECT * FROM ${visibleShifts} WHERE day=? ORDER BY id`, day);
+  assert.equal(savedShifts.length, 2, '跨批同事件自动合并');
+  const mergedTool = savedShifts.find((s) => s.kind === '工具');
+  assert.equal(mergedTool.item_count, 2);
+  const repairedEmerging = savedShifts.find((s) => s.stage === 'emerging');
+  assert.equal(repairedEmerging.item_count, 2, '预告最多保留两条线索而不炸掉整批');
+  assert.ok(repairedEmerging.missing_evidence.length > 0);
+
+  // 截断自动对半拆批
+  const splitDay = '2026-11-14';
+  seedItems(db, splitDay, Array.from({ length: 10 }, (_, i) => item(100 + i)));
+  const splitCalls = [];
+  const splitLlm = createFixtureLlm({
+    sift: (req) => {
+      const count = (req.user.match(/^\[\d+\]/gm) || []).length;
+      splitCalls.push(count);
+      if (count === 10) throw new LlmError('模型输出被截断（sift）', { code: 'truncated' });
+      return { shifts: [{ ...change, items: [1] }], ignored: [] };
+    },
+    translate: noCards,
+  });
+  const splitStats = await siftDay({ db, config: { ...config, siftBatchSize: 20 }, llm: splitLlm, day: splitDay });
+  assert.deepEqual(splitCalls, [10, 5, 5]);
+  assert.equal(splitStats.splits, 1);
+  assert.equal(splitStats.shifts, 2);
 });

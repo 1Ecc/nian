@@ -39,6 +39,7 @@ export function loadConfig(overrides = {}) {
     port: Number(env.NIAN_PORT || 4180),
     dataDir: path.resolve(root, env.NIAN_DATA_DIR || 'data'),
     webDir: path.join(root, 'web'),
+    aihotSocksProxy: env.NIAN_AIHOT_SOCKS_PROXY || '',
     tz: env.NIAN_TZ || 'Asia/Shanghai',
     // 对外可访问的地址，写进推送消息里的链接。
     publicUrl: publicUrls[0] || `http://localhost:${env.NIAN_PORT || 4180}`,
@@ -46,6 +47,9 @@ export function loadConfig(overrides = {}) {
     maxCards: 3,
     // 送进模型的候选条数上限。超出的按来源评分截掉，并在信号页写明。
     siftLimit: Number(env.NIAN_SIFT_LIMIT || 220),
+    // 单次归并请求的条数与字符预算，避免单批过长触发截断或结构失效。
+    siftBatchSize: Number(env.NIAN_SIFT_BATCH_SIZE || 50),
+    siftBatchChars: Number(env.NIAN_SIFT_BATCH_CHARS || 16000),
     // 来源自带评分（目前只有 AIHOT）低于这个数的不送模型。
     weakScore: Number(env.NIAN_WEAK_SCORE || 45),
     llm: {

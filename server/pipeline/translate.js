@@ -20,15 +20,18 @@ export function shortSrc(author) {
 }
 
 function sharedBlock(day, shifts, numbered) {
+  const dense = shifts.length > 15;
+  const sumLimit = dense ? 180 : 260;
   const lines = [`今天是 ${day}。今天归并出 ${shifts.length} 个变化，依据条目统一编号。`];
   for (const s of shifts) {
     lines.push('', `${s.key} ${s.prioritized ? '【用户优先】' : ''}〔${s.kind}〕${s.title}`, `  变化：${s.shift}`, `  对谁有用：${s.who}`);
     const recipe = JSON.parse(s.recipe_json);
     if (recipe.tools?.length || recipe.effort || recipe.cost) lines.push(`  客观配方：${JSON.stringify({ tools: recipe.tools, effort: recipe.effort, cost: recipe.cost })}`);
     lines.push('  依据：');
-    for (const it of s.items) {
+    const items = dense && !s.prioritized ? s.items.slice(0, 3) : s.items;
+    for (const it of items) {
       const when = (it.published_at || it.fetched_at || '').slice(0, 10);
-      lines.push(`  [${numbered.get(it.id)}] ${it.author} · ${when} | ${clip(it.title, 90)} | ${clip(it.summary, 260)}`);
+      lines.push(`  [${numbered.get(it.id)}] ${it.author} · ${when} | ${clip(it.title, 90)} | ${clip(it.summary, sumLimit)}`);
     }
   }
   return lines.join('\n');
@@ -80,7 +83,7 @@ export async function translateDay({ db, llm, config, day }) {
     ...s,
     key: `S${i + 1}`,
     items: db.all(`SELECT * FROM ${visibleItems} WHERE shift_id=? OR shared_shift_id=?
-      ORDER BY rescued DESC, COALESCE(score, 50) DESC LIMIT 6`, s.id, s.id),
+      ORDER BY rescued DESC, (CASE WHEN url LIKE 'http%' THEN 1 ELSE 0 END) DESC, COALESCE(score, 50) DESC LIMIT 6`, s.id, s.id),
   }));
   if (!shifts.length) {
     db.kvSet(`empty:${day}`, '今天刷到的内容里，没有归并出和“你能做什么”有关的变化。');

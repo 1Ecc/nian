@@ -5,26 +5,34 @@ import { isPublicHttpUrl } from '../util.js';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const FAKE_IP = /^198\.1[89]\./;
 
-export function publicLookup(host, options, callback) {
-  dns.lookup(host, { all: true, family: 4 }, (error, addresses) => {
-    if (error) return callback(error);
-    if (!addresses.length || addresses.some(a => !isPublicHttpUrl('http://' + a.address))) {
-      return callback(new Error('地址未解析到公网'));
-    }
-    if (options.all) return callback(null, addresses);
-    callback(null, addresses[0].address, addresses[0].family);
-  });
+export function createPublicLookup({ allowFakeIp = false } = {}) {
+  return function lookup(host, options, callback) {
+    dns.lookup(host, { all: true, family: 4 }, (error, addresses) => {
+      if (error) return callback(error);
+      const ok = (addr) => isPublicHttpUrl('http://' + addr) || (allowFakeIp && FAKE_IP.test(addr));
+      if (!addresses.length || addresses.some(a => !ok(a.address))) {
+        return callback(new Error('地址未解析到公网'));
+      }
+      if (options.all) return callback(null, addresses);
+      callback(null, addresses[0].address, addresses[0].family);
+    });
+  };
 }
 
-async function openPublic(url, { headers, signal, fetchImpl }) {
+export const publicLookup = createPublicLookup({ allowFakeIp: false });
+const localPublicLookup = createPublicLookup({ allowFakeIp: true });
+
+async function openPublic(url, { headers, signal, fetchImpl, allowFakeIp = false }) {
   if (fetchImpl) {
     const res = await fetchImpl(url.href, { headers, signal, redirect: 'manual', lookup: publicLookup });
     return { status: res.status, headers: res.headers, body: res.body, redirected: res.redirected, close: () => res.body?.cancel().catch(() => {}) };
   }
   const client = url.protocol === 'https:' ? https : http;
+  const lookup = allowFakeIp ? localPublicLookup : publicLookup;
   return new Promise((resolve, reject) => {
-    const req = client.get(url, { lookup: publicLookup, agent: false, signal, headers }, res => {
+    const req = client.get(url, { lookup, agent: false, signal, headers }, res => {
       resolve({ status: res.statusCode, headers: new Headers(res.headers), body: res, close: () => res.destroy() });
     });
     req.on('error', reject);
@@ -32,12 +40,12 @@ async function openPublic(url, { headers, signal, fetchImpl }) {
 }
 
 /** 每跳校验地址，让套接字直接使用已检查的 DNS 结果。 */
-export async function fetchPublicText(raw, { fetchImpl, headers = { 'User-Agent': 'Mozilla/5.0 Nian' }, timeoutMs = 15000 } = {}) {
+export async function fetchPublicText(raw, { fetchImpl, headers = { 'User-Agent': 'Mozilla/5.0 Nian' }, timeoutMs = 15000, allowFakeIp = false } = {}) {
   const signal = AbortSignal.timeout(timeoutMs);
   for (let hop = 0; hop <= 3; hop += 1) {
     if (!isPublicHttpUrl(raw)) throw new Error('只读取公开的 HTTP 或 HTTPS 链接');
     const url = new URL(raw);
-    const res = await openPublic(url, { fetchImpl, headers, signal });
+    const res = await openPublic(url, { fetchImpl, headers, signal, allowFakeIp });
     try {
       if (res.redirected) throw new Error('必须逐跳检查重定向');
       if (REDIRECTS.has(res.status)) {

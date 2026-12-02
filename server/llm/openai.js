@@ -32,7 +32,7 @@ export function createOpenAiLlm(config, { fetchImpl = fetch } = {}) {
       // DeepSeek enables thinking by default, which shares max_tokens with the JSON result.
       // Sift needs that budget to return a classification for the whole batch.
       if (step === 'sift' && /^https:\/\/api\.deepseek\.com(?:\/v1)?$/i.test(base)
-        && ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'].includes(model)) {
+        && /^deepseek-(?:flash|v4(?:-|$))/i.test(model || '')) {
         body.thinking = { type: 'disabled' };
       }
       let lastErr;
@@ -46,14 +46,20 @@ export function createOpenAiLlm(config, { fetchImpl = fetch } = {}) {
             signal: AbortSignal.timeout(10 * 60 * 1000),
           });
         } catch (err) {
-          throw new LlmError('连不上模型接口', { cause: err, retryable: true });
+          const reason = [err?.message, err?.cause?.message].find((m) => /地址未解析到公网|模型接口不能重定向|模型接口须使用公网/.test(m || ''));
+          throw new LlmError(reason ? `连不上模型接口（${reason}）` : '连不上模型接口', { cause: err, retryable: true });
         }
         const data = await res.json().catch(() => ({}));
         if (res.status === 401 || res.status === 403) throw new LlmError('模型密钥无效，或没有权限调用这个模型');
         if (res.status === 429) throw new LlmError('模型接口限流，稍后重试', { retryable: true });
         if (!res.ok) throw new LlmError(`模型接口返回 ${res.status}，请检查接口地址、模型名称与服务商状态`, { retryable: res.status >= 500 });
         const choice = data.choices?.[0];
-        if (choice?.finish_reason === 'length') throw new LlmError(`模型输出被截断（${step}）`);
+        if (choice?.finish_reason === 'length') {
+          throw new LlmError(`模型输出被截断（${step}）`, {
+            code: 'truncated',
+            meta: { finishReason: 'length', model: data.model || model, usage: data.usage || null },
+          });
+        }
         try {
           return {
             data: validate(schema, extractJson(choice?.message?.content), step),

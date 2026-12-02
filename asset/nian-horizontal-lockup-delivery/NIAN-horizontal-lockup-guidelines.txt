@@ -1,0 +1,49 @@
+NIAN — Horizontal Lockup Usage Specification
+Version: V1.0
+
+DELIVERABLES
+- nian-horizontal-lockup-light.svg
+  Ink lettering and graphic mark + amber dots; transparent background.
+- nian-horizontal-lockup-dark.svg
+  Off-white lettering and graphic mark + amber dots; transparent background.
+
+COLOR
+- Ink:       #0F1012
+- Off-white: #F7F7F5
+- Amber:     #E5B65A
+  Note: amber is a visual approximation sampled from the supplied design board.
+
+CLEAR SPACE & SPACING
+- Minimum clear space around the complete lockup: 8u on all four sides.
+- Minimum gap between graphic mark and wordmark: 8u.
+- The 8u clear-space margin is included in the SVG viewBox/artboard.
+- In the master artwork, 1u corresponds to 1 SVG viewBox unit; at 1:1 output,
+  the board's 8px annotation is represented as 8u. Preserve this proportion
+  when scaling the lockup.
+- Do not place text, edges, images, or other graphic elements inside the
+  clear-space zone.
+
+MINIMUM SIZE
+- Horizontal lockup recommended minimum width:
+  * Digital: 180 px
+  * Print:   35 mm
+- Below this size, use the graphic mark alone rather than shrinking the
+  horizontal lockup further.
+- Graphic-mark small-scale reference from the supplied board:
+  16 px favicon test and 32 px test; the board also notes that the dot
+  diameter should not be less than 1/5 of the mark width.
+
+ALIGNMENT & CONSTRUCTION
+- Graphic mark and capital N share the same top alignment and baseline.
+- Wordmark is positioned to the right of the graphic mark.
+- All lettering is converted to vector paths; no external font is required.
+- Both gold dots are separate vector circles.
+- SVG viewBox: -8 -13 498 129.
+- Transparent background in both SVGs.
+
+SOURCE VS. RECOMMENDATION
+- The 8px spacing annotation and 16px/32px small-scale tests come from the
+  supplied NIAN design board.
+- The 180px digital and 35mm print minimums are recommended production
+  thresholds for the horizontal lockup; the board does not specify a
+  minimum size for the horizontal lockup itself.

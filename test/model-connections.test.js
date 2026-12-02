@@ -6,6 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { createApi, setup } from './helpers.js';
 import { activeRuntime, activateConnection, prepareConnection, publicConnections, readConnections, removeConnection, saveConnection } from '../server/llm/connections.js';
+import { PROVIDERS } from '../server/llm/providers.js';
 import { createSwitchableLlm } from '../server/llm/index.js';
 import { createSubscriptionLlm } from '../server/llm/subscription-cli.js';
 import { loadConfig } from '../server/config.js';
@@ -227,4 +228,57 @@ test('两个订阅适配器只使用服务端命令与允许的环境变量', as
     assert.deepEqual((await adapter.json({ step: 'test', system: '', user: '', schema })).data, { ok: true });
     assert.deepEqual(calls, provider === 'codex' ? ['login', 'exec'] : ['auth', '-p']);
   }
+});
+
+test('旧版迁移连接（legacy）支持直接测试、保留原密钥编辑以及暂停后删除', (t) => {
+  const { config } = isolated(t);
+  fs.mkdirSync(path.join(config.root, '.secrets'));
+  fs.writeFileSync(path.join(config.root, '.secrets', 'llm.json'), JSON.stringify({
+    provider: 'openai',
+    baseUrl: 'https://api.deepseek.com/v1',
+    apiKey: 'legacy-secret-key',
+    translateModel: 'deepseek-v4-pro',
+    siftModel: 'deepseek-flash',
+  }));
+  const tested = prepareConnection(config, {
+    id: 'legacy',
+    name: '原有模型连接',
+    mode: 'byok',
+    providerId: 'deepseek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    translateModel: 'deepseek-v4-pro',
+    siftModel: 'deepseek-flash',
+  });
+  assert.equal(tested.apiKey, 'legacy-secret-key');
+  saveConnection(config, {
+    id: 'legacy',
+    name: '改名后的原有连接',
+    mode: 'byok',
+    providerId: 'deepseek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    translateModel: 'deepseek-v4-pro',
+    siftModel: 'deepseek-flash',
+  });
+  assert.equal(readConnections(config).connections[0].name, '改名后的原有连接');
+  assert.equal(activeRuntime(config).apiKey, 'legacy-secret-key');
+  activateConnection(config, null);
+  removeConnection(config, 'legacy');
+  assert.equal(readConnections(config).connections.length, 0);
+});
+
+test('服务商目录为明确服务商提供常用模型列表，旧迁移默认名称不含“原有模型连接”', (t) => {
+  for (const p of PROVIDERS) {
+    assert.ok(Array.isArray(p.models), p.id);
+    if (p.id !== 'custom') assert.ok(p.models.length > 0, p.id);
+  }
+  const { config } = isolated(t);
+  fs.mkdirSync(path.join(config.root, '.secrets'));
+  fs.writeFileSync(path.join(config.root, '.secrets', 'llm.json'), JSON.stringify({
+    provider: 'openai',
+    baseUrl: 'https://api.deepseek.com/v1',
+    apiKey: 'k',
+    translateModel: 'deepseek-chat',
+  }));
+  const pub = publicConnections(config);
+  assert.equal(pub.connections[0].name, 'DeepSeek · 默认连接');
 });

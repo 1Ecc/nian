@@ -202,3 +202,27 @@ test('投喂的 DNS 检查拒绝内网解析并把检查过的地址直接交给
   assert.equal(await resolve(false), addresses[0]);
   assert.deepEqual(await resolve(true), [{ address: addresses[0], family: 4 }]);
 });
+
+test('单源连通测试可清除异常状态、记录失败并拒绝 X 账号测试', async () => {
+  const { db, config, llm } = await radar();
+  let shouldFail = true;
+  const api = createApi({
+    db, config, llm, now,
+    ctx: { fetchImpl: async () => shouldFail ? Promise.reject(new Error('network down')) : new Response('<rss><item><guid>1</guid><title>Test</title></item></rss>') },
+  });
+  await api('POST', '/api/sources', {}, { text: 'https://news.example.org/rss.xml' });
+  await api('POST', '/api/sources', {}, { text: '@karpathy' });
+  const list = (await api('GET', '/api/state')).sources;
+  const rss = list.find(s => s.kind === 'rss' && !s.builtin);
+  const xSrc = list.find(s => s.kind === 'x-account');
+  await assert.rejects(api('POST', `/api/sources/${xSrc.id}/test`, {}), { status: 409 });
+  const failRes = await api('POST', `/api/sources/${rss.id}/test`, {});
+  assert.equal(failRes.ok, false);
+  assert.match(failRes.error, /network down/);
+  assert.match(failRes.state.sources.find(s => s.id === rss.id).error, /network down/);
+  shouldFail = false;
+  const okRes = await api('POST', `/api/sources/${rss.id}/test`, {});
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.count, 1);
+  assert.equal(okRes.state.sources.find(s => s.id === rss.id).error, null);
+});
