@@ -127,15 +127,28 @@ test('公网读取允许三次跳转，逐字节限制页面和 RSS 响应体', 
   assert.equal((await read(async () => new Response(new Uint8Array(MAX)))).length, MAX);
 });
 
-test('网站图标与 /favicon.ico 均返回新版「念」SVG 图标', async t => {
+test('网站图标与品牌静态资源均返回新版 NIAN 资源', async t => {
   const context = fixture(t);
   const server = createServer(context);
   const fav = await requestInProcess(server, '/favicon.ico', { method: 'GET' });
   assert.equal(fav.status, 200);
   assert.equal(fav.headers.get('content-type'), 'image/svg+xml');
   const body = await fav.text();
-  assert.match(body, /念/);
+  assert.match(body, /NIAN favicon/);
+  assert.match(body, /#E5B65A/);
+  assert.match(body, /viewBox="0 0 48 48"/);
   assert.doesNotMatch(body, /拍/);
+
+  for (const [route, type] of [
+    ['/brand/nian-horizontal-lockup-light.svg', 'image/svg+xml'],
+    ['/brand/nian-horizontal-lockup-dark.svg', 'image/svg+xml'],
+    ['/icon-192.png', 'image/png'],
+    ['/manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
+  ]) {
+    const res = await requestInProcess(server, route, { method: 'GET' });
+    assert.equal(res.status, 200, route);
+    assert.equal(res.headers.get('content-type'), type, route);
+  }
 });
 
 test('本机回环兼容 VPN Fake-IP（198.18.0.0/15），远程模式严格拒绝，私网地址一律拦截', async t => {

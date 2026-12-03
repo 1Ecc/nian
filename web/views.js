@@ -1907,14 +1907,9 @@ export function renderAuthView(auth) {
   return `
     <section class="auth-card" aria-label="${esc(title)}" aria-busy="${busy}">
       <div class="auth-brand-row">
-        <span class="brand-mark" aria-hidden="true">
-          <span class="brand-dot"></span>
-          <span class="brand-char">念</span>
-        </span>
-        <div>
-          <div class="auth-brand-name">Nian</div>
-          <div class="auth-brand-tag">每天只为你留最值得拍板的决定</div>
-        </div>
+        <img class="brand-lockup auth-brand-lockup brand-img-light" src="brand/nian-horizontal-lockup-light.svg" alt="Nian" width="131" height="34">
+        <img class="brand-lockup auth-brand-lockup brand-img-dark" src="brand/nian-horizontal-lockup-dark.svg" alt="Nian" width="131" height="34">
+        <div class="auth-brand-tag">每天只为你留最值得拍板的决定</div>
       </div>
 
       <div class="auth-head">

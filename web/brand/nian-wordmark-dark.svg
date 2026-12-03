@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1134" height="396"
+     viewBox="-12 -12 378 132" role="img" aria-labelledby="title desc">
+  <title id="title">NIAN Wordmark — Dark</title>
+  <desc id="desc">NIAN custom outlined wordmark, with a floating amber dot above the i.</desc>
+  <path d="M0 108 V12 Q0 8 4 8 H15 Q18 8 20 11 L68 79 V12 Q68 8 72 8 H84 Q88 8 88 12 V104 Q88 108 84 108 H73 Q70 108 68 105 L20 37 V104 Q20 108 16 108 H4 Q0 108 0 104 Z" transform="translate(0 0)" fill="#F7F7F5"/>  <path d="M0 17 H18 V104 Q18 108 14 108 H4 Q0 108 0 104 Z" transform="translate(108 0)" fill="#F7F7F5"/>  <path d="M0 58 C0 29 19 8 46 8 C65 8 80 18 88 34 V108 H70 V98 C62 104 52 108 39 108 C16 108 0 89 0 64 Z M18 59 C18 40 29 26 46 26 C63 26 70 39 70 56 V68 C70 83 60 92 45 92 C28 92 18 80 18 63 Z" transform="matrix(1 0 0 0.91 152 9.72)" fill="#F7F7F5" fill-rule="evenodd"/>  <path d="M0 108 V12 Q0 8 4 8 H14 Q18 8 18 12 V23 C28 12 40 8 54 8 C78 8 92 25 92 50 V104 Q92 108 88 108 H78 Q74 108 74 104 V52 C74 35 67 26 53 26 C37 26 18 40 18 58 V108 Z" transform="matrix(1 0 0 0.91 262 9.72)" fill="#F7F7F5"/>  <circle cx="117" cy="2" r="7" fill="#E5B65A"/>
+</svg>

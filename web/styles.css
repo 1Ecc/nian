@@ -48,41 +48,24 @@ button { cursor: pointer; }
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
   text-decoration: none;
+  line-height: 0;
 }
 
-.brand-mark {
-  position: relative;
-  width: 30px;
+.brand-lockup {
+  display: block;
   height: 30px;
-  border-radius: 10px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  display: grid;
-  place-items: center;
-  box-shadow: var(--shadow-card);
+  width: auto;
+  user-select: none;
 }
 
-.brand-dot {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
+.brand.compact .brand-lockup {
+  height: 24px;
 }
 
-.brand-char {
-  font-weight: 700;
-  font-size: 14px;
-  letter-spacing: -0.02em;
-}
-
-.brand-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
-.brand-name { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; white-space: nowrap; }
-.brand-sub { font-size: 12px; color: var(--ink-3); font-family: var(--font-mono); white-space: nowrap; }
+.brand-img-dark { display: none; }
+html[data-theme="dark"] .brand-img-light { display: none; }
+html[data-theme="dark"] .brand-img-dark { display: block; }
 
 .proto-tag {
   font-size: 12px;
@@ -3895,18 +3878,17 @@ body.is-auth-screen .stage {
 }
 .auth-brand-row {
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
 }
-.auth-brand-name {
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 1.2;
+.auth-brand-lockup {
+  height: 34px;
+  width: auto;
 }
 .auth-brand-tag {
   font-size: 12px;
   color: var(--ink-3);
-  margin-top: 2px;
 }
 .auth-head {
   display: grid;

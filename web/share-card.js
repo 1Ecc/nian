@@ -118,9 +118,21 @@ function drawPosterFooter(ctx, w, h, pad, pal) {
   ctx.lineTo(w - pad, h - 62);
   ctx.stroke();
 
+  const markScale = 20 / 48;
+  ctx.save();
+  ctx.translate(pad, h - 50);
+  ctx.scale(markScale, markScale);
+  ctx.fillStyle = pal.ink;
+  ctx.fill(new Path2D('M6 36 V24 A18 18 0 0 1 42 24 V36 H34 V24 A10 10 0 0 0 14 24 V36 Z'));
+  ctx.fillStyle = '#E5B65A';
+  ctx.beginPath();
+  ctx.arc(24, 32, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
   ctx.fillStyle = pal.ink3;
   ctx.font = '400 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText('小念 Nian · 接住你心里一闪而过的念头，平时替你养着，时机到了叫醒你', pad, h - 35);
+  ctx.fillText('小念 Nian · 接住你心里一闪而过的念头，平时替你养着，时机到了叫醒你', pad + 26, h - 35);
 }
 
 export function renderShareCardDataUrl({ kind = 'plan', data, isDark = false }) {
