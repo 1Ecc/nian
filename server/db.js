@@ -183,6 +183,7 @@ CREATE TABLE IF NOT EXISTS feedback_events (
 `;
 
 const additions = {
+  sources: { last_error_at: 'TEXT', consecutive_failures: 'INTEGER NOT NULL DEFAULT 0' },
   items: { source_id: "TEXT NOT NULL DEFAULT ''", url: "TEXT NOT NULL DEFAULT ''",
     title: "TEXT NOT NULL DEFAULT ''", summary: "TEXT NOT NULL DEFAULT ''", author: "TEXT NOT NULL DEFAULT ''",
     published_at: 'TEXT', fetched_at: "TEXT NOT NULL DEFAULT ''", score: 'REAL',

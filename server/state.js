@@ -1,7 +1,7 @@
 // 给前端的数据：一次取全“今日、跟进、信号、我”四页要用的东西；信号页的明细另有接口按需取。
 import { visibleItems, visibleSources } from './visibility.js';
 import { channels, safePushError } from './push.js';
-import { getProfile, profileReady } from './profile.js';
+import { getProfile, profileMissing, profileReady } from './profile.js';
 import { dayOf, daysBetween, shiftDay } from './util.js';
 import { getSettings } from './settings.js';
 import { sourceWebsite } from './pipeline/sources.js';
@@ -83,7 +83,7 @@ export function buildState({ db, config, llm, day }) {
     ORDER BY s.builtin DESC, s.created_at`, weekFrom, day, weekFrom, day).map(s => ({
       id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin), runnable: s.kind !== 'x-account',
       scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
-      lastOkAt: s.last_ok_at, error: s.last_error,
+      lastSuccessAt: s.last_ok_at, lastErrorAt: s.last_error_at, consecutiveFailures: s.consecutive_failures || 0, error: s.last_error,
       websiteUrl: sourceWebsite(s, JSON.parse(s.config)),
     }));
 
@@ -115,6 +115,7 @@ export function buildState({ db, config, llm, day }) {
     llm: { provider: llm.name, live: llm.live },
     profile,
     profileReady: profileReady(profile),
+    profileMissing: profileMissing(profile),
     run: runRow ? { stage: runRow.stage, note: runRow.note, error: runRow.error, scanned: stats.scanned || 0, startedAt: runRow.started_at, finishedAt: runRow.finished_at } : null,
     cards,
     backlog,

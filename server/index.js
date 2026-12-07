@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAuth, isPublicAuth, resolveSession } from './auth.js';
+import { clientIp, createAuth, isPublicAuth, resolveSession } from './auth.js';
 import { createDeviceModels } from './device-models.js';
-import { createApi } from './api.js';
+import { createApi, RAW_RESPONSE } from './api.js';
 import { loadConfig, requestHost, requestProtocol } from './config.js';
 import { openDb } from './db.js';
 import { UserError } from './follow.js';
@@ -14,11 +14,12 @@ import { seedSources } from './pipeline/run.js';
 import { startScheduler } from './scheduler.js';
 
 const TYPES = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.png': 'image/png', '.ico': 'image/x-icon',
 };
 const MAX_BODY = 64 * 1024;
+const MAX_OPML_BODY = 600 * 1024; // OPML 正文上限 512KB，加上 JSON 转义的余量
 const authProofAssets = new Set(['pow.js', 'helpers.js', 'types.js', 'algorithms/web/pbkdf2.js']);
 const authProofAssetRoot = path.dirname(fileURLToPath(import.meta.resolve('altcha-lib')));
 const authProofAssetPrefix = '/assets/auth-proof/';
@@ -85,7 +86,7 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
       }
       const method = req.method === 'HEAD' ? 'GET' : req.method;
       const readOnly = method === 'GET';
-      const deviceAction = method === 'POST' && url.pathname.match(/^\/api\/model-device\/(pair|poll|result)$/)?.[1];
+      const deviceAction = method === 'POST' && url.pathname.match(/^\/api\/model-device\/(authorize|token|poll|result)$/)?.[1];
       const publicRoute = deviceAction || isPublicAuth(req.method, url.pathname);
       const adminRoute = url.pathname.startsWith('/api/admin/');
       let session = resolveSession(db, config, requestContext, { touch: readOnly });
@@ -105,17 +106,29 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
         }
         if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') return send(415, { error: '只接受 JSON' });
       }
-      const body = readOnly ? {} : await readBody(req, deviceAction === 'result' ? 512 * 1024 : MAX_BODY);
+      const body = readOnly ? {} : await readBody(req, deviceAction === 'result' ? 512 * 1024 : method === 'POST' && url.pathname === '/api/sources/import-opml' ? MAX_OPML_BODY : MAX_BODY);
       // 等待请求体期间，会话可能已被改密、停用或退出。
       if (!readOnly && session) session = resolveSession(db, config, requestContext);
       if (!publicRoute && !session) return send(401, { error: '请先登录' });
       if (adminRoute && session.user.role !== 'owner') return send(403, { error: '仅管理员可执行此操作' });
-      if (deviceAction) return send(200, config.deviceModels.handle(deviceAction, req.headers, body));
+      if (deviceAction) {
+        // 授权链接指向本站的公开地址；仅回环监听时直接沿用请求来源。
+        const from = `${requestProtocol(req, config)}://${requestHost(req, config)}`;
+        const own = URL.canParse(from) && new URL(from).origin;
+        const origin = own && (publicOrigins.has(own) || !config.allowRemote) ? own : [...publicOrigins][0] ?? own;
+        return send(200, config.deviceModels.handle(deviceAction, req.headers, body, { ip: clientIp(req, config), origin }));
+      }
       Object.assign(requestContext, session);
       if (adminRoute || url.pathname.startsWith('/api/auth/')) {
         return send(200, await auth(method, url.pathname, body, requestContext));
       }
-      return send(200, await api(method, url.pathname, Object.fromEntries(url.searchParams), body, requestContext));
+      const out = await api(method, url.pathname, Object.fromEntries(url.searchParams), body, requestContext);
+      if (out?.[RAW_RESPONSE]) {
+        res.writeHead(200, { 'Content-Type': out.type, 'Content-Disposition': `attachment; filename="${out.filename}"`, 'Cache-Control': 'no-store',
+          ...(cookies && { 'Set-Cookie': cookies }) });
+        return res.end(out.body);
+      }
+      return send(200, out);
     } catch (err) {
       if (err instanceof UserError) return send(err.status, { error: err.message });
       log(`接口出错 ${req.method} ${url.pathname}：${err.stack || err.message}`);

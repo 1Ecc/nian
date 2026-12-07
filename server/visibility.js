@@ -1,5 +1,5 @@
 // 公共池只提供原始内容。筛选、捞回和去向始终由当前账号的状态覆盖。
-export const visibleSources = `(SELECT s.id,s.kind,s.name,s.descr,s.config,s.builtin,s.last_ok_at,s.last_error,s.created_at,
+export const visibleSources = `(SELECT s.id,s.kind,s.name,s.descr,s.config,s.builtin,s.last_ok_at,s.last_error,s.last_error_at,s.consecutive_failures,s.created_at,
     s.owner_user_id, COALESCE(p.enabled,s.enabled) AS enabled
   FROM sources s LEFT JOIN user_source_prefs p ON p.source_id=s.id AND p.user_id=$user
   WHERE s.owner_user_id IS NULL OR s.owner_user_id=$user)`;

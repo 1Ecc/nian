@@ -8,14 +8,14 @@ export function createPublicModelFetch({ allowFakeIp = false } = {}) {
   return async function fetchPublicModel(input, init) {
     const request = new Request(input, init);
     const url = new URL(request.url);
-    if (url.protocol !== 'https:' || !isPublicHttpUrl(url.href) || request.method !== 'POST') {
+    if (url.protocol !== 'https:' || !isPublicHttpUrl(url.href) || !['POST', 'GET'].includes(request.method)) {
       throw new Error('模型接口须使用公网 HTTPS 地址');
     }
-    const body = Buffer.from(await request.arrayBuffer());
+    const body = request.method === 'GET' ? Buffer.alloc(0) : Buffer.from(await request.arrayBuffer());
     return new Promise((resolve, reject) => {
       const req = https.request(url, {
         method: 'POST', lookup, agent: false, signal: request.signal,
-        headers: { ...Object.fromEntries(request.headers), 'Content-Length': body.length, 'Accept-Encoding': 'identity' },
+        headers: { ...Object.fromEntries(request.headers), ...(body.length ? { 'Content-Length': body.length } : {}), 'Accept-Encoding': 'identity' },
       }, res => {
         if (res.statusCode >= 300 && res.statusCode < 400) {
           res.destroy();
@@ -36,7 +36,7 @@ export function createPublicModelFetch({ allowFakeIp = false } = {}) {
         });
       });
       req.on('error', reject);
-      req.end(body);
+      req.end(body.length ? body : undefined);
     });
   };
 }

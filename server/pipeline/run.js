@@ -8,6 +8,7 @@ import { clip, isPublicHttpUrl, nowIso, stripHtml } from '../util.js';
 import { profileReady, getProfile } from '../profile.js';
 import { DEFAULT_SOURCES, SOURCE_KINDS } from './sources.js';
 import { fetchPublicText } from './drop-page.js';
+import { recordSourceFailure, recordSourceSuccess } from './source-health.js';
 import { siftDay } from './sift.js';
 import { translateDay } from './translate.js';
 
@@ -55,7 +56,7 @@ async function fetchSources({ db, day, sinceIso, ctx, sources }) {
     if (result.status === 'rejected') {
       const msg = clip(result.reason?.message || String(result.reason), 160);
       bySource[s.id] = { fetched: 0, fresh: 0, error: msg };
-      db.run('UPDATE sources SET last_error=? WHERE id=? AND owner_user_id IS ?', msg, s.id, s.owner_user_id);
+      recordSourceFailure(db, s, msg);
       return;
     }
     let fresh = 0;
@@ -64,7 +65,7 @@ async function fetchSources({ db, day, sinceIso, ctx, sources }) {
       for (const it of result.value) {
         if (it.title && it.extId) fresh += insertItem(db, day, s.id, it, s.owner_user_id);
       }
-      db.run('UPDATE sources SET last_ok_at=?,last_error=NULL WHERE id=? AND owner_user_id IS ?', nowIso(), s.id, s.owner_user_id);
+      recordSourceSuccess(db, s);
     });
     bySource[s.id] = { fetched: result.value.length, fresh };
   });

@@ -170,8 +170,36 @@ export function parseFeed(xml) {
   }).filter((it) => it.title && it.extId);
 }
 
+// ---------- RSSHub：把没有订阅源的站点（GitHub Trending、X、公众号…）生成成 RSS ----------
+// 来源里只存 RSSHub 路由（如 /github/trending/daily/any），实际地址在抓取时按当前 RSSHUB_BASE 拼出，
+// 换实例（NIAN_RSSHUB_BASE）后已添加的源自动跟着走。
+export const DEFAULT_RSSHUB_BASE = 'https://rsshub.app';
+
+export function rsshubBase(env = process.env) {
+  return String(env.NIAN_RSSHUB_BASE || DEFAULT_RSSHUB_BASE).trim().replace(/\/+$/, '');
+}
+
+/** 认出 `rsshub://github/trending/daily/any` 或以 / 开头的路由，返回规范路由；不是则返回 null。 */
+export function parseRsshubRoute(text) {
+  const t = String(text).trim();
+  const route = /^rsshub:\/\//i.test(t) ? `/${t.slice(9).replace(/^\/+/, '')}` : /^\/(?!\/)/.test(t) ? t : null;
+  if (route === null) return null;
+  if (route.length < 2 || route.length > 200 || /\s|\.\.|[<>"\\]/.test(route) || !/^\/[\w\-.~%!$&'()*+,;=:@/?#]+$/.test(route)) {
+    throw new UserError('RSSHub 路由格式不对，例如 rsshub://github/trending/daily/any');
+  }
+  return route;
+}
+
+export function rsshubUrl(route, base = rsshubBase()) {
+  return `${base}${route}`;
+}
+
+function feedUrl(config) {
+  return config.rsshub ? rsshubUrl(config.rsshub) : config.url;
+}
+
 async function fetchRss(source, ctx) {
-  const xml = await fetchPublicText(source.config.url, { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp) });
+  const xml = await fetchPublicText(feedUrl(source.config), { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp) });
   const since = Date.parse(ctx.sinceIso);
   return parseFeed(xml)
     .filter((it) => !it.publishedAt || Date.parse(it.publishedAt) >= since)
@@ -205,7 +233,11 @@ const sourceHomepages = {
   github: 'https://github.com/trending',
 };
 
+/** 订阅源的实际抓取地址（RSSHub 源按当前 base 展开）。 */
+export const sourceFeedUrl = feedUrl;
+
 export function sourceWebsite(source, config) {
+  if (source.kind === 'rss' && (config?.rsshub || config?.htmlUrl)) return evidenceUrl(config.htmlUrl);
   if (source.kind === 'rss') return source.builtin && source.id === 'ph' ? 'https://www.producthunt.com/' : evidenceUrl(config?.url);
   if (source.kind === 'x-account') {
     const handle = config?.handle;
@@ -229,6 +261,11 @@ export const DEFAULT_SOURCES = [
  */
 export function sourceFromText(text) {
   const t = text.trim();
+  const route = parseRsshubRoute(t);
+  if (route) {
+    if (!isPublicHttpUrl(rsshubUrl(route))) throw new UserError('RSSHub 实例地址（NIAN_RSSHUB_BASE）必须是公开的 HTTP 或 HTTPS 地址');
+    return { kind: 'rss', name: clip(`RSSHub ${route}`, 60), descr: '通过 RSSHub 生成的订阅', config: { url: rsshubUrl(route), rsshub: route }, enabled: 1 };
+  }
   const urlInput = /^(?:[a-z][\w+.-]*:\/\/|https?:|javascript:|data:|file:|\/\/)/i.test(t);
   if (urlInput && (!/^https?:\/\//i.test(t) || !isPublicHttpUrl(t))) throw new UserError('请使用公开且不含凭据的 HTTP 或 HTTPS 链接');
   const handle = t.match(/^(?:https?:\/\/(?:www\.)?(?:x|twitter)\.com\/)?@?([A-Za-z0-9_]{2,15})\/?$/);

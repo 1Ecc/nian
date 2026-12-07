@@ -13,7 +13,8 @@
     "daily": "node server/cli.js daily",
     "status": "node server/cli.js status",
     "check:docs": "node scripts/check-docs.mjs",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test \"test/*.test.js\"",
+    "catalog:sync": "node scripts/sync-model-catalog.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

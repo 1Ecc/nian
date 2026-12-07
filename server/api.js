@@ -3,16 +3,20 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as follow from './follow.js';
 import { UserError } from './follow.js';
+import { clientIp } from './auth.js';
 import { createLlm, LlmError, LlmPending } from './llm/index.js';
 import { publicSettings, saveSettings } from './llm/settings.js';
 import { activateConnection, hasConnectionsFile, prepareConnection, publicConnections, removeConnection, saveConnection } from './llm/connections.js';
+import { listProviderModels } from './llm/model-list.js';
 import { userContext, userModels } from './user-context.js';
 import { visibleSources } from './visibility.js';
 import { z } from 'zod';
 import { getProfile, saveProfile, cleanProfile } from './profile.js';
 import { runDailyForUser } from './pipeline/run.js';
 import { ProfileDraft } from './pipeline/schemas.js';
-import { SOURCE_KINDS, sourceFromText } from './pipeline/sources.js';
+import { SOURCE_KINDS, sourceFeedUrl, sourceFromText, sourceWebsite } from './pipeline/sources.js';
+import { recordSourceFailure, recordSourceSuccess } from './pipeline/source-health.js';
+import { buildOpml, parseOpml } from './opml.js';
 import { buildMorning, channels, PUSH_TITLE, sendAll } from './push.js';
 import { buildState } from './state.js';
 import { exportData, getSettings, saveSettings as saveAppSettings } from './settings.js';
@@ -25,19 +29,25 @@ import { clip, dayOf, isPublicHttpUrl, nowIso, shiftDay } from './util.js';
 
 const DRAFT_PROMPT = fs.readFileSync(new URL('./pipeline/prompts/profile-draft.md', import.meta.url), 'utf8');
 
+/** 路由返回它，表示整个响应不是 JSON（如文件下载）：{ type, filename, body }。 */
+export const RAW_RESPONSE = Symbol('raw-response');
+const MAX_OPML_IMPORT = 100;
+const feedKey = (url) => String(url).trim().toLowerCase().replace(/\/+$/, '');
+
 function pathParam(value) {
   try { return decodeURIComponent(value); } catch { throw new UserError('路径参数无效'); }
 }
 
 export function createApi({ db, config, llm, ctx = {}, now = () => new Date() }) {
   const base = { db, config, llm: userModels(config, llm, ctx.llmDeps) };
-  return async (method, pathname, query, body, { user } = {}) => {
+  return async (method, pathname, query, body, { user, req } = {}) => {
     if (!user) throw new UserError('请先登录', 401);
-    return userApi({ ...userContext(base, user), ctx, now })(method, pathname, query, body);
+    const ip = req ? clientIp(req, config) : '';
+    return userApi({ ...userContext(base, user), ctx, now, ip })(method, pathname, query, body);
   };
 }
 
-function userApi({ db, config, llm, ctx, now, user }) {
+function userApi({ db, config, llm, ctx, now, user, ip }) {
   const today = () => dayOf(now(), config.tz);
   const state = () => buildState({ db, config, llm, day: today() });
 
@@ -67,7 +77,9 @@ function userApi({ db, config, llm, ctx, now, user }) {
   const routes = [
     ['GET', /^\/api\/state$/, () => state()],
     ['GET', /^\/api\/model-devices$/, () => ({ devices: config.deviceModels.list(user.id) })],
-    ['POST', /^\/api\/model-devices\/pair$/, () => config.deviceModels.issue(user.id)],
+    // 设备授权：电脑终端显示短码，本人在网页上查看并允许或拒绝。
+    ['POST', /^\/api\/model-devices\/authorize\/(lookup|approve|deny)$/, ([action], body) =>
+      config.deviceModels.review(action, user.id, ip, body.userCode)],
     ['DELETE', /^\/api\/model-devices\/([\w-]+)$/, ([id]) => config.deviceModels.revoke(user.id, id)],
     ['GET', /^\/api\/settings$/, () => getSettings(db, config)],
     ['PUT', /^\/api\/settings$/, (_m, body) => {
@@ -153,6 +165,43 @@ function userApi({ db, config, llm, ctx, now, user }) {
       );
       return state();
     }],
+    ['GET', /^\/api\/sources\/export\.opml$/, () => {
+      const feeds = db.all(`SELECT * FROM ${visibleSources} WHERE kind='rss' ORDER BY builtin DESC, created_at`).map((s) => {
+        const cfg = JSON.parse(s.config);
+        return { title: s.name, xmlUrl: sourceFeedUrl(cfg), htmlUrl: sourceWebsite(s, cfg) };
+      });
+      return { [RAW_RESPONSE]: true, type: 'text/x-opml; charset=utf-8', filename: `nian-sources-${today()}.opml`, body: buildOpml(feeds, { now: now() }) };
+    }],
+    ['POST', /^\/api\/sources\/import-opml$/, (_m, body) => {
+      const found = parseOpml(body.opml);
+      if (!found.length) throw new UserError('文件里没有找到订阅源');
+      const known = new Set(db.all(`SELECT config FROM ${visibleSources} WHERE kind='rss'`).map((r) => feedKey(sourceFeedUrl(JSON.parse(r.config)))));
+      let added = 0;
+      let skipped = 0;
+      const invalid = [];
+      db.tx(() => {
+        for (const f of found.slice(0, MAX_OPML_IMPORT)) {
+          let s;
+          try {
+            s = sourceFromText(clip(f.xmlUrl, 300));
+            if (s.kind !== 'rss') throw new UserError('不是订阅地址');
+            if (f.htmlUrl && isPublicHttpUrl(f.htmlUrl)) s.config.htmlUrl = f.htmlUrl;
+          } catch (err) {
+            invalid.push({ url: clip(f.xmlUrl, 200), reason: err instanceof UserError ? err.message : '无法识别' });
+            continue;
+          }
+          const key = feedKey(sourceFeedUrl(s.config));
+          if (known.has(key)) { skipped += 1; continue; }
+          known.add(key);
+          db.run(
+            'INSERT INTO sources (id, kind, name, descr, config, enabled, builtin, created_at, owner_user_id) VALUES (?, ?, ?, ?, ?, 1, 0, ?, $user)',
+            `u-${crypto.randomUUID()}`, s.kind, clip(f.title, 60) || s.name, '从 OPML 导入的订阅', JSON.stringify(s.config), nowIso(),
+          );
+          added += 1;
+        }
+      });
+      return { added, skipped, invalid, overLimit: Math.max(0, found.length - MAX_OPML_IMPORT), state: state() };
+    }],
     ['POST', /^\/api\/sources\/([\w-]+)\/toggle$/, ([id]) => {
       db.tx(() => {
         const s = db.get(`SELECT kind, enabled, owner_user_id FROM ${visibleSources} WHERE id = ?`, id);
@@ -180,7 +229,7 @@ function userApi({ db, config, llm, ctx, now, user }) {
           },
         );
         db.tx(() => {
-          db.run('UPDATE sources SET last_ok_at=?, last_error=NULL WHERE id=? AND owner_user_id IS ?', nowIso(), s.id, s.owner_user_id);
+          recordSourceSuccess(db, s);
           if (s.owner_user_id === null) {
             const system = db.systemDb();
             const sharedKey = `shared:${today()}`;
@@ -194,7 +243,7 @@ function userApi({ db, config, llm, ctx, now, user }) {
         return { ok: true, count: items.length, ms: Date.now() - started, state: state() };
       } catch (err) {
         const msg = clip(err?.message || String(err), 160);
-        db.run('UPDATE sources SET last_error=? WHERE id=? AND owner_user_id IS ?', msg, s.id, s.owner_user_id);
+        recordSourceFailure(db, s, msg);
         return { ok: false, error: msg, ms: Date.now() - started, state: state() };
       }
     }],
@@ -244,6 +293,8 @@ function userApi({ db, config, llm, ctx, now, user }) {
       removeConnection(config, id);
       return publicConnections(config);
     })],
+    // 拉取服务商的可用模型：草稿 {providerId, baseUrl, apiKey} 或 {connectionId}；永不返回密钥。
+    ['POST', /^\/api\/model-config\/models$/, (_m, body) => listProviderModels(config, body, { fetchImpl: ctx.llmDeps?.fetchImpl })],
     ['POST', /^\/api\/model-config\/test$/, async (_m, body) => {
       const runtime = modelAction(() => prepareConnection(config, body));
       const candidate = createLlm({ ...config, llm: runtime }, ctx.llmDeps || {});

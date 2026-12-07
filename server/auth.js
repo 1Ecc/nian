@@ -60,7 +60,7 @@ const publicUser = row => ({ id: row.id, username: row.username, displayName: ro
 const account = row => ({ ...publicUser(row), createdAt: row.created_at, lastLoginAt: row.last_login_at });
 const adminUser = row => ({ ...account(row), disabled: Boolean(row.disabled) });
 
-function clientIp(req, config) {
+export function clientIp(req, config) {
   return (config.trustProxy ? req.headers['x-forwarded-for']?.split(',').at(-1)?.trim() : '') || req.socket?.remoteAddress || '';
 }
 
@@ -233,17 +233,16 @@ export function grantAdmin(db, accountName) {
 export const isPublicAuth = (method, pathname) => method === 'GET' && pathname === '/api/auth/status'
   || method === 'POST' && ['/api/auth/login', '/api/auth/register', '/api/auth/logout', '/api/auth/challenge'].includes(pathname);
 
-export function createAuth({ db, config }) {
-  finishLegacySecrets(db, config);
+/** 15 分钟滑动窗口的失败计数：check 超限即抛 429，fail 记一次并返回是否已到上限。 */
+export function createFailureLimiter() {
   const failures = new Map();
-  const authProof = config.requireAuthProof ? createAuthProof() : null;
   let sweepAt = 0;
   const clearExpired = (now) => {
     if (now < sweepAt) return;
     sweepAt = now + WINDOW;
     for (const [key, times] of failures) if (times.at(-1) <= now - WINDOW) failures.delete(key);
   };
-  const checkFailures = (key, now, limit = 5) => {
+  const check = (key, now, limit = 5) => {
     clearExpired(now);
     const times = failures.get(key) ?? [];
     if ((!times.length && failures.size >= 10000) || (times.length >= limit && times.at(-1) > now - WINDOW)) {
@@ -252,10 +251,17 @@ export function createAuth({ db, config }) {
     return times.filter(at => at > now - WINDOW);
   };
   const fail = (key, now, limit = 5) => {
-    const times = [...checkFailures(key, now, limit), now];
+    const times = [...check(key, now, limit), now];
     failures.set(key, times);
     return times.length >= limit;
   };
+  return { check, fail, clear: key => failures.delete(key) };
+}
+
+export function createAuth({ db, config }) {
+  finishLegacySecrets(db, config);
+  const { check: checkFailures, fail, clear: clearFailures } = createFailureLimiter();
+  const authProof = config.requireAuthProof ? createAuthProof() : null;
 
   const users = () => db.all('SELECT * FROM users ORDER BY created_at,id').map(adminUser);
   const byId = id => db.get('SELECT * FROM users WHERE id=?', id);
@@ -314,7 +320,7 @@ export function createAuth({ db, config }) {
         });
         if (login.limited) throw rateLimitError();
         if (!login.row) throw new UserError(authError, 401);
-        failures.delete(key);
+        clearFailures(key);
         login.setSession();
         return { ok: true, user: publicUser(login.row) };
       }
