@@ -12,62 +12,33 @@
 <link rel="icon" href="favicon-16x16.png?v=nian-3" sizes="16x16" type="image/png">
 <link rel="apple-touch-icon" href="icon-192.png?v=nian-3">
 <link rel="stylesheet" href="tokens.css">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/ui.css">
+<link rel="stylesheet" href="styles/chat.css">
+<link rel="stylesheet" href="features/shell/shell.css">
+<link rel="stylesheet" href="features/auth/auth.css">
+<link rel="stylesheet" href="features/today/today.css">
+<link rel="stylesheet" href="features/onboarding/onboarding.css">
+<link rel="stylesheet" href="features/drop/drop.css">
+<link rel="stylesheet" href="features/settings/settings.css">
+<link rel="stylesheet" href="features/follow/follow.css">
+<link rel="stylesheet" href="features/signals/signals.css">
+<link rel="stylesheet" href="features/me/me.css">
+<script type="importmap">
+{
+  "imports": {
+    "preact": "./lib/preact.mjs",
+    "preact/hooks": "./lib/preact-hooks.mjs",
+    "htm": "./lib/htm.mjs",
+    "@preact/signals": "./lib/preact-signals.mjs",
+    "@preact/signals-core": "./lib/signals-core.mjs"
+  }
+}
+</script>
 </head>
-<body class="is-auth-screen">
-<div class="shell" id="shell">
-  <aside class="rail" aria-label="主工作区导航">
-    <div class="rail-top">
-      <a class="brand" href="#/today" aria-label="Nian，回到今日">
-        <img class="brand-lockup brand-img-light" src="brand/nian-horizontal-lockup-light.svg" alt="" width="116" height="30">
-        <img class="brand-lockup brand-img-dark" src="brand/nian-horizontal-lockup-dark.svg" alt="" width="116" height="30">
-        <span class="sr">Nian</span>
-      </a>
-    </div>
-
-    <nav class="nav" id="nav" aria-label="主导航"></nav>
-
-    <div class="rail-foot">
-      <button class="rail-btn primary-soft" type="button" data-action="open-drop">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>
-        <span>丢给小念</span>
-      </button>
-
-      <button class="rail-btn" type="button" data-action="open-settings">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-        <span>设置</span>
-      </button>
-
-      <div id="rail-account"></div>
-    </div>
-  </aside>
-
-  <header class="mobile-top">
-    <a class="brand compact" href="#/today" aria-label="Nian，回到今日">
-      <img class="brand-lockup brand-img-light" src="brand/nian-horizontal-lockup-light.svg" alt="" width="93" height="24">
-      <img class="brand-lockup brand-img-dark" src="brand/nian-horizontal-lockup-dark.svg" alt="" width="93" height="24">
-      <span class="sr">Nian</span>
-    </a>
-    <div class="mobile-top-actions">
-      <button class="icon-pill accent" type="button" data-action="open-drop">+ 丢给小念</button>
-      <button class="icon-pill" type="button" data-action="open-settings" aria-label="设置">设置</button>
-    </div>
-  </header>
-
-  <main class="main">
-    <div class="stage" id="view" tabindex="-1">
-      <p class="muted">正在打开小念…</p>
-    </div>
-  </main>
-
-  <aside class="chat-pane" id="chat-pane" aria-label="和小念聊聊"></aside>
-
-  <nav class="mobile-nav" id="mobile-nav" aria-label="移动端主导航"></nav>
-</div>
-
-<div id="modal-root"></div>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
-
-<script type="module" src="app.js"></script>
+<body>
+<div id="app"><main class="auth-screen"><p class="muted">正在打开小念…</p></main></div>
+<noscript><p class="auth-screen">小念需要启用 JavaScript 才能使用。</p></noscript>
+<script type="module" src="main.js"></script>
 </body>
 </html>

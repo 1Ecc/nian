@@ -1,6 +1,6 @@
+// 与后端通信：请求、错误类型、SSE 流式读取。
 const enc = encodeURIComponent;
 
-let unauthorizedHandler = null;
 const PUBLIC_AUTH_PATHS = new Set([
   '/api/auth/status',
   '/api/auth/challenge',
@@ -8,6 +8,35 @@ const PUBLIC_AUTH_PATHS = new Set([
   '/api/auth/register',
   '/api/auth/logout',
 ]);
+
+/** 后端返回非 2xx。message 是可直接给用户看的人话。 */
+export class ApiError extends Error {
+  constructor(message, { status = 0, data = null, path = '' } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.data = data;
+    this.path = path;
+  }
+}
+
+/** 登录失效（401）。 */
+export class UnauthorizedError extends ApiError {
+  constructor(message, opts) {
+    super(message, { ...opts, status: 401 });
+    this.name = 'UnauthorizedError';
+  }
+}
+
+/** 连不上服务（断网、服务没起）。 */
+export class NetworkError extends ApiError {
+  constructor(message = '连接本机服务失败，请检查网络后重试', opts) {
+    super(message, opts);
+    this.name = 'NetworkError';
+  }
+}
+
+let unauthorizedHandler = null;
 
 export function setUnauthorizedHandler(fn) {
   unauthorizedHandler = typeof fn === 'function' ? fn : null;
@@ -23,41 +52,96 @@ function qs(params = {}) {
   return str ? `?${str}` : '';
 }
 
-export async function api(method, path, body) {
-  const upper = String(method || 'GET').toUpperCase();
-  const isRead = upper === 'GET' || upper === 'HEAD';
-  const init = {
-    method: upper,
-    credentials: 'same-origin',
-    ...(isRead ? {} : {
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body ?? {}),
-    }),
-  };
-  const res = await fetch(path, init);
-  let data = null;
+async function readPayload(res) {
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) {
-    try {
-      data = await res.json();
-    } catch {
-      data = null;
-    }
-  } else {
-    const text = await res.text().catch(() => '');
-    try { data = text ? JSON.parse(text) : null; } catch { data = text ? { error: text } : null; }
+    try { return await res.json(); } catch { return null; }
   }
+  const text = await res.text().catch(() => '');
+  try { return text ? JSON.parse(text) : null; } catch { return text ? { error: text } : null; }
+}
+
+async function fetchTransport(method, path, body) {
+  const isRead = method === 'GET' || method === 'HEAD';
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      ...(isRead ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) }),
+    });
+  } catch {
+    throw new NetworkError(undefined, { path });
+  }
+  const data = await readPayload(res);
   if (!res.ok) {
     const cleanPath = String(path || '').split('?')[0];
-    if (res.status === 401 && !PUBLIC_AUTH_PATHS.has(cleanPath)) {
-      unauthorizedHandler?.(data?.error || '登录已失效，请重新登录');
+    const message = data?.error || `请求失败 (${res.status})`;
+    if (res.status === 401) {
+      if (!PUBLIC_AUTH_PATHS.has(cleanPath)) unauthorizedHandler?.(data?.error || '登录已失效，请重新登录');
+      throw new UnauthorizedError(message, { data, path });
     }
-    const err = new Error(data?.error || `请求失败 (${res.status})`);
-    err.status = res.status;
-    err.data = data;
-    throw err;
+    throw new ApiError(message, { status: res.status, data, path });
   }
   return data;
+}
+
+let transport = fetchTransport;
+
+/** 换掉底层请求（演示模式用内存实现，不连后端）。 */
+export function setTransport(fn) {
+  transport = typeof fn === 'function' ? fn : fetchTransport;
+}
+
+export function api(method, path, body) {
+  return transport(String(method || 'GET').toUpperCase(), path, body);
+}
+
+/**
+ * 读取 text/event-stream，逐条产出 { event, data }（data 尽量解析成 JSON）。
+ * 给「改一改」「我的对话」流式输出预留；后端接口就绪前没有调用方。
+ */
+export async function* streamSSE(path, { method = 'POST', body, signal } = {}) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      signal,
+      headers: { Accept: 'text/event-stream', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    throw new NetworkError(undefined, { path });
+  }
+  if (!res.ok || !res.body) {
+    const data = await readPayload(res);
+    throw new ApiError(data?.error || `请求失败 (${res.status})`, { status: res.status, data, path });
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let cut;
+    while ((cut = buf.search(/\r?\n\r?\n/)) >= 0) {
+      const raw = buf.slice(0, cut);
+      buf = buf.slice(cut).replace(/^\r?\n\r?\n/, '');
+      let event = 'message';
+      const lines = [];
+      for (const line of raw.split(/\r?\n/)) {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) lines.push(line.slice(5).replace(/^ /, ''));
+      }
+      if (!lines.length) continue;
+      const text = lines.join('\n');
+      let data = text;
+      try { data = JSON.parse(text); } catch { /* 纯文本片段 */ }
+      yield { event, data };
+    }
+  }
 }
 
 function stripCliCommand(payload) {
@@ -119,11 +203,14 @@ export const client = {
   activateModelConnection: (id) => api('PUT', '/api/model-config/active', { id }),
   deleteModelConnection: (id) => api('DELETE', `/api/model-config/connections/${enc(id)}`, {}),
   testModelConnection: (payload) => api('POST', '/api/model-config/test', stripCliCommand(payload)),
+  listProviderModels: (payload) => api('POST', '/api/model-config/models', payload),
 
   addSource: (text) => api('POST', '/api/sources', { text }),
   toggleSource: (id) => api('POST', `/api/sources/${enc(id)}/toggle`, {}),
   testSource: (id) => api('POST', `/api/sources/${enc(id)}/test`, {}),
   deleteSource: (id) => api('DELETE', `/api/sources/${enc(id)}`, {}),
+  importOpml: (opml) => api('POST', '/api/sources/import-opml', { opml }),
+  exportOpml: () => api('GET', '/api/sources/export.opml'),
 
   addDrop: (text) => api('POST', '/api/drops', { text }),
   putProfile: (payload) => api('PUT', '/api/profile', payload),
@@ -143,7 +230,7 @@ export const client = {
   revokeAuthSession: (id) => api('DELETE', `/api/auth/sessions/${enc(id)}`, {}),
 
   getModelDevices: () => api('GET', '/api/model-devices'),
-  pairModelDevice: () => api('POST', '/api/model-devices/pair', {}),
+  reviewDeviceAuth: (action, userCode) => api('POST', `/api/model-devices/authorize/${enc(action)}`, { userCode }),
   revokeModelDevice: (id) => api('DELETE', `/api/model-devices/${enc(id)}`, {}),
   getAdminUsers: () => api('GET', '/api/admin/users'),
   setAdminUserStatus: (id, disabled) => api('PUT', `/api/admin/users/${enc(id)}/status`, { disabled: Boolean(disabled) }),

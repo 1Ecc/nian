@@ -1,0 +1,191 @@
+// 全局状态：按板块分片，每片一个 signal。唯一的初始值来源是 createInitialState()。
+// 组件读 slices.x.value（自动订阅），动作用 patch() 浅合并、peek() 读而不订阅。
+import { batch, signal } from '@preact/signals';
+
+/** GET /api/state 的空壳，登录前和切换账号时用。 */
+export function createEmptyServerState() {
+  return {
+    brand: 'nian',
+    bootstrapped: false,
+    day: '',
+    maxCards: 3,
+    llm: { provider: 'none', live: false },
+    profileReady: true,
+    run: null,
+    seenAt: null,
+    finishedAt: null,
+    today: { day: '', scannedCount: 0, qualifiedCount: 0, status: '', emptyNote: '', seenAt: null, finishedAt: null, cards: [], dueTrials: [], backlogCards: [] },
+    follow: { slots: { maxSlots: 1, usedSlots: 0, weeklyBudgetHours: 6, usedWeeklyHours: 0, remainingWeeklyHours: 6 }, trials: [], waits: [], drops: [], stats: { worksCount: 0, decidedCount: 0, filteredNoise: 0, savedHours: 0 }, achievements: [], works: [], records: [] },
+    sources: [],
+    signals: { funnel: { today: {}, week: {} }, shifts: 0, emerging: 0, sources: [], drops: [] },
+    me: { dimensions: [], conditions: { invest: { hoursPerWeek: 6, budgetPerMonth: 300 }, have: [], wont: [], limits: [] }, pendingDiscoveries: [] },
+    settings: { theme: 'light', accent: 'amber', pushTime: '08:00', language: 'zh-CN', pushChannels: { serverchanConfigured: false, serverchanMask: '', wecomConfigured: false, webPushEnabled: false }, pushLogs: [] },
+  };
+}
+
+export function createInitialState() {
+  return {
+    /** 登录态。切换账号时不随 resetSession 清空。 */
+    session: {
+      checked: false,
+      authenticated: false,
+      allowRemote: false,
+      registrationOpen: true,
+      authProofRequired: false,
+      user: null,
+      mode: 'login',
+      error: '',
+      submitting: false,
+      /** 登录前想去的页面，登录后跳回去。 */
+      intendedHash: null,
+    },
+    /** 后端 /api/state 的整份数据。 */
+    server: createEmptyServerState(),
+    /** 外壳：当前路由、「丢给小念」弹窗、全局运行中。 */
+    shell: {
+      route: 'today',
+      dropOpen: false,
+      runningNow: false,
+    },
+    /** 今日卡组。 */
+    today: {
+      /** 当前看第几张（卡组里的下标）。 */
+      todayIndex: 0,
+      /** 「先聊两句」对话栏开着的卡 id。 */
+      todayRefineId: null,
+      busyRefineId: null,
+      /** 卡 id → { messages, draftPatch, round } */
+      refineSessions: {},
+      /** 卡 id → 'how' | 'why' | null */
+      openSections: {},
+      wildSkipped: false,
+      wildForceOpen: false,
+      /** 刚拍板的卡，印章带一次盖章动画。 */
+      freshStampId: null,
+      /** 从信号页跳来要闪一下的卡。 */
+      jumpCardId: null,
+    },
+    /** 首次建档表单。值为 null 的字段在页面上按后端数据给默认值。 */
+    onboarding: {
+      step: 1,
+      dims: null,
+      note: '',
+      hours: null,
+      budget: null,
+      haveText: null,
+      wontText: null,
+      limitsText: null,
+      pushTime: null,
+      submitting: false,
+      /** 用户动过表单后，不再跳到「只差投入时间」的补全页。 */
+      touched: false,
+    },
+    /** 跟进。弹窗状态也在这里，今日页可以直接唤起。 */
+    follow: {
+      followTab: 'trials',
+      waitFilter: 'all',
+      waitQuery: '',
+      recordFilter: 'all',
+      recordQuery: '',
+      recordOnlyReopen: false,
+      albumTab: 'badges',
+      albumPage: 0,
+      /** 详情弹窗：{ kind: 'trial' | 'wait' | 'ledger', id, loading, data } */
+      detail: null,
+      /** 到期验收弹窗：试做 id */
+      dueId: null,
+      /** 开工指令弹窗：{ cardId, kind: 'card' | 'trial', loading, data } */
+      launch: null,
+      launchTab: 'prompt',
+      /** 分享长图弹窗：{ kind: 'work' | 'badge' | 'summary', id } */
+      share: null,
+      badgeId: null,
+      wishOpen: false,
+    },
+    signals: {
+      signalTab: 'shifts',
+      funnelRange: 'today',
+      shiftFilter: 'all',
+      fateFilter: 'all',
+      itemQuery: '',
+      openExcerpts: {},
+      signalsData: { key: '', loading: false, loadingMore: false, items: [], itemsTotal: 0, shifts: [], emerging: [], cards: [], shiftCache: {} },
+      shiftLoading: false,
+      /** 变化 / 预告 / 历史卡详情弹窗：对应条目 id */
+      shiftDialogId: null,
+      emergingDialogId: null,
+      cardPreviewId: null,
+    },
+    /** 我。meChat 是右侧对话栏的会话。 */
+    me: {
+      justLitDimId: null,
+      meChat: null,
+      busyMeChat: false,
+      busySummarize: false,
+      /** 维度详情弹窗：{ dimId, menuOpen, editing } */
+      dimDialog: null,
+      /** 条件编辑弹窗：条件的 key（invest / have / wont / limits） */
+      condDialog: null,
+    },
+    /** 设置弹窗。 */
+    settings: {
+      open: false,
+      tab: 'appearance',
+      modelConfig: null,
+      modelConfigLoading: false,
+      modelDevices: [],
+      /** 添加 / 编辑连接的分步弹窗：{ step, draft, fetch, query, test, testing, saving } */
+      wizard: null,
+      connTestResults: {},
+      testingConnId: null,
+      /** 删除后 5 秒内可撤销的条目：'conn:<id>' / 'device:<id>' / 'notify:<id>' → 显示名 */
+      pendingRemovals: {},
+      /** 电脑授权弹窗（#/devices?code=…）：{ code, status, request, error } */
+      deviceAuth: null,
+      testingSourceId: null,
+      /** 最近一次 OPML 导入的结果：{ added, skipped, invalid, overLimit }；importing 为 true 时在读文件/上传 */
+      sourceImport: null,
+      importingSources: false,
+      account: { loading: false, sessions: [], users: [] },
+    },
+  };
+}
+
+const initial = createInitialState();
+
+/** 每个板块一个 signal。新组件直接读 slices.x.value。 */
+export const slices = Object.fromEntries(Object.entries(initial).map(([k, v]) => [k, signal(v)]));
+
+/** 浅合并更新一个分片（会通知订阅者）。 */
+export function patch(name, partial) {
+  const sig = slices[name];
+  const prev = sig.peek();
+  const next = typeof partial === 'function' ? partial(prev) : partial;
+  sig.value = { ...prev, ...next };
+}
+
+/** 整份替换后端数据。 */
+export function setServerState(next) {
+  slices.server.value = next;
+}
+
+/**
+ * 吃下后端返回的整份 state（有的接口包在 { state } 里）。不是整份 state 的返回值忽略。
+ * 返回是否吃下了。
+ */
+export function applyServerState(payload) {
+  const next = payload?.state || payload;
+  if (!next?.today) return false;
+  setServerState({ ...next, bootstrapped: true, settings: next.settings || createEmptyServerState().settings });
+  return true;
+}
+
+/** 切换账号 / 登录失效：除登录态外，所有分片回到工厂初始值。 */
+export function resetSession() {
+  const fresh = createInitialState();
+  batch(() => {
+    for (const name of Object.keys(fresh)) {
+      if (name !== 'session') slices[name].value = fresh[name];
+    }
+  });
+}

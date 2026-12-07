@@ -234,7 +234,7 @@ test('today 投影按槽位与 rank 排序，完成时间按叫醒卡和主卡�
   assert.equal(s.backlog.length, 1);
   assert.deepEqual(s.cards.map((c) => c.id), [1, 2, 3, 4, 5].map(rank => cardId(rank)));
   assert.deepEqual(s.today.cards.map((c) => [c.shiftId, c.decision]), [3, 5, 2, 4, 1].map((rank) => [shiftId(rank), null]));
-  for (const key of ['day', 'maxCards', 'llm', 'profile', 'profileReady', 'run', 'cards', 'backlog', 'emptyNote', 'seenAt', 'finishedAt',
+  for (const key of ['day', 'maxCards', 'llm', 'profile', 'profileReady', 'profileMissing', 'run', 'cards', 'backlog', 'emptyNote', 'seenAt', 'finishedAt',
     'trying', 'waiting', 'ledger', 'sources', 'funnel', 'drops', 'signals', 'me', 'push']) assert.ok(Object.hasOwn(s, key), key);
 
   const recordDecision = (rank, minutes) => db.run("INSERT INTO decisions (user_id, card_id, verdict, decided_at) VALUES ($user,?, 'pass', ?)",

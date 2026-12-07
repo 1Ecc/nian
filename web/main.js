@@ -1,0 +1,50 @@
+// 唯一入口：演示模式换内存接口 → 挂上 App → 查登录态 → 读工作台数据 → 按地址栏定位页面。
+import { render } from 'preact';
+import { setUnauthorizedHandler } from './core/api.js';
+import { isDemoMode } from './core/demo.js';
+import { html } from './core/html.js';
+import { onHashChange } from './core/router.js';
+import { slices } from './core/store.js';
+import { startThemeSync } from './core/theme.js';
+import { AuthScreen, bootSession, signOut } from './features/auth/index.js';
+import { DropDialog } from './features/drop/index.js';
+import { FollowDialogs } from './features/follow/index.js';
+import { DeviceAuthDialog, SettingsDialog } from './features/settings/index.js';
+import { startRunPolling } from './features/shared/run.js';
+import { Shell, syncRouteFromHash } from './features/shell/index.js';
+import { startTodaySeenSync } from './features/today/index.js';
+import { Toast } from './ui/Toast.js';
+
+function Screen() {
+  const { checked, authenticated } = slices.session.value;
+  if (!checked) return html`<main class="auth-screen" id="main"><p class="muted">正在打开小念…</p></main>`;
+  if (!authenticated) return html`<${AuthScreen} />`;
+  return html`
+    <${Shell} />
+    <${SettingsDialog} />
+    <${FollowDialogs} />
+    <${DropDialog} />
+    <${DeviceAuthDialog} />
+  `;
+}
+
+function App({ demo }) {
+  return html`
+    <${Screen} />
+    <${Toast} />
+    ${demo ? html`<p class="demo-badge" role="note">演示数据 · 不会提交到后端</p>` : null}
+  `;
+}
+
+const demo = isDemoMode();
+if (demo) {
+  const { installDemo } = await import('./dev/demo-api.js');
+  installDemo();
+}
+startThemeSync();
+startRunPolling();
+startTodaySeenSync();
+setUnauthorizedHandler((message) => signOut(message || '登录已失效，请重新登录', true));
+onHashChange(syncRouteFromHash);
+render(html`<${App} demo=${demo} />`, document.getElementById('app'));
+await bootSession();
