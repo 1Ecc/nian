@@ -13,6 +13,7 @@
 | [04-我/](04-我/README.md) | 统一 7 维度、分栏引导对话、我的条件 4 行摘要 | `accepted` | `v2.2` | [prd.md](04-我/prd.md), [design.md](04-我/design.md), [prompt.md](04-我/prompt.md) | [ADR-0001](ADR/0001-decision-driven-personal-agent.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
 | [05-设置与连接/](05-设置与连接/README.md) | 5 Tab 系统设置、信号源、本机/BYOK 模型连接、微信推送与数据导出 | `review` | `v2.2` | [prd.md](05-设置与连接/prd.md), [design.md](05-设置与连接/design.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
 | [06-账号与认证/](06-账号与认证/README.md) | 统一账号、直接注册、站点管理与个人设备授权 | `review` | `v2.5` | [prd.md](06-账号与认证/prd.md), [design.md](06-账号与认证/design.md), [todo.md](06-账号与认证/todo.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0005](ADR/0005-multi-user-account-and-auth-isolation.md), [ADR-0006](ADR/0006-shared-signal-processing.md), [ADR-0007](ADR/0007-unified-accounts-and-device-grants.md), [ADR-0008](ADR/0008-explicit-site-admin-provisioning.md) |
+| [07-管线与信源/](07-管线与信源/design.md) | 刷/筛/写卡/预告的稳定、成本与质量优化；X 与公众号信源桥、链接读取器 | `active` | `v0.1` | [design.md](07-管线与信源/design.md), [todo.md](07-管线与信源/todo.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0006](ADR/0006-shared-signal-processing.md), [ADR-0010](ADR/0010-source-bridges-and-link-readers.md) |
 
 > 状态说明：`draft` 草案梳理中 · `review` Spec/原型/后端已落盘待 ecc 验收 · `accepted` 已验收定案 · `active` 持续生效约束。
 
@@ -29,6 +30,7 @@
 | `ADR-0007` | 统一账号、直接注册与个人设备授权 | `accepted` | 2026-11-30 | [0007-unified-accounts-and-device-grants.md](ADR/0007-unified-accounts-and-device-grants.md) |
 | `ADR-0008` | 站点管理员由服务器运维显式授权 | `accepted` | 2026-11-30 | [0008-explicit-site-admin-provisioning.md](ADR/0008-explicit-site-admin-provisioning.md) |
 | `ADR-0009` | 前端采用 Preact + htm 零构建组件化，并借力成熟基础设施 | `accepted` | 2026-12-07 | [0009-frontend-stack-and-borrowed-infrastructure.md](ADR/0009-frontend-stack-and-borrowed-infrastructure.md) |
+| `ADR-0010` | X 与公众号信源走可替换的桥，单条链接走读取器；管线按批隔离失败 | `accepted` | 2026-12-08 | [0010-source-bridges-and-link-readers.md](ADR/0010-source-bridges-and-link-readers.md) |
 
 ## 常用跨板块直达（`../global/`）
 
