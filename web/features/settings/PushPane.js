@@ -3,7 +3,7 @@ import { html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { Field } from '../../ui/Field.js';
-import { clearPushChannel, savePush, sendTestPush } from './actions.js';
+import { clearPushChannel, saveDaily, savePush, sendTestPush } from './actions.js';
 import { NotifyUrls } from './NotifyUrls.js';
 
 function ChannelCard({ title, configured, statusLabel, channel, description, children }) {
@@ -22,6 +22,39 @@ function ChannelCard({ title, configured, statusLabel, channel, description, chi
   `;
 }
 
+function DailySection({ settings }) {
+  const publicAt = settings.publicAt || '06:00';
+  const [form, setForm] = useState({ autoDaily: Boolean(settings.autoDaily), dailyTime: settings.dailyTime || '06:30' });
+  const dirty = form.autoDaily !== Boolean(settings.autoDaily) || form.dailyTime !== (settings.dailyTime || '06:30');
+  const onSubmit = async (e) => {
+    e.preventDefault();
+    await saveDaily(form);
+  };
+  return html`
+    <form class="settings-section" onSubmit=${onSubmit}>
+      <div class="card-top">
+        <h3 class="settings-h">每日写卡</h3>
+      </div>
+      <p class="settings-note">公共信号每天 ${publicAt} 统一处理，不花你的模型额度。写卡用你自己的模型。</p>
+      <label class="settings-check">
+        <input type="checkbox" checked=${form.autoDaily}
+          onChange=${(e) => setForm({ ...form, autoDaily: e.currentTarget.checked })} />
+        <span>每天定时写卡</span>
+      </label>
+      <p class="settings-note">${form.autoDaily
+        ? `每天 ${form.dailyTime} 自动筛你的私人信号并写卡。`
+        : '关闭时不会自动写卡，需要时在「今日」手动刷新。'}</p>
+      <div class="settings-push-foot">
+        <${Field} label="写卡时间" class="settings-push-time">
+          <input type="time" class="input" min=${publicAt} value=${form.dailyTime} disabled=${!form.autoDaily}
+            onInput=${(e) => setForm({ ...form, dailyTime: e.currentTarget.value })} />
+        </${Field}>
+        <${Button} type="submit" size="sm" variant="primary" disabled=${!dirty}>保存</${Button}>
+      </div>
+    </form>
+  `;
+}
+
 export function PushPane() {
   const settings = slices.server.value.settings || {};
   const { pendingRemovals } = slices.settings.value;
@@ -34,6 +67,8 @@ export function PushPane() {
     if (await savePush(form)) setForm({ ...form, serverchanKey: '', wecomWebhook: '' });
   };
   return html`
+    <${DailySection} settings=${settings} />
+
     <form class="settings-section" onSubmit=${onSubmit}>
       <div class="card-top">
         <h3 class="settings-h">微信与推送通知</h3>

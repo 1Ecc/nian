@@ -1392,6 +1392,9 @@ function createSeedState() {
     },
 
     settings: {
+      autoDaily: true,
+      dailyTime: '06:30',
+      publicAt: '06:00',
       activeTab: 'general',
       theme: 'light',
       accent: 'amber',

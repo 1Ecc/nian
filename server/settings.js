@@ -12,11 +12,16 @@ import { safePushError, validWecomWebhook } from './push.js';
 import { NOTIFY_LIMIT, NotifyUrlError, parseNotifyUrl } from './push-channels.js';
 import { nowIso } from './util.js';
 
-const defaults = { theme: 'light', accent: 'amber', language: 'zh-CN' };
+const defaults = { theme: 'light', accent: 'amber', language: 'zh-CN', autoDaily: false, dailyTime: '06:30' };
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** 站点公共数据每天的处理时刻（ADR-0011），默认 06:00。 */
+export const publicAtOf = config => (HHMM.test(config?.publicAt || '') ? config.publicAt : '06:00');
 const settingsInput = z.strictObject({
   theme: z.enum(['light', 'dark', 'system']).optional(),
   accent: z.enum(['amber', 'ink', 'teal', 'indigo']).optional(),
-  pushTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  pushTime: z.string().regex(HHMM).optional(),
+  autoDaily: z.boolean().optional(),
+  dailyTime: z.string().regex(HHMM).optional(),
   language: z.literal('zh-CN').optional(),
   serverchanKey: z.string().trim().regex(/^[A-Za-z0-9_-]{0,256}$/).optional(),
   wecomWebhook: z.string().trim().max(2000).optional(),
@@ -26,15 +31,19 @@ const settingsInput = z.strictObject({
 });
 const inputErrors = {
   theme: '请选择有效的外观主题', accent: '请选择有效的强调色', pushTime: '推送时间须为 HH:MM 格式',
+  autoDaily: '定时写卡开关无效', dailyTime: '定时写卡时间须为 HH:MM 格式',
   language: '目前仅支持简体中文', serverchanKey: 'Server酱 SendKey 格式无效', wecomWebhook: '企业微信 Webhook 格式无效',
   addNotifyUrl: '通知地址格式无效', removeNotifyUrl: '通知地址编号无效',
 };
 const secretName = /^(?:key|apikey|sendkey|serverchankey|wecomwebhook|webhook(?:url|key)?|token|accesstoken|refreshtoken|authtoken|clientsecret|secret|auth|authorization|signature|passwd|password(?:hash)?|tokenhash|credentials?)$/i;
 const isSecretName = (name) => secretName.test(name.replace(/[-_]/g, ''));
 
-function preferences(db, profile) {
-  const { theme = defaults.theme, accent = defaults.accent, language = defaults.language, pushTime = profile.pushTime } = db.kvGet('settings') ?? {};
-  return { theme, accent, pushTime, language };
+export function preferences(db, profile) {
+  const {
+    theme = defaults.theme, accent = defaults.accent, language = defaults.language, pushTime = profile.pushTime,
+    autoDaily = defaults.autoDaily, dailyTime = defaults.dailyTime,
+  } = db.kvGet('settings') ?? {};
+  return { theme, accent, pushTime, language, autoDaily, dailyTime };
 }
 
 function scrubText(text, secrets) {
@@ -77,6 +86,7 @@ export function getSettings(db, config, profile = getProfile(db, config)) {
   });
   return {
     ...preferences(db, profile),
+    publicAt: publicAtOf(config),
     pushChannels: {
       serverchanConfigured: Boolean(key),
       serverchanMask: key.length > 8 ? `${key.slice(0, 4)}****${key.slice(-2)}` : key ? '****' : '',
@@ -92,6 +102,9 @@ export function saveSettings(db, config, body) {
   const parsed = settingsInput.safeParse(body);
   if (!parsed.success) throw new UserError(inputErrors[parsed.error.issues[0]?.path[0]] || '设置字段无效');
   const { serverchanKey, wecomWebhook, addNotifyUrl, removeNotifyUrl, ...patch } = parsed.data;
+  if (patch.dailyTime && patch.dailyTime < publicAtOf(config)) {
+    throw new UserError(`定时写卡要在公共数据处理（每天 ${publicAtOf(config)}）之后`);
+  }
   if (wecomWebhook && !validWecomWebhook(wecomWebhook)) {
     throw new UserError('企业微信 Webhook 须使用 https://qyapi.weixin.qq.com');
   }

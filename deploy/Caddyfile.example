@@ -6,5 +6,7 @@ nian.example.com {
         Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
     }
+    # 接口 JSON 由 Caddy 压缩；静态资源已由 Node 预压缩，不会重复压缩。
+    encode zstd gzip
     reverse_proxy 127.0.0.1:4180
 }
