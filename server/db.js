@@ -193,6 +193,7 @@ const additions = {
     prioritized: 'INTEGER NOT NULL DEFAULT 0', sent_to_wait_id: 'TEXT', created_at: 'TEXT',
     sift_scope: "TEXT CHECK(sift_scope IN ('public','private'))" },
   drops: { rescue_item_id: 'TEXT' },
+  llm_calls: { reasoning: 'INTEGER', attempts: 'INTEGER' },
   me_dimension_events: { added_goal: "TEXT NOT NULL DEFAULT ''", added_summary: "TEXT NOT NULL DEFAULT ''" },
   waits: { origin: "TEXT NOT NULL DEFAULT 'card'", ready_items_json: "TEXT NOT NULL DEFAULT '[]'",
     missing_items_json: "TEXT NOT NULL DEFAULT '[]'", last_checked_at: 'TEXT', awakened_card_id: 'TEXT' },
@@ -248,6 +249,11 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   error_code TEXT, created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS llm_calls_user_day ON llm_calls(user_id,day);
+CREATE TABLE IF NOT EXISTS llm_cache (
+  user_id TEXT NOT NULL, k TEXT NOT NULL, step TEXT NOT NULL, model TEXT NOT NULL,
+  data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(user_id,k)
+);
+CREATE INDEX IF NOT EXISTS llm_cache_created_at ON llm_cache(created_at);
 CREATE TABLE IF NOT EXISTS user_shift_states (
   user_id TEXT NOT NULL, shift_id TEXT NOT NULL, fate TEXT NOT NULL DEFAULT 'pool',
   fate_reason TEXT NOT NULL DEFAULT '', card_id TEXT, prioritized INTEGER NOT NULL DEFAULT 0,
@@ -279,7 +285,6 @@ function addColumn(db, table, name, type) {
 }
 
 function migrateUsers(db) {
-  db.exec(USER_SCHEMA);
   for (const [table, index] of Object.entries(privateTables)) {
     addColumn(db, table, 'user_id', "TEXT NOT NULL DEFAULT '__legacy_owner__'");
     db.exec(`CREATE INDEX IF NOT EXISTS ${table}_user ON ${table}(user_id, ${index})`);
@@ -375,12 +380,14 @@ export function numberWorks(db, userOnly = false) {
 export function openDb(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   const handle = wrap(db);
   try {
+    db.exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
+      PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
     handle.tx(() => {
       db.exec(SCHEMA);
       db.exec(V22_SCHEMA);
+      db.exec(USER_SCHEMA);
       for (const [table, columns] of Object.entries(additions)) {
         const existing = new Set(handle.all(`PRAGMA table_info(${table})`).map((c) => c.name));
         for (const [name, type] of Object.entries(columns)) {
@@ -391,11 +398,16 @@ export function openDb(file) {
       migrateLegacySignalOwnership(handle);
       numberWorks(handle);
     });
+    db.exec('PRAGMA optimize = 0x10002;');
     return handle;
   } catch (err) {
     db.close();
     throw err;
   }
+}
+
+export function maintainDb(db) {
+  db.exec('PRAGMA optimize; PRAGMA wal_checkpoint(PASSIVE);');
 }
 
 function wrap(db) {

@@ -156,8 +156,18 @@ export function createSwitchableLlm(config, deps = {}) {
       // 每次调用捕获这套配置，进行中的请求不会读到后来切换的密钥。
       const models = new Map([['sift', runtime.siftModel], ['rank', runtime.siftModel], ['learn', runtime.learnModel],
         ['me-dialog', runtime.refineModel], ['refine', runtime.refineModel]]);
-      current = { ...next, json: req => next.json({ ...req, model: models.get(req.step) || runtime.translateModel }) };
-
+      const resolveModel = step => models.get(step) || runtime.translateModel;
+      current = {
+        ...next,
+        json: req => next.json({ ...req, model: resolveModel(req.step) }),
+        identity(step) {
+          const model = resolveModel(step);
+          if (next.live && model && runtime.baseUrl) {
+            return { model, provider: runtime.provider, baseUrl: runtime.baseUrl };
+          }
+          return null;
+        },
+      };
     };
     const get = () => { if (!current) reload(); return current; };
     return {
@@ -165,6 +175,7 @@ export function createSwitchableLlm(config, deps = {}) {
       get name() { return get().name; },
       get live() { return get().live; },
       json: (req) => get().json(req),
+      identity: step => get().identity(step),
       reload,
     };
   }
@@ -183,6 +194,7 @@ export function createSwitchableLlm(config, deps = {}) {
     get name() { return legacy.name; },
     get live() { return legacy.live; },
     json: req => legacy.json(req),
+    identity: step => legacy.identity(step),
     reload: () => legacy.reload(),
   };
 
