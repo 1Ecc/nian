@@ -4,7 +4,10 @@ import { feedback } from './feedback.js';
 import { UserError } from './follow.js';
 import { waitView } from './follow-views.js';
 import { ShiftKind } from './pipeline/schemas.js';
-import { evidenceUrl, nowIso } from './util.js';
+import { dayOf, daysBetween, evidenceUrl, nowIso, shiftDay } from './util.js';
+
+const PREVIEW_WINDOW = 14;
+const PREVIEW_EXPIRY = 7;
 
 function integer(value, min) {
   const n = Number(value);
@@ -73,7 +76,17 @@ export function listItems(db, { from, to, fate, source, shift, q, limit = 60, of
 
 const shiftSelect = `SELECT s.*, c.body FROM ${visibleShifts} s LEFT JOIN cards c ON c.id=s.card_id AND c.user_id=$user`;
 
-function shiftView(db, s, through = null) {
+function previewExpiry(db, current, day) {
+  const expired = current.stage === 'emerging' && !current.sent_to_wait_id && daysBetween(current.day, day) > PREVIEW_EXPIRY
+    // 旧公共预告由账号副本续接，原记录保留给其他账号。
+    && (current.owner_user_id !== null || !db.get(`SELECT 1 FROM items i
+      JOIN user_item_states t ON t.item_id=i.id AND t.user_id=$user
+      JOIN shifts successor ON successor.id=t.shift_id AND successor.owner_user_id=$user
+      WHERE i.shift_id=? AND successor.days_seen>1 AND successor.day>? AND successor.day<=? LIMIT 1`, current.id, current.day, day));
+  return { expired, expiredNote: expired ? '7 天内没等到关键证据' : '' };
+}
+
+function shiftView(db, s, { current = s, day, through = null }) {
   const evidence = db.all(`SELECT id,title,url,author AS "from",source_id AS source,COALESCE(published_at,fetched_at) AS at
     FROM ${visibleItems} WHERE (shift_id=? OR shared_shift_id=?) AND (? IS NULL OR day<=?)
     ORDER BY rescued DESC,id`, s.id, s.id, through, through).map(it => ({ ...it, url: evidenceUrl(it.url) }));
@@ -82,29 +95,34 @@ function shiftView(db, s, through = null) {
     who: s.who, count: s.item_count, fate: s.fate, reason: s.fate_reason, prioritized: Boolean(s.prioritized),
     cardId: s.card_id, cardTitle: s.body ? JSON.parse(s.body).title : '', missingEvidence: s.missing_evidence,
     daysSeen: s.days_seen, sentToWaitId: s.sent_to_wait_id,
+    ...(s.stage === 'emerging' && previewExpiry(db, current, day)),
     recipe: { tools: recipe.tools || [], effort: recipe.effort || '', cost: recipe.cost || '',
       references: evidence.filter(e => e.url).map(({ title, url }) => ({ title, url })) }, evidence };
 }
 
-export function getShift(db, id) {
+export function getShift(db, id, day = dayOf(undefined, process.env.NIAN_TZ || undefined)) {
   const row = db.get(shiftSelect + ' WHERE s.id=?', id);
   if (!row) throw new UserError('没有这条变化', 404);
-  return shiftView(db, row);
+  return shiftView(db, row, { day });
 }
 
-export function listShifts(db, { from, to, stage = 'formed', kind }) {
+export function listShifts(db, { from, to, day, stage = 'formed', kind }) {
   if (!['all', 'emerging', 'formed'].includes(stage)) throw new UserError('未知的变化阶段');
   if (kind && !ShiftKind.safeParse(kind).success) throw new UserError('未知的变化类型');
+  // 预告需要跨日观察。明确指定某一天时仍可查该天的历史快照。
+  const previewFrom = shiftDay(to, 1 - PREVIEW_WINDOW);
+  const start = stage === 'emerging' && (!day || from !== to) && from > previewFrom ? previewFrom : from;
   const rows = db.all(observed + `SELECT s.*,c.body,r.snapshot FROM ranked r JOIN ${visibleShifts} s ON s.id=r.id
     LEFT JOIN cards c ON c.id=s.card_id AND c.user_id=$user WHERE r.newest=1 AND (?='all' OR r.stage=?)
     AND (?='' OR COALESCE(json_extract(r.snapshot,'$.kind'),s.kind)=?)
     ORDER BY r.day DESC,s.prioritized DESC,CASE s.fate WHEN 'card' THEN 0 WHEN 'pool' THEN 1 ELSE 2 END,
-      COALESCE(json_extract(r.snapshot,'$.item_count'),s.item_count) DESC,s.id`, from, to, from, to, stage, stage, kind || '', kind || '');
+      COALESCE(json_extract(r.snapshot,'$.item_count'),s.item_count) DESC,s.id`, start, to, start, to, stage, stage, kind || '', kind || '');
   return rows.map(row => {
-    if (!row.snapshot) return shiftView(db, row);
+    if (!row.snapshot) return shiftView(db, row, { day: to });
     const { day, stage, kind, title, shift, who, item_count, recipe_json, missing_evidence, days_seen } = JSON.parse(row.snapshot);
-    return shiftView(db, { ...row, day, stage, kind, title, shift, who, item_count, recipe_json, missing_evidence, days_seen }, day);
-  });
+    return shiftView(db, { ...row, day, stage, kind, title, shift, who, item_count, recipe_json, missing_evidence, days_seen },
+      { current: row, day: to, through: day });
+  }).sort((a, b) => Number(Boolean(a.expired)) - Number(Boolean(b.expired)));
 }
 
 export function listCards(db, { from, to }) {
@@ -134,7 +152,7 @@ export function prioritize(db, id, value) {
 
 export function promote(db, id, day) {
   return db.tx(() => {
-    const s = getShift(db, id);
+    const s = getShift(db, id, day);
     if (!s.sentToWaitId && s.stage !== 'emerging') throw new UserError('只能把预告放进在等', 409);
     const waitId = s.sentToWaitId || randomUUID();
     if (!s.sentToWaitId) {
@@ -144,7 +162,7 @@ export function promote(db, id, day) {
       saveShiftState(db, id, { sent_to_wait_id: waitId }, nowIso());
       feedback(db, 'add_wish', 'shift', id, { waitId, title: s.title });
     }
-    return { wait: waitView(db.get('SELECT * FROM waits WHERE user_id = $user AND id=?', waitId)), shift: getShift(db, id) };
+    return { wait: waitView(db.get('SELECT * FROM waits WHERE user_id = $user AND id=?', waitId)), shift: getShift(db, id, day) };
   });
 }
 

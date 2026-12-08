@@ -100,14 +100,15 @@ export function EmergingTab() {
       ${sd.emerging.length
         ? sd.emerging.map((e) => {
           const sent = Boolean(e.sentToWaitId);
+          const status = sent ? '已转入在等 ›' : e.expired ? '没等到 ›' : '还缺证据 ›';
           return html`
-            <article key=${e.id} class="sig-card">
+            <article key=${e.id} class=${cx('sig-card', e.expired && 'is-expired')}>
               <div class="sig-card-top">
                 <div class="sig-card-k"><span>观察第 ${e.daysSeen || 1} 天</span><span class="sig-sep">·</span><span>已攒 ${e.count ?? e.evidence?.length ?? 0} 条线索</span></div>
-                <span class=${cx('sig-card-status', sent ? 'is-prio' : 'is-warn')}>${sent ? '已转入在等 ›' : '还缺证据 ›'}</span>
+                <span class=${cx('sig-card-status', sent ? 'is-prio' : !e.expired && 'is-warn')}>${status}</span>
               </div>
               <h2 class="sig-card-title"><button type="button" class="sig-card-open" onClick=${() => openEmergingDetail(e.id)}>${e.title}</button></h2>
-              <p class="sig-em-missing">还差：${e.missingEvidence || '更多实测案例'}</p>
+              <p class="sig-em-missing">${e.expired ? e.expiredNote || '7 天内没等到关键证据' : `还差：${e.missingEvidence || '更多实测案例'}`}</p>
             </article>
           `;
         })

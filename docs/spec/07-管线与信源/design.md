@@ -3,7 +3,7 @@ id: SPEC-07-DESIGN
 title: 后端管线（刷 · 筛 · 写卡 · 预告）评估与优化，X / 公众号信源接入
 type: design
 status: active
-version: v0.1
+version: v0.2
 updated: 2026-12-08
 related_adrs:
   - ADR-0003
@@ -99,3 +99,14 @@ related_adrs:
 | 验收 | 读 diff、补测试、跑 `npm test`、真实一天回放 | — | 我 | 全部 |
 
 验收口径：`npm test` 全绿；截断、限流、结构错各有测试；当天任一批失败不再整天 `failed`；写卡输出不超过 6 张卡的长度；X 单帖与公众号文章链接能读出正文；没配桥时信源页说明清楚怎么开。
+
+## 5. 实施记录（2026-12-08）
+
+| 批次 | 结果 | 提交 |
+|---|---|---|
+| B1 | 完成。重试只覆盖 OpenAI 兼容适配器，Anthropic 沿用 SDK 重试；部分失败的批次当天由调度器或手动运行补筛，补筛不重写卡片 | `fix(pipeline): retry, lenient sift parsing…` |
+| B3 | 完成。验收时补上定时与命令行日批的桥配置透传（`sourceContext`），X 单帖链接作为信源时订阅其作者 | `feat(sources): link readers…` |
+| B2 | 完成。阈值 8 个变化；挑选用筛选同档模型；入选变化每个最多带 8 条依据 | `feat(pipeline): two-stage card writing…` |
+| B4 | 完成。信源添加说明、预告“没等到”、信号页“没筛完”提示 | 同上 |
+
+未做：离线回放评估、用量看板、公共筛选复用，见 [todo.md](todo.md)。

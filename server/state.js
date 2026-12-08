@@ -7,7 +7,7 @@ import { getSettings } from './settings.js';
 import { sourceRunnable, sourceWebsite } from './pipeline/sources.js';
 
 import { getMe } from './me.js';
-import { funnel } from './signals.js';
+import { funnel, listShifts } from './signals.js';
 import { cardSnapshot, trialDay, waitView } from './follow-views.js';
 import { buildFollow } from './follow-state.js';
 export { funnel, listItems, listShifts } from './signals.js';
@@ -110,6 +110,7 @@ export function buildState({ db, config, llm, day }) {
   }));
   const drops = followDrops.map(({ id, text, status }) => ({ id, text, status }));
   const counts = { today: funnel(db, day, day), week: funnel(db, weekFrom, day) };
+  const emergingItems = listShifts(db, { from: day, to: day, stage: 'emerging' });
   const emptyNote = cards.length ? '' : (db.kvGet(`empty:${day}`) || '');
   return {
     brand: 'nian',
@@ -120,7 +121,7 @@ export function buildState({ db, config, llm, day }) {
     profile,
     profileReady: profileReady(profile),
     profileMissing: profileMissing(profile),
-    run: runRow ? { stage: runRow.stage, note: runRow.note, error: runRow.error, scanned: stats.scanned || 0, startedAt: runRow.started_at, finishedAt: runRow.finished_at } : null,
+    run: runRow ? { stage: runRow.stage, note: runRow.note, partial: Boolean(stats.partial), error: runRow.error, scanned: stats.scanned || 0, startedAt: runRow.started_at, finishedAt: runRow.finished_at } : null,
     cards,
     backlog,
     emptyNote,
@@ -155,7 +156,7 @@ export function buildState({ db, config, llm, day }) {
     sources,
     funnel: counts,
     drops,
-    signals: { funnel: counts, shifts: counts.today.formed, emerging: counts.today.emerging, sources, drops },
+    signals: { funnel: counts, shifts: counts.today.formed, emerging: counts.today.emerging, emergingItems, sources, drops },
     me: getMe(db, config),
     push: {
       channels: channels(config).map((c) => ({ id: c.id, name: c.name })),

@@ -154,7 +154,7 @@ export function createSwitchableLlm(config, deps = {}) {
       const runtime = activeRuntime(scoped);
       const next = createLlm({ ...scoped, llm: { ...runtime } }, deps);
       // 每次调用捕获这套配置，进行中的请求不会读到后来切换的密钥。
-      const models = new Map([['sift', runtime.siftModel], ['learn', runtime.learnModel],
+      const models = new Map([['sift', runtime.siftModel], ['rank', runtime.siftModel], ['learn', runtime.learnModel],
         ['me-dialog', runtime.refineModel], ['refine', runtime.refineModel]]);
       current = { ...next, json: req => next.json({ ...req, model: models.get(req.step) || runtime.translateModel }) };
 

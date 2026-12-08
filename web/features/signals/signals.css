@@ -514,3 +514,13 @@
 .sig-health-dot.ok { background: var(--live); }
 .sig-health-dot.warn { background: var(--warn); }
 .sig-health-dot.off { background: var(--ink-3); }
+
+.sig-card.is-expired .sig-card-title,
+.sig-card.is-expired .sig-em-missing {
+  color: var(--ink-3);
+}
+.sig-run-note {
+  margin: 0 0 var(--space-3);
+  font-size: var(--fs-sm);
+  color: var(--warn);
+}

@@ -63,6 +63,7 @@ export function SignalsPage() {
         </div>
       </header>
 
+      ${server.run?.partial && server.run.note ? html`<p class="sig-run-note" role="status">${server.run.note}</p>` : null}
       <${Tabs} idBase="signals" label="信号筛选阶段" items=${tabs} value=${signalTab} onChange=${setSignalTab} class="sig-funnel-tabs" />
       <${TabPanel} idBase="signals" id=${signalTab} class="sig-tab-body">
         <${Body} funnel=${f} />

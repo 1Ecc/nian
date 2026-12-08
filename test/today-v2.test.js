@@ -3,11 +3,11 @@ import { rmSync } from 'node:fs';
 import test from 'node:test';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
-import { saveItemState } from '../server/visibility.js';
+import { saveItemState, saveShiftState } from '../server/visibility.js';
 import { decide, undo } from '../server/follow.js';
-import { createFixtureLlm } from '../server/llm/index.js';
+import { createFixtureLlm, LlmError } from '../server/llm/index.js';
 import { runDaily } from '../server/pipeline/run.js';
-import { TranslateOutput } from '../server/pipeline/schemas.js';
+import { RankOutput, RankedTranslateOutput, TranslateOutput } from '../server/pipeline/schemas.js';
 import { translateDay } from '../server/pipeline/translate.js';
 import { buildMorning } from '../server/push.js';
 import { buildState } from '../server/state.js';
@@ -70,6 +70,156 @@ function storedCards(db) {
   return db.all('SELECT id, rank, shift_id AS shiftId, body FROM cards ORDER BY rank')
     .map((row) => ({ ...row, body: JSON.parse(row.body) }));
 }
+
+const noDrafts = { cards: [], skipped: [], waitChecks: [], emptyNote: '' };
+const rankPick = (shiftKey, slot = 'main', waitId = '') => ({ shiftKey, slot, waitId, why: '现在能做小验证' });
+const shiftKeys = (shared) => [...shared.matchAll(/^(S\d+) /gm)].map(match => match[1]);
+
+test('恰好 8 个变化时仍用一次 translate，保留模型和默认落选理由', async (t) => {
+  const context = fixture(t);
+  seedShifts(context.db, 8);
+  const llm = createFixtureLlm({ translate: {
+    ...noDrafts, skipped: [{ shiftKey: 'S1', reason: '只在海外可用' }],
+  } });
+  const stats = await translateDay({ ...context, llm });
+  assert.deepEqual(llm.calls.map(req => req.step), ['translate']);
+  assert.equal(shiftKeys(llm.calls[0].shared).length, 8);
+  assert.deepEqual([stats.ranked, stats.rankUsage, stats.skipped], [false, null, 8]);
+  assert.deepEqual(context.db.all('SELECT fate_reason FROM user_shift_states ORDER BY shift_id').map(r => r.fate_reason),
+    ['只在海外可用', ...Array(7).fill('今天没有排进前 3')]);
+});
+
+test('9 个变化先挑卡再写卡，过滤未知、重复和超限变化，保留挑选槽位与在等检查', async (t) => {
+  const context = fixture(t);
+  const { db } = context;
+  seedShifts(db, 9);
+  db.run('UPDATE shifts SET kind=?, item_count=1', '工具');
+  db.run('UPDATE shifts SET shift=?, who=?, item_count=7 WHERE id=?', '变'.repeat(140), '人'.repeat(60), shiftId(2));
+  saveShiftState(db, shiftId(2), { prioritized: 1 }, SEEN);
+  for (let n = 10; n <= 15; n += 1) {
+    seedItems(db, DAY, [item(n, { summary: `完整依据 ${n}` })]);
+    saveItemState(db, `aihot:e${n}`, 'shift', '', shiftId(2));
+  }
+  for (const id of ['w1', 'w2', 'w3']) seedWait(db, id);
+  const yesterday = shiftDay(DAY, -1);
+  seedCard(db, 1, 'main', yesterday);
+  seedCard(db, 2, 'main', yesterday);
+  db.run('INSERT INTO decisions (user_id, card_id, verdict, reason, decided_at) VALUES ($user,?,?,?,?)',
+    cardId(1, yesterday), 'pass', '拍板原理由', SEEN);
+
+  const expected = ['S1', 'S2', 'S3', 'S5', 'S6', 'S8'];
+  const llm = createFixtureLlm({
+    rank: ({ shared, user, schema, parse }) => {
+      assert.equal(schema, RankOutput);
+      assert.equal(zodOutputFormat(schema).type, 'json_schema');
+      assert.equal(typeof parse, 'function');
+      assert.equal(shiftKeys(shared).length, 9);
+      assert.match(shared, /S1 〔工具〕变化 2 \| 变化：变{119}… \| 对谁有用：人{39}… \| 依据：7 条 \| 用户优先：是/);
+      assert.doesNotMatch(shared, /完整依据/);
+      for (const fact of ['副业：做内容', '6 小时', '¥300', '不做的', '在试占用', 'waitId=w1', '出现可用的开源工具', '《做一件事 S1》不做']) {
+        assert.ok(user.includes(fact), fact);
+      }
+      assert.doesNotMatch(user, /会写代码|已具备|拍板原理由|做一件事 S2/);
+      return {
+        picks: [
+          rankPick('S99'), rankPick('S4', 'unknown'), rankPick('S1'), rankPick('S2'), rankPick('S1', 'wild'), rankPick('S3'), rankPick('S4'),
+          rankPick('S5', 'awaken', 'w1'), rankPick('S6', 'awaken', 'w2'), rankPick('S7', 'awaken', 'w3'),
+          rankPick('S8', 'wild'), rankPick('S9', 'wild'),
+        ],
+        waitChecks: [{ waitId: 'w1', hit: true, note: '开源工具已出现' }, { waitId: 'w2', hit: true, note: '条件已齐' }],
+        skipped: [{ shiftKey: 'S4', reason: '超'.repeat(30) }], emptyNote: '',
+      };
+    },
+    translate: ({ shared, user, schema }) => {
+      assert.deepEqual(shiftKeys(shared), expected);
+      assert.equal(schema, RankedTranslateOutput);
+      assert.equal(zodOutputFormat(schema).type, 'json_schema');
+      for (let n = 10; n <= 15; n += 1) assert.ok(shared.includes(`完整依据 ${n}`));
+      for (const fact of ['会写代码', '拍板原理由', '已具备', '已选定的变化与槽位', 'S5 · awaken · waitId="w1" · 入选理由：现在能做小验证']) {
+        assert.ok(user.includes(fact), fact);
+      }
+      assert.doesNotMatch(user, /^- S(?:4|7|9) ·/m);
+      return {
+        cards: [...expected.toReversed(), 'S4'].map(key => cardDraft(key)),
+        waitChecks: [{ waitId: 'w1', hit: false, note: '模型误报' }], emptyNote: '',
+      };
+    },
+  });
+  const json = llm.json.bind(llm);
+  llm.json = async req => ({ ...await json(req), usage: req.step === 'rank'
+    ? { input: 15, output: 5, cacheRead: 2, cacheWrite: 0 }
+    : { input: 40, output: 10, cacheRead: 3, cacheWrite: 2 } });
+  const stats = await translateDay({ ...context, llm });
+  assert.deepEqual(llm.calls.map(req => req.step), ['rank', 'translate']);
+  assert.deepEqual([stats.ranked, stats.cards, stats.skipped, stats.invalid, stats.waitHits], [true, 6, 3, 1, 2]);
+  assert.deepEqual(stats.rankUsage, { input: 15, output: 5, cacheRead: 2, cacheWrite: 0 });
+  assert.deepEqual(stats.usage, { input: 55, output: 15, cacheRead: 5, cacheWrite: 2 });
+  assert.deepEqual(storedCards(db).filter(c => c.id.startsWith(DAY)).map(c => [c.body.title, c.body.slot, c.body.waitId ?? '']),
+    expected.map((key, i) => [`做一件事 ${key}`, i < 3 ? 'main' : i < 5 ? 'awaken' : 'wild', i === 3 ? 'w1' : i === 4 ? 'w2' : '']));
+  assert.equal(db.get("SELECT status FROM waits WHERE id='w1'").status, '开源工具已出现');
+  assert.deepEqual(db.all("SELECT fate_reason FROM user_shift_states WHERE fate='skipped' ORDER BY shift_id").map(r => r.fate_reason),
+    ['超'.repeat(24) + '…', '今天没排进前 6', '今天没排进前 6']);
+});
+
+test('多卡截断后逐张写，单张失败仍保留其余卡和每次可取得的用量', async (t) => {
+  const context = fixture(t);
+  seedShifts(context.db, 9);
+  seedWait(context.db, 'w1');
+  const llm = createFixtureLlm({
+    rank: { picks: [rankPick('S1'), rankPick('S2'), rankPick('S3', 'awaken', 'w1')], skipped: [],
+      waitChecks: [{ waitId: 'w1', hit: true, note: '条件已齐' }], emptyNote: '' },
+    translate: ({ shared, user }) => {
+      const keys = shiftKeys(shared);
+      if (keys.length > 1) throw new LlmError('本次输出截断', { code: 'truncated', meta: { usage: { prompt_tokens: 20, completion_tokens: 8 } } });
+      const [key] = keys;
+      assert.deepEqual([...user.matchAll(/^- (S\d+) ·/gm)].map(match => match[1]), [key]);
+      if (key === 'S2') throw new LlmError('单张写作失败', { code: 'invalid' });
+      return { cards: [cardDraft(key)], emptyNote: '' };
+    },
+  });
+  const json = llm.json.bind(llm);
+  llm.json = async req => ({ ...await json(req), usage: { input: 3, output: 2 } });
+  const stats = await translateDay({ ...context, llm });
+  assert.deepEqual(llm.calls.map(req => [req.step, shiftKeys(req.shared)]).slice(1),
+    [['translate', ['S1', 'S2', 'S3']], ['translate', ['S1']], ['translate', ['S2']], ['translate', ['S3']]]);
+  assert.deepEqual([stats.cards, stats.invalid, stats.skipped], [2, 1, 7]);
+  assert.deepEqual(stats.usage, { input: 29, output: 14, cacheRead: 0, cacheWrite: 0 });
+  assert.deepEqual(storedCards(context.db).map(c => [c.shiftId, c.body.waitId]), [[shiftId(1), undefined], [shiftId(3), 'w1']]);
+  assert.equal(context.db.get('SELECT fate_reason FROM user_shift_states WHERE shift_id=?', shiftId(2)).fate_reason, '今天没能写成卡');
+});
+
+test('多卡截断且拆分后都失败时抛错，变化留待重试', async (t) => {
+  const context = fixture(t);
+  seedShifts(context.db, 9);
+  const llm = createFixtureLlm({
+    rank: { picks: [rankPick('S1'), rankPick('S2')], skipped: [], waitChecks: [], emptyNote: '' },
+    translate: ({ shared }) => {
+      if (shiftKeys(shared).length > 1) throw new LlmError('本次输出截断', { code: 'truncated' });
+      if (shiftKeys(shared)[0] === 'S1') return { cards: [cardDraft('S2')], emptyNote: '' };
+      throw new LlmError('单张写作失败', { code: 'invalid' });
+    },
+  });
+  await assert.rejects(translateDay({ ...context, llm }), /没有写出 S1 的卡片/);
+  assert.deepEqual(llm.calls.map(req => req.step), ['rank', 'translate', 'translate', 'translate']);
+  assert.equal(context.db.get('SELECT count(*) AS n FROM user_shift_states').n, 0);
+});
+
+test('挑选为空跳过写作，保存 emptyNote、在等检查和前 10 条落选理由', async (t) => {
+  const context = fixture(t);
+  const { db } = context;
+  seedShifts(db, 12);
+  seedWait(db, 'w1');
+  const llm = createFixtureLlm({ rank: {
+    picks: [], waitChecks: [{ waitId: 'w1', hit: false, note: '还缺一份实测' }], emptyNote: '今天还没有值得试的事。',
+    skipped: Array.from({ length: 12 }, (_, i) => ({ shiftKey: `S${i + 1}`, reason: '验证成本仍高' })),
+  } });
+  const stats = await translateDay({ ...context, llm });
+  assert.deepEqual(llm.calls.map(req => req.step), ['rank']);
+  assert.deepEqual([stats.cards, stats.skipped, stats.ranked], [0, 12, true]);
+  assert.equal(db.kvGet(`empty:${DAY}`), '今天还没有值得试的事。');
+  assert.equal(db.get("SELECT status FROM waits WHERE id='w1'").status, '还缺一份实测');
+  assert.deepEqual(db.all('SELECT fate_reason, COUNT(*) AS n FROM user_shift_states GROUP BY fate_reason ORDER BY n').map(r => r.n), [2, 10]);
+});
 
 test('第 4 张主卡截掉，保留模型前 3 张和略过理由', async (t) => {
   const context = fixture(t, { maxCards: 8 });

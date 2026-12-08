@@ -1093,6 +1093,21 @@ function createSeedState() {
             { src: 'X', title: 'Google A2UI 1.0 开放协议与多端渲染器发布讨论', when: '3 天前', url: 'https://x.com/' },
           ],
         },
+        {
+          id: 'em-4',
+          day: '2026-11-18',
+          title: '端侧小模型自动整理手机相册并生成短视频脚本',
+          daysSeen: 1,
+          evidenceCount: 1,
+          summary: '有人演示在手机本地按主题整理相册并直接出分镜脚本。',
+          missingEvidence: '第二个能复现的开源实现',
+          sentToWait: false,
+          expired: true,
+          expiredNote: '7 天内没等到关键证据',
+          clues: [
+            { src: 'X', title: '手机端相册自动剪辑演示', when: '9 天前', url: 'https://x.com/' },
+          ],
+        },
       ],
       items: [
         {

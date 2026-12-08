@@ -75,7 +75,7 @@ export function SourcesPane() {
         <span class="settings-note">每天会自动抓取并筛选，单个源异常不影响其余</span>
       </div>
       <form class="refine-form" onSubmit=${onSubmit}>
-        <input class="input" aria-label="新信号源" placeholder="订阅链接、关键词，或 RSSHub 路由" required
+        <input class="input" aria-label="新信号源" placeholder="订阅链接、X 账号、公众号文章链接、关键词或 RSSHub 路由" required
           value=${text} onInput=${(e) => setText(e.currentTarget.value)} />
         <${Button} type="submit" size="sm" variant="primary">添加</${Button}>
       </form>
@@ -83,6 +83,9 @@ export function SourcesPane() {
         可以贴公开的 RSS/Atom 链接，或一个想盯的关键词；没有订阅源的网站可以用 RSSHub 路由，例如
         <code>rsshub://github/trending/daily/any</code>、<code>rsshub://hackernews/best</code>、<code>/producthunt/today</code>。
         <a href="https://docs.rsshub.app/routes/" target="_blank" rel="noopener noreferrer">RSSHub 路由大全</a>
+      </p>
+      <p class="settings-note source-add-hint">
+        想盯 X 账号，贴主页链接或 <code>@账号名</code>；想盯公众号，贴它的任意一篇文章链接。这两类要站点先接好数据桥才能抓，没接时会先记下来。
       </p>
       <div class="settings-inline source-opml-row">
         <${Button} size="sm" busy=${importingSources} busyLabel="导入中…" onClick=${() => picker.current?.click()}>导入 OPML</${Button}>

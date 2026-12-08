@@ -118,6 +118,25 @@ export const TranslateOutput = z.object({
   emptyNote: z.string(),
 });
 
+export const RankedTranslateOutput = TranslateOutput.pick({ cards: true, emptyNote: true });
+
+export const RankOutput = TranslateOutput.omit({ cards: true }).extend({
+  picks: z.array(z.object({
+    shiftKey: z.string(), slot: CardDraft.shape.slot, waitId: z.string(), why: z.string(),
+  })),
+});
+
+export function parseRankLenient(raw) {
+  if (!isObject(raw) || !Array.isArray(raw.picks)) {
+    throw new LlmError('模型输出不合结构（rank）：缺少 picks 数组', { code: 'invalid' });
+  }
+  const entries = (key) => (Array.isArray(raw[key]) ? raw[key] : []).flatMap(entry => {
+    const parsed = RankOutput.shape[key].element.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+  return { picks: entries('picks'), waitChecks: entries('waitChecks'), skipped: entries('skipped'), emptyNote: string(raw.emptyNote) };
+}
+
 const patchText = (max) => z.string().trim().min(1).max(max);
 export const RefineOutput = z.object({
   reply: patchText(2000),

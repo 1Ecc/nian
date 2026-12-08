@@ -74,7 +74,7 @@ const TAB_TEXTS = {
   appearance: ['外观与主题', '暖白亮色', '深邃暗色', '跟随系统', '强调色', '琥珀金', '靛蓝'],
   models: ['已连接', 'DeepSeek 连接', '使用中', 'DeepSeek · deepseek-v4-pro', '本机 Claude 订阅', '我的 MacBook（在线）', '+ 添加连接',
     '模型分工', '写卡', '归并', '先聊两句', '归纳', '本机订阅的电脑', '书房台式机', '解除配对', 'npm run device', '已经拿到授权码？'],
-  sources: ['信号源管理', '订阅链接、关键词，或 RSSHub 路由', 'rsshub://github/trending/daily/any', 'RSSHub 路由大全', '导入 OPML', '导出 OPML', 'Hacker News', '近 7 天：看了', '正常 · ', '连续 3 次没取到 · 最近一次：对方拒绝访问（403）', '重试'],
+  sources: ['信号源管理', '订阅链接、X 账号、公众号文章链接、关键词或 RSSHub 路由', 'rsshub://github/trending/daily/any', 'RSSHub 路由大全', '导入 OPML', '导出 OPML', 'Hacker News', '近 7 天：看了', '正常 · ', '连续 3 次没取到 · 最近一次：对方拒绝访问（403）', '重试'],
   push: ['微信与推送通知', 'Server酱 SendKey', '已配置 (SCT29****8K)', '企业微信群机器人 Webhook', '推送时间', '保存推送设置',
     '更多通知方式', 'ntfy://nian****me', '添加通知地址', 'ntfy://你的主题', 'bark://设备 Key', 'schan://SendKey', '发送测试消息', '推送记录', '已推微信（Server酱）'],
   data: ['数据主权与本地访问范围', '导出我的数据（JSON）', '目前只能在这台电脑上打开'],
