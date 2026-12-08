@@ -349,7 +349,7 @@ test('筛选截断可以把四条再拆成两批，累计宽容解析丢弃数',
     },
   });
   const stats = await siftDay({ db, config, llm, day });
-  assert.deepEqual(llm.calls.map(req => req.user.match(/^\[\d+\]/gm).length), [8, 4, 2, 2, 4, 2, 2]);
+  assert.deepEqual(llm.calls.map(req => req.user.match(/^\[\d+\]/gm).length), [8, 4, 4, 2, 2, 2, 2]);
   assert.equal(stats.splits, 3);
   assert.equal(stats.dropped, 4);
   assert.equal(stats.unsifted, 0);
@@ -385,10 +385,10 @@ test('失败批保留待筛，补筛仅处理仍为 new 的失败候选并保留
   assert.deepEqual([1, 2, 3, 4].map(n => fate(`aihot:e${n}`)), ['shift', 'offtopic', 'new', 'new']);
   const cards = db.all('SELECT * FROM cards WHERE user_id=$user');
   assert.equal(cards.length, 1);
-  assert.deepEqual(db.all('SELECT step,scope,outcome,error_code FROM llm_calls WHERE user_id=$user ORDER BY id')
-    .map(row => Object.values(row)), [
-    ['sift', 'public', 'ok', null], ['sift', 'public', 'error', 'invalid'], ['translate', null, 'ok', null],
-  ]);
+  const calls = db.all('SELECT step,scope,outcome,error_code FROM llm_calls WHERE user_id=$user ORDER BY id')
+    .map(row => Object.values(row));
+  assert.deepEqual(calls.slice(0, 2).sort(), [['sift', 'public', 'error', 'invalid'], ['sift', 'public', 'ok', null]]);
+  assert.deepEqual(calls.slice(2), [['translate', null, 'ok', null]]);
 
   const stillPartial = await runDaily(options);
   assert.equal(stillPartial.stage, 'done');

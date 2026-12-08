@@ -14,7 +14,7 @@ export const SETTINGS_TABS = [
   { id: 'appearance', label: '外观与时间' },
   { id: 'models', label: '模型连接' },
   { id: 'sources', label: '信号源' },
-  { id: 'push', label: '推送通知' },
+  { id: 'push', label: '写卡与推送' },
   { id: 'data', label: '数据与隐私' },
   { id: 'account', label: '账号与安全' },
 ];
@@ -138,6 +138,20 @@ export async function deleteSource(id) {
     applyServerState(await client.deleteSource(id));
     toast('已删除信号源');
   } catch (err) { report(err); }
+}
+
+/* ---------- 每日处理 ---------- */
+
+/** 每天定时写卡：开关与时刻。返回是否保存成功。 */
+export async function saveDaily({ autoDaily, dailyTime }) {
+  try {
+    applyServerState(await client.putSettings({ autoDaily: Boolean(autoDaily), dailyTime: dailyTime || '06:30' }));
+    toast(autoDaily ? `已开启，每天 ${dailyTime} 自动写卡` : '已关闭定时写卡，需要时手动刷新');
+    return true;
+  } catch (err) {
+    report(err);
+    return false;
+  }
 }
 
 /* ---------- 推送 ---------- */

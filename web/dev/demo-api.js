@@ -402,7 +402,7 @@ export function createDemoBackend(options = demoOptions()) {
     ['GET', /^\/api\/settings$/, () => clone(db.state.settings)],
     ['PUT', /^\/api\/settings$/, (_m, b) => {
       const s = db.state.settings;
-      for (const k of ['theme', 'accent', 'pushTime']) if (b[k] !== undefined) s[k] = b[k];
+      for (const k of ['theme', 'accent', 'pushTime', 'autoDaily', 'dailyTime']) if (b[k] !== undefined) s[k] = b[k];
       if (b.serverchanKey !== undefined) Object.assign(s.pushChannels, { serverchanConfigured: Boolean(b.serverchanKey), serverchanMask: b.serverchanKey ? `${b.serverchanKey.slice(0, 4)}****` : '' });
       if (b.wecomWebhook !== undefined) s.pushChannels.wecomConfigured = Boolean(b.wecomWebhook);
       if (b.addNotifyUrl || b.removeNotifyUrl) s.pushChannels.notifyUrls = editNotifyUrls(s.pushChannels.notifyUrls || [], b);

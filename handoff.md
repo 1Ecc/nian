@@ -1,27 +1,29 @@
 # 小念 Nian 交接
 
-更新于 **2026-12-08**。当前开发分支为 `feat/frontend-v3`，尚未合并进 `main`，也尚未部署到公网预发。公网预发 [nian.eccxai.com](https://nian.eccxai.com) 仍运行 2026-11-30 的版本。
+更新于 **2026-12-08**。`feat/frontend-v3` 已经通过 PR #1 合进 `main`。当前开发分支是 `feat/perf-cost`，在 worktree `../Nian-perf` 里，还没有合并，也没有部署。公网预发 [nian.eccxai.com](https://nian.eccxai.com) 仍运行 2026-11-30 的版本。
 
-接手先看 [Spec 索引](docs/spec/INDEX.md)。运行与上线步骤以 [部署方案](docs/global/delivery/部署方案.md) 为准，产品边界以 [产品定义](docs/global/product/产品定义.md) 和 [形态与定位决策](docs/global/product/形态与定位决策.md) 为准。管线与信源的评估和改动见 [07 管线与信源 design](docs/spec/07-管线与信源/design.md) 和 [ADR-0010](docs/spec/ADR/0010-source-bridges-and-link-readers.md)。
+接手先看 [Spec 索引](docs/spec/INDEX.md)。运行与上线步骤以 [部署方案](docs/global/delivery/部署方案.md) 为准，产品边界以 [产品定义](docs/global/product/产品定义.md) 和 [形态与定位决策](docs/global/product/形态与定位决策.md) 为准。性能与成本方案见 [08 design](docs/spec/08-性能与成本/design.md) 和 [ADR-0011](docs/spec/ADR/0011-platform-public-sift-and-daily-schedule.md)。管线与信源见 [07 design](docs/spec/07-管线与信源/design.md)。
 
-## 本分支做了什么（相对 main）
+## 本分支做了什么（`feat/perf-cost`，相对 main）
 
 | 提交 | 内容 |
 | --- | --- |
-| `feat(server)` | 模型目录、RFC 8628 设备授权、通知链接、OPML / RSSHub 信源 |
-| `feat(web)` | 前端迁到 Preact + htm，零构建组件化 |
-| `docs(pipeline)` | 后端管线评估、X / 公众号信源方案、ADR-0010；新增依赖 `@mozilla/readability`、`linkedom` |
-| `fix(pipeline)` | 稳定性：可重试错误退避重试（最多 3 次，遵守 Retry-After）、分步超时、筛选结果宽松解析、批次失败隔离（单批失败不再让当天作废，标为「部分完成」并自动补筛）、`llm_calls` 调用记录表 |
-| `feat(sources)` | 链接阅读器（X 单帖经 fxtwitter / oEmbed、公众号文章、通用网页经 Readability）；X 账号与公众号订阅桥 |
-| `feat(pipeline)` | 两段式写卡（变化 >8 个时先用便宜模型挑最多 6 个再写）、超 7 天的预告标「没等到」、信号源页文案 |
+| `docs(perf)` | 合并去重后的优化方案（含 Gemini 方案审核）、ADR-0011 |
+| `perf(web)` | 静态资源内容哈希版本号 + immutable 缓存、modulepreload、预压缩 br/gzip、Caddy `encode`；设置页「每天定时写卡」开关与时刻 |
+| `perf(llm)` | rank/sift 关 thinking、带错重问、usage 按重试累加、请求级结果缓存 `llm_cache`、熔断、SQLite pragma |
+| `perf(pipeline)` | 筛选批次并发、写卡兜底并发、租约感知的重试计数、账号并发池、请求体 5 MB 上限、关停释放租约 |
+| `feat(public-sift)` | 公共信号每天 06:00 全站只筛一次，使用平台密钥和 DeepSeek V4.1 Flash，每日 token 预算 40 万；失败 3 次后降级为只写私人信号，未筛完的条目次日续筛。账号按各自的「定时写卡」时刻跑日批 |
 
-「shift 报错」实为 sift（筛）步骤的输出截断与整批校验失败，详见 design.md §1。
+上线前要做三件事：
+1. 把平台密钥写进服务器 `.secrets/public-llm.json`，内容为 `{"apiKey": "..."}`，权限 0600。没有这个文件时，系统退回旧行为，由各账号自己筛。
+2. 打开 `NIAN_SCHEDULER`。如需调整公共处理时刻，设置 `NIAN_PUBLIC_AT`。
+3. 在设置里为每个账号打开「每天定时写卡」，它默认关。
 
 ## 当前运行状态
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 本机 | launchd 服务 `com.nian.server` 已用本分支代码重启，`npm test` 208/208 通过，`npm run check:docs` 通过 |
+| 本机 | launchd 服务 `com.nian.server` 跑的是 `main`。`feat/perf-cost` 上 `npm test` 240/240 通过，`npm run check:docs` 通过 |
 | 本机模型 | `deepseek-flash`（OpenAI 兼容适配器）。12-08 全天约 4.2 万输入、2.2 万输出 token |
 | VPS | RackNerd 洛杉矶，`<预发服务器 IP>`，Ubuntu 24.04。`/opt/nian-preview` 下 Docker Compose 项目 `nian-preview`，Caddy 反代 `127.0.0.1:4180`，预发定时器关闭 |
 | 数据 | 服务器数据卷 `nian-preview_nian_data` 与凭据卷 `nian-preview_nian_secrets`，与本地 `data/nian.db`、`.secrets/` 独立 |
@@ -36,10 +38,11 @@
 
 ## 下一步
 
-- [ ] 合并 `feat/frontend-v3` 到 `main` 后，按 [部署方案](docs/global/delivery/部署方案.md) 发版到预发（部署走 `npm ci`，需重新构建镜像）。
+- [ ] 审阅并合并 `feat/perf-cost`，然后按 [部署方案](docs/global/delivery/部署方案.md) 发版到预发（部署走 `npm ci`，要重新构建镜像），再按上面三件事配置。
+- [ ] **第一次真实 06:00 公共处理**。看系统账号的 `llm_calls`（`scope='public'`，确认 token 在预算内、`attempts`、`cached`），以及 kv 里的 `public_sift:<day>`（`ready`、`degraded`）。
 - [ ] **验收公网入口**。国内宽带和手机流量实测首页与「今日」接口，验证跨账号隔离、设备配对和真实订阅。
 - [ ] **发版记录**。记录提交、镜像校验值与部署时间。
-- [ ] 管线后续（见 [todo.md](docs/spec/07-管线与信源/todo.md)）：离线回放评测 `npm run eval:pipeline`、信号页展示 `llm_calls` 用量、公共筛选结果跨账号复用（牵涉 ADR-0006 边界，需 ecc 拍板并追加 ADR）。
+- [ ] 后续优化见 [08 todo](docs/spec/08-性能与成本/todo.md) P1/P2：离线回放评测、translate thinking 评测、标题先筛、自适应批大小、公共筛选改用自托管小模型。
 
 ## 注意
 
@@ -50,4 +53,4 @@
 
 正式端位于 `web/` 和 `server/`，`npm start` 本机验证，`scripts/service.sh restart` 重启 launchd 服务。前端演示数据用 `?demo=1`。纯前端产品原型位于 `prototype/v2/`，运行 `node scripts/preview-v2.mjs` 查看。
 
-私人模型使用用户的 BYOK 或自己授权的 Claude Code / Codex 设备。设备配对与回传已用模拟结果验证，真实订阅待实测。平台独立公共模型、持久任务队列和 PostgreSQL 仍属后续工作。详见 [账号与设备设计](docs/spec/06-账号与认证/design.md) 和 [公共信号与私人推理](docs/global/architecture/公共信号与私人推理.md)。
+私人模型使用用户的 BYOK 或自己授权的 Claude Code / Codex 设备。设备配对与回传已用模拟结果验证，真实订阅待实测。平台公共模型见 ADR-0011。持久任务队列和 PostgreSQL 仍属后续工作。详见 [账号与设备设计](docs/spec/06-账号与认证/design.md) 和 [公共信号与私人推理](docs/global/architecture/公共信号与私人推理.md)。

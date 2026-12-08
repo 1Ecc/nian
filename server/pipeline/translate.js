@@ -1,8 +1,8 @@
-import { visibleItems, visibleShifts, saveShiftState } from '../visibility.js';
+import { visibleItems, visibleShifts, signalShifts, shiftEvidence, saveShiftState } from '../visibility.js';
 // 译：对照用户档案，把当天的变化写成主卡、叫醒卡和野卡。
 // 卡上的依据（来源、链接、时间）由代码从库里取，不让模型自己写，保证“依据可查”。
 import fs from 'node:fs';
-import { clip, evidenceUrl, daysBetween, nowIso, shiftDay } from '../util.js';
+import { clip, evidenceUrl, daysBetween, nowIso, shiftDay, mapConcurrent } from '../util.js';
 import { getProfile } from '../profile.js';
 import { trialSlots } from '../follow-state.js';
 import { LlmError, LlmPending } from '../llm/index.js';
@@ -147,19 +147,21 @@ async function writeRanked(picks, write, stats) {
     if (!(err instanceof LlmError) || err.code !== 'truncated' || picks.length <= 1) throw err;
   }
 
-  const cards = [];
-  let failure;
-  for (const pick of picks) {
+  const results = await mapConcurrent(picks, 2, async pick => {
     try {
       const result = await writePicks([pick]);
       if (!result.cards.length) throw new LlmError(`模型没有写出 ${pick.shiftKey} 的卡片`, { code: 'invalid' });
-      cards.push(...result.cards);
-      stats.invalid += result.invalid;
+      return result;
     } catch (err) {
-      stats.invalid += 1;
-      if (!failure || err instanceof LlmPending) failure = err;
+      return { cards: [], invalid: 1, error: err };
     }
+  });
+  let failure;
+  for (const result of results) {
+    stats.invalid += result.invalid;
+    if ('error' in result && (!failure || result.error instanceof LlmPending)) failure = result.error;
   }
+  const cards = results.flatMap(result => result.cards);
   if (!cards.length) throw failure;
   return { cards, emptyNote: '' };
 }
@@ -177,9 +179,10 @@ function failedUsage(err) {
 
 export async function translateDay({ db, llm, config, day }) {
   const stats = { cards: 0, skipped: 0, invalid: 0, waitHits: 0, usage: null, ranked: false, rankUsage: null };
-  const shifts = db.all(`SELECT * FROM ${visibleShifts} WHERE (day = ? OR (prioritized = 1 AND day < ?))
+  const shifts = db.all(`SELECT * FROM ${signalShifts} WHERE (day = ? OR (prioritized = 1 AND day < ?))
     AND stage = 'formed' AND fate = 'pool' ORDER BY prioritized DESC, day DESC, id`, day, day).map((s, i) => ({
     ...s,
+    item_count: s.visible_item_count,
     key: `S${i + 1}`,
   }));
   if (!shifts.length) {
@@ -195,8 +198,9 @@ export async function translateDay({ db, llm, config, day }) {
   const numbered = new Map();
   for (const s of shifts) {
     if (ranked && !ranked.picks.has(s.key)) continue;
-    const items = db.all(`SELECT * FROM ${visibleItems} WHERE shift_id=? OR shared_shift_id=?
-      ORDER BY rescued DESC, (CASE WHEN url LIKE 'http%' THEN 1 ELSE 0 END) DESC, COALESCE(score, 50) DESC LIMIT ${ranked ? 8 : 6}`, s.id, s.id);
+    const items = db.all(`SELECT i.* FROM ${visibleItems} i JOIN ${visibleShifts} s ON s.id=?
+      WHERE ${shiftEvidence} ORDER BY i.rescued DESC, (CASE WHEN i.url LIKE 'http%' THEN 1 ELSE 0 END) DESC,
+      COALESCE(i.score, 50) DESC LIMIT ${ranked ? 8 : 6}`, s.id);
     for (const it of items) {
       if (!numbered.has(it.id)) numbered.set(it.id, numbered.size + 1);
     }
@@ -207,7 +211,10 @@ export async function translateDay({ db, llm, config, day }) {
   let out = { cards: [], emptyNote: '' };
   if (byKey.size) {
     const user = userBlock(db, day, profile);
+    let writeCount = 0;
+    let latestModelCall = 0;
     const write = async (keys, selection) => {
+      const call = ++writeCount;
       try {
         const result = await llm.json({
           day,
@@ -220,7 +227,10 @@ export async function translateDay({ db, llm, config, day }) {
           schema: ranked ? RankedTranslateOutput : TranslateOutput,
         });
         stats.usage = addUsage(stats.usage, result.usage);
-        stats.model = result.model;
+        if (call > latestModelCall) {
+          latestModelCall = call;
+          stats.model = result.model;
+        }
         return result.data;
       } catch (err) {
         stats.usage = addUsage(stats.usage, failedUsage(err));

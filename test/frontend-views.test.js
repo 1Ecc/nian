@@ -75,7 +75,7 @@ const TAB_TEXTS = {
   models: ['已连接', 'DeepSeek 连接', '使用中', 'DeepSeek · deepseek-v4-pro', '本机 Claude 订阅', '我的 MacBook（在线）', '+ 添加连接',
     '模型分工', '写卡', '归并', '先聊两句', '归纳', '本机订阅的电脑', '书房台式机', '解除配对', 'npm run device', '已经拿到授权码？'],
   sources: ['信号源管理', '订阅链接、X 账号、公众号文章链接、关键词或 RSSHub 路由', 'rsshub://github/trending/daily/any', 'RSSHub 路由大全', '导入 OPML', '导出 OPML', 'Hacker News', '近 7 天：看了', '正常 · ', '连续 3 次没取到 · 最近一次：对方拒绝访问（403）', '重试'],
-  push: ['微信与推送通知', 'Server酱 SendKey', '已配置 (SCT29****8K)', '企业微信群机器人 Webhook', '推送时间', '保存推送设置',
+  push: ['每日写卡', '公共信号每天 06:00 统一处理', '每天定时写卡', '写卡时间', '微信与推送通知', 'Server酱 SendKey', '已配置 (SCT29****8K)', '企业微信群机器人 Webhook', '推送时间', '保存推送设置',
     '更多通知方式', 'ntfy://nian****me', '添加通知地址', 'ntfy://你的主题', 'bark://设备 Key', 'schan://SendKey', '发送测试消息', '推送记录', '已推微信（Server酱）'],
   data: ['数据主权与本地访问范围', '导出我的数据（JSON）', '目前只能在这台电脑上打开'],
   account: ['当前账号', '@demo', '修改密码', '已登录会话（2）', '退出其他全部会话', '用户管理（2）', '小明', '退出当前账号'],
@@ -89,7 +89,7 @@ test('设置弹窗：六个标签各自渲染出关键文案，且标签栏符�
     assert.match(out, /role="tablist"/);
     assert.match(out, new RegExp(`id="settings-tab-${tab}"[^>]*aria-selected="true"`));
     assert.match(out, new RegExp(`role="tabpanel" id="settings-panel-${tab}"`));
-    for (const label of ['外观与时间', '模型连接', '信号源', '推送通知', '数据与隐私', '账号与安全']) assert.ok(out.includes(label));
+    for (const label of ['外观与时间', '模型连接', '信号源', '写卡与推送', '数据与隐私', '账号与安全']) assert.ok(out.includes(label));
     assert.doesNotMatch(out, /style="/, `${tab} 不应有内联样式`);
   }
 });

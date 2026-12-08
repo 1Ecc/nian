@@ -10,8 +10,9 @@ import { loadConfig, requestHost, requestProtocol } from './config.js';
 import { openDb } from './db.js';
 import { UserError } from './follow.js';
 import { createSwitchableLlm } from './llm/index.js';
-import { seedSources } from './pipeline/run.js';
+import { releaseHeldLeases, seedSources } from './pipeline/run.js';
 import { startScheduler } from './scheduler.js';
+import { createWebAssets } from './web-assets.js';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -61,6 +62,7 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
   config.deviceModels ??= createDeviceModels(db);
   const api = createApi({ db, config, llm, ctx, now });
   const auth = createAuth({ db, config });
+  const web = createWebAssets(config.webDir, { watch: config.webWatch !== false });
   const publicOrigins = new Set([config.publicUrl, ...(config.publicUrls ?? [])]
     .filter(value => URL.canParse(value)).map(value => new URL(value))
     .filter(url => ['http:', 'https:'].includes(url.protocol)).map(url => url.origin));
@@ -81,7 +83,7 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
           if (config.requireAuthProof && authProofAssets.has(asset) && serveStatic(authProofAssetRoot, asset, res)) return undefined;
           return send(404, { error: '没有这个页面' });
         }
-        if (serveStatic(config.webDir, url.pathname, res)) return undefined;
+        if (web.serve(req, res, url)) return undefined;
         return send(404, { error: '没有这个页面' });
       }
       const method = req.method === 'HEAD' ? 'GET' : req.method;
@@ -164,7 +166,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     log(`小念已启动：http://${displayHost}:${config.port}`);
     if (config.scheduler) startScheduler({ db, config, llm, log });
   });
-  const stop = () => server.close(() => { db.close(); process.exit(0); });
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
+  let stopping = false;
+  const stop = (code = 0) => {
+    if (stopping) return;
+    stopping = true;
+    // 先释放本进程持有的日批租约，重启后不必等租约过期。
+    try { releaseHeldLeases(); } catch (err) { log(`释放租约失败：${err.message}`); }
+    server.close(() => { db.close(); process.exit(code); });
+    server.closeIdleConnections?.();
+    // 长连接或卡住的请求不阻止退出，交给容器重启。
+    setTimeout(() => process.exit(code), 8000).unref();
+  };
+  process.on('SIGINT', () => stop(0));
+  process.on('SIGTERM', () => stop(0));
+  process.on('unhandledRejection', (err) => log(`未处理的异步错误：${err?.stack || err}`));
+  process.on('uncaughtException', (err) => {
+    log(`未捕获的异常，准备退出：${err?.stack || err}`);
+    stop(1);
+  });
 }

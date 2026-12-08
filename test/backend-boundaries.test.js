@@ -96,7 +96,7 @@ test('自定义 RSS 拒绝私网、内嵌凭据和非 HTTP 地址，抓取只逐
   assert.match(Object.values(failed.stats.bySource).find(s => s.error).error, /公开/);
 
   const oversized = await runDaily({ ...context, ctx: {
-    fetchImpl: async () => new Response('假 RSS', { headers: { 'Content-Length': String(2 * 1024 * 1024 + 1) } }),
+    fetchImpl: async () => new Response('假 RSS', { headers: { 'Content-Length': String(5 * 1024 * 1024 + 1) } }),
   } });
   assert.equal(oversized.stage, 'failed');
   assert.match(Object.values(oversized.stats.bySource).find(s => s.error).error, /页面过大/);
@@ -107,7 +107,7 @@ test('自定义 RSS 拒绝私网、内嵌凭据和非 HTTP 地址，抓取只逐
 });
 
 test('公网读取允许三次跳转，逐字节限制页面和 RSS 响应体', async () => {
-  const MAX = 2 * 1024 * 1024;
+  const MAX = 5 * 1024 * 1024;
   const read = fetchImpl => fetchPublicText('https://reader.example/0', { fetchImpl });
   const redirects = (last) => (url) => {
     const hop = Number(new URL(url).pathname.slice(1));

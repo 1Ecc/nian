@@ -91,15 +91,50 @@ export function isPublicHttpUrl(raw) {
   }
 }
 
+export const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+
+export async function readLimitedText(body, { ignoreBOM = false } = {}) {
+  const decoder = new TextDecoder('utf-8', { ignoreBOM });
+  const text = [];
+  let size = 0;
+  for await (const chunk of body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_TEXT_BYTES) throw new Error('页面过大，超过 5 MB');
+    text.push(decoder.decode(chunk, { stream: true }));
+  }
+  text.push(decoder.decode());
+  return text.join('');
+}
+
 /** 带超时的抓取。非 2xx 抛错，错误信息里不带请求头。 */
 export async function fetchText(url, { headers = {}, timeoutMs = 20000, fetchImpl = fetch, method = 'GET', body, redirect = 'follow' } = {}) {
   const res = await fetchImpl(url, { method, headers, body, signal: AbortSignal.timeout(timeoutMs), redirect });
   if (!res.ok) throw new Error(`${new URL(url).hostname} 返回 ${res.status}`);
-  return res.text();
+  return readLimitedText(res.body);
 }
 
 export async function fetchJson(url, opts = {}) {
   return JSON.parse(await fetchText(url, opts));
+}
+
+/** 有界并发，按输入顺序返回。遇到异常时停止派发并等已开始的任务收尾。 */
+export async function mapConcurrent(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  let failure;
+  async function worker() {
+    while (!failure && next < items.length) {
+      const index = next++;
+      try {
+        results[index] = await fn(items[index], index);
+      } catch (error) {
+        if (!failure || index < failure.index) failure = { index, error };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failure) throw failure.error;
+  return results;
 }
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

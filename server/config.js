@@ -18,6 +18,11 @@ function loadEnvFiles(files) {
   }
 }
 
+function concurrency(value, fallback) {
+  const n = Number(value);
+  return value?.trim() && Number.isInteger(n) ? Math.min(8, Math.max(1, n)) : fallback;
+}
+
 export function loadConfig(overrides = {}) {
   // 两处都不进 Git：.secrets/*.env 放密钥，根目录的 .env 放本机的运行设置。
   const root = overrides.root ?? ROOT;
@@ -29,6 +34,7 @@ export function loadConfig(overrides = {}) {
   const env = process.env;
   const publicUrls = (env.NIAN_PUBLIC_URL ?? '').split(',').map(url => url.trim().replace(/\/$/, '')).filter(Boolean);
   const xBridge = env.NIAN_X_BRIDGE?.trim();
+  const publicDailyTokens = Number(env.NIAN_PUBLIC_LLM_DAILY_TOKENS?.trim() || 400000);
   return {
     root,
     registrationOpen: env.NIAN_REGISTRATION_OPEN !== '0',
@@ -45,6 +51,12 @@ export function loadConfig(overrides = {}) {
     twitterApiKey: env.NIAN_TWITTERAPI_KEY?.trim() || '',
     wechatRssBase: env.NIAN_WECHAT_RSS_BASE?.trim().replace(/\/+$/, '') || '',
     tz: env.NIAN_TZ || 'Asia/Shanghai',
+    publicAt: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(env.NIAN_PUBLIC_AT ?? '') ? env.NIAN_PUBLIC_AT : '06:00',
+    publicLlm: {
+      baseUrl: env.NIAN_PUBLIC_LLM_BASE?.trim() || 'https://api.deepseek.com',
+      model: env.NIAN_PUBLIC_LLM_MODEL?.trim() || 'deepseek-flash',
+      dailyTokens: Number.isSafeInteger(publicDailyTokens) && publicDailyTokens >= 0 ? publicDailyTokens : 400000,
+    },
     // 对外可访问的地址，写进推送消息里的链接。
     publicUrl: publicUrls[0] || `http://localhost:${env.NIAN_PORT || 4180}`,
     // 每天最多 3 张卡。产品定义里写死的上限，不做成配置项。
@@ -54,6 +66,7 @@ export function loadConfig(overrides = {}) {
     // 单次归并请求的条数与字符预算，避免单批过长触发截断或结构失效。
     siftBatchSize: Number(env.NIAN_SIFT_BATCH_SIZE || 50),
     siftBatchChars: Number(env.NIAN_SIFT_BATCH_CHARS || 16000),
+    siftConcurrency: concurrency(env.NIAN_SIFT_CONCURRENCY, 3),
     // 来源自带评分（目前只有 AIHOT）低于这个数的不送模型。
     weakScore: Number(env.NIAN_WEAK_SCORE || 45),
     llm: {
@@ -73,6 +86,7 @@ export function loadConfig(overrides = {}) {
       wecomWebhook: env.NIAN_WECOM_WEBHOOK ?? '',
     },
     scheduler: env.NIAN_SCHEDULER !== 'off',
+    schedulerConcurrency: concurrency(env.NIAN_SCHEDULER_CONCURRENCY, 2),
     ...overrides,
   };
 }

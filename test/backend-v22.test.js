@@ -48,14 +48,15 @@ test('统一设置读取、枚举校验、双向同步、推送凭据只写和 0
   const get = () => request('/api/settings');
   const save = settings => request('/api/settings', settings, 'PUT');
   const defaultSettings = {
-    theme: 'light', accent: 'amber', pushTime: '08:00', language: 'zh-CN',
+    theme: 'light', accent: 'amber', pushTime: '08:00', language: 'zh-CN', autoDaily: false, dailyTime: '06:30', publicAt: '06:00',
     pushChannels: { serverchanConfigured: false, serverchanMask: '', wecomConfigured: false, webPushEnabled: false },
     pushLogs: [],
   };
   assert.deepEqual((await get()).body, defaultSettings);
   for (const input of [{ theme: 'blue' }, { accent: 'orange' }, { pushTime: '24:00' }, { pushTime: '7:05' },
     { language: 'en-US' }, { serverchanKey: '../x' }, { wecomWebhook: 'http://qyapi.weixin.qq.com/cgi-bin/webhook/send' },
-    { wecomWebhook: 'https://qyapi.weixin.qq.com.bad.example/send' }, { wecomWebhook: 'https://user:pass@qyapi.weixin.qq.com/send' }]) {
+    { wecomWebhook: 'https://qyapi.weixin.qq.com.bad.example/send' }, { wecomWebhook: 'https://user:pass@qyapi.weixin.qq.com/send' },
+    { autoDaily: 'yes' }, { dailyTime: '6:30' }, { dailyTime: '05:59' }]) {
     assert.equal((await save(input)).status, 400, JSON.stringify(input));
   }
   assert.equal(db.kvGet('settings'), null);
@@ -70,7 +71,14 @@ test('统一设置读取、枚举校验、双向同步、推送凭据只写和 0
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { serverchanKey: sendKey, wecomWebhook: webhook });
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(readPushSettings({ root: config.root }, db.user), { serverchanKey: sendKey, wecomWebhook: webhook });
-  assert.deepEqual(db.kvGet('settings'), { theme: 'dark', accent: 'teal', pushTime: '07:05', language: 'zh-CN' });
+  assert.deepEqual(db.kvGet('settings'), { theme: 'dark', accent: 'teal', pushTime: '07:05', language: 'zh-CN', autoDaily: false, dailyTime: '06:30' });
+  const daily = await save({ autoDaily: true, dailyTime: '06:45' });
+  assert.equal(daily.status, 200);
+  assert.equal(daily.body.settings.autoDaily, true);
+  assert.equal(daily.body.settings.dailyTime, '06:45');
+  assert.equal(db.kvGet('settings').theme, 'dark');
+  assert.match((await save({ dailyTime: '05:30' })).body.error, /06:00/);
+  await save({ autoDaily: false, dailyTime: '06:30' });
   assert.equal(db.kvGet('profile').pushTime, '07:05');
 
   await request('/api/profile', { pushTime: '08:30' }, 'PUT');

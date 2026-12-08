@@ -19,7 +19,7 @@ export function createEmptyServerState() {
     sources: [],
     signals: { funnel: { today: {}, week: {} }, shifts: 0, emerging: 0, sources: [], drops: [] },
     me: { dimensions: [], conditions: { invest: { hoursPerWeek: 6, budgetPerMonth: 300 }, have: [], wont: [], limits: [] }, pendingDiscoveries: [] },
-    settings: { theme: 'light', accent: 'amber', pushTime: '08:00', language: 'zh-CN', pushChannels: { serverchanConfigured: false, serverchanMask: '', wecomConfigured: false, webPushEnabled: false }, pushLogs: [] },
+    settings: { theme: 'light', accent: 'amber', pushTime: '08:00', language: 'zh-CN', autoDaily: false, dailyTime: '06:30', publicAt: '06:00', pushChannels: { serverchanConfigured: false, serverchanMask: '', wecomConfigured: false, webPushEnabled: false }, pushLogs: [] },
   };
 }
 

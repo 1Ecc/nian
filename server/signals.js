@@ -1,4 +1,4 @@
-import { visibleItems, visibleShifts, visibleSources, saveShiftState, saveRescue } from './visibility.js';
+import { allowedPublicEvidence, signalItems, signalShifts, shiftEvidence, visibleItems, visibleShifts, visibleSources, saveShiftState, saveRescue } from './visibility.js';
 import { randomUUID } from 'node:crypto';
 import { feedback } from './feedback.js';
 import { UserError } from './follow.js';
@@ -16,17 +16,20 @@ function integer(value, min) {
 }
 
 // 预告跨日补证后沿用同一 ID。每个时间窗口取其中最后一次观察，历史日仍可核查。
+const evidenceDay = 'COALESCE(CASE WHEN i.public_shift_id=s.id THEN i.public_shift_day END,i.day)';
 const observed = `WITH observations AS (
-  SELECT id,day,stage,NULL AS snapshot FROM ${visibleShifts} WHERE day BETWEEN ? AND ?
+  SELECT id,day,stage,NULL AS snapshot FROM ${signalShifts} WHERE day BETWEEN ? AND ?
   UNION ALL SELECT h.shift_id,h.day,h.stage,h.snapshot FROM shift_history h
-  JOIN ${visibleShifts} s ON s.id=h.shift_id WHERE h.day BETWEEN ? AND ?
+  JOIN ${signalShifts} s ON s.id=h.shift_id WHERE h.day BETWEEN ? AND ?
+    AND (s.owner_user_id IS NOT NULL OR EXISTS (
+      SELECT 1 FROM ${visibleItems} i WHERE ${allowedPublicEvidence} AND ${evidenceDay}<=h.day))
 ), ranked AS (
   SELECT *,ROW_NUMBER() OVER (PARTITION BY id ORDER BY day DESC) AS newest FROM observations
 )`;
 
 /** 筛选漏斗：看了多少、各种去向各多少、归并成几个变化、写成几张卡。 */
 export function funnel(db, from, to) {
-  const fates = Object.fromEntries(db.all(`SELECT fate, COUNT(*) AS n FROM ${visibleItems} WHERE day >= ? AND day <= ? GROUP BY fate`, from, to).map((r) => [r.fate, r.n]));
+  const fates = Object.fromEntries(db.all(`SELECT fate, COUNT(*) AS n FROM ${signalItems} WHERE day >= ? AND day <= ? GROUP BY fate`, from, to).map((r) => [r.fate, r.n]));
   const scanned = Object.values(fates).reduce((a, b) => a + b, 0);
   const stages = Object.fromEntries(db.all(observed + 'SELECT stage,count(*) AS n FROM ranked WHERE newest=1 GROUP BY stage', from, to, from, to).map(r => [r.stage, r.n]));
   return {
@@ -55,11 +58,11 @@ export function listItems(db, { from, to, fate, source, shift, q, limit = 60, of
   if (source) { where.push('i.source_id = ?'); args.push(source); }
   if (shift) { where.push('i.shift_id = ?'); args.push(shift); }
   if (q) { where.push('(i.title LIKE ? OR i.summary LIKE ? OR i.author LIKE ? OR src.name LIKE ? OR i.source_id LIKE ?)'); const like = `%${q.replace(/[%_]/g, '')}%`; args.push(like, like, like, like, like); }
-  const sql = `FROM ${visibleItems} i LEFT JOIN ${visibleSources} src ON src.id = i.source_id LEFT JOIN ${visibleShifts} s ON s.id = i.shift_id WHERE ${where.join(' AND ')}`;
+  const sql = `FROM ${signalItems} i LEFT JOIN ${visibleSources} src ON src.id = i.source_id LEFT JOIN ${signalShifts} s ON s.id = i.shift_id WHERE ${where.join(' AND ')}`;
   const total = db.get(`SELECT COUNT(*) AS n ${sql}`, ...args).n;
   const rows = db.all(
     `SELECT i.id, i.title, i.url, i.author, i.source_id, i.published_at, i.day, i.score, i.fate, i.fate_reason, i.rescued, i.summary,
-            i.shift_id, src.name AS source_name, s.stage, s.kind, s.title AS shift_title, s.fate AS shift_fate, s.fate_reason AS shift_reason
+            s.id AS shift_id, src.name AS source_name, s.stage, s.kind, s.title AS shift_title, s.fate AS shift_fate, s.fate_reason AS shift_reason
      ${sql} ORDER BY i.day DESC, i.rescued DESC, COALESCE(i.score, 50) DESC, i.id LIMIT ? OFFSET ?`,
     ...args, Math.min(200, integer(limit, 1)), integer(offset, 0),
   );
@@ -74,7 +77,7 @@ export function listItems(db, { from, to, fate, source, shift, q, limit = 60, of
   };
 }
 
-const shiftSelect = `SELECT s.*, c.body FROM ${visibleShifts} s LEFT JOIN cards c ON c.id=s.card_id AND c.user_id=$user`;
+const shiftSelect = `SELECT s.*, c.body FROM ${signalShifts} s LEFT JOIN cards c ON c.id=s.card_id AND c.user_id=$user`;
 
 function previewExpiry(db, current, day) {
   const expired = current.stage === 'emerging' && !current.sent_to_wait_id && daysBetween(current.day, day) > PREVIEW_EXPIRY
@@ -87,12 +90,13 @@ function previewExpiry(db, current, day) {
 }
 
 function shiftView(db, s, { current = s, day, through = null }) {
-  const evidence = db.all(`SELECT id,title,url,author AS "from",source_id AS source,COALESCE(published_at,fetched_at) AS at
-    FROM ${visibleItems} WHERE (shift_id=? OR shared_shift_id=?) AND (? IS NULL OR day<=?)
-    ORDER BY rescued DESC,id`, s.id, s.id, through, through).map(it => ({ ...it, url: evidenceUrl(it.url) }));
+  const evidence = db.all(`SELECT i.id,i.title,i.url,i.author AS "from",i.source_id AS source,COALESCE(i.published_at,i.fetched_at) AS at
+    FROM ${visibleItems} i JOIN ${visibleShifts} s ON s.id=?
+    WHERE ${shiftEvidence} AND (? IS NULL OR ${evidenceDay}<=?)
+    ORDER BY i.rescued DESC,i.id`, s.id, through, through).map(it => ({ ...it, url: evidenceUrl(it.url) }));
   const recipe = JSON.parse(s.recipe_json);
   return { id: s.id, day: s.day, stage: s.stage, kind: s.kind, title: s.title, shift: s.shift, contrast: s.shift,
-    who: s.who, count: s.item_count, fate: s.fate, reason: s.fate_reason, prioritized: Boolean(s.prioritized),
+    who: s.who, count: s.owner_user_id === null ? evidence.length : s.item_count, fate: s.fate, reason: s.fate_reason, prioritized: Boolean(s.prioritized),
     cardId: s.card_id, cardTitle: s.body ? JSON.parse(s.body).title : '', missingEvidence: s.missing_evidence,
     daysSeen: s.days_seen, sentToWaitId: s.sent_to_wait_id,
     ...(s.stage === 'emerging' && previewExpiry(db, current, day)),
@@ -112,7 +116,7 @@ export function listShifts(db, { from, to, day, stage = 'formed', kind }) {
   // 预告需要跨日观察。明确指定某一天时仍可查该天的历史快照。
   const previewFrom = shiftDay(to, 1 - PREVIEW_WINDOW);
   const start = stage === 'emerging' && (!day || from !== to) && from > previewFrom ? previewFrom : from;
-  const rows = db.all(observed + `SELECT s.*,c.body,r.snapshot FROM ranked r JOIN ${visibleShifts} s ON s.id=r.id
+  const rows = db.all(observed + `SELECT s.*,c.body,r.snapshot FROM ranked r JOIN ${signalShifts} s ON s.id=r.id
     LEFT JOIN cards c ON c.id=s.card_id AND c.user_id=$user WHERE r.newest=1 AND (?='all' OR r.stage=?)
     AND (?='' OR COALESCE(json_extract(r.snapshot,'$.kind'),s.kind)=?)
     ORDER BY r.day DESC,s.prioritized DESC,CASE s.fate WHEN 'card' THEN 0 WHEN 'pool' THEN 1 ELSE 2 END,

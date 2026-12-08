@@ -1,9 +1,8 @@
 import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
-import { isPublicHttpUrl } from '../util.js';
+import { isPublicHttpUrl, MAX_TEXT_BYTES, readLimitedText } from '../util.js';
 
-const MAX_BYTES = 2 * 1024 * 1024;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const FAKE_IP = /^198\.1[89]\./;
 
@@ -55,16 +54,8 @@ export async function fetchPublicText(raw, { fetchImpl, headers = { 'User-Agent'
         continue;
       }
       if (res.status < 200 || res.status >= 300) throw new Error(`${url.hostname} 返回 ${res.status}`);
-      if (Number(res.headers.get('content-length')) > MAX_BYTES) throw new Error('页面过大');
-      const chunks = [];
-      let size = 0;
-      for await (const chunk of res.body ?? []) {
-        const bytes = Buffer.from(chunk);
-        size += bytes.length;
-        if (size > MAX_BYTES) throw new Error('页面过大');
-        chunks.push(bytes);
-      }
-      return Buffer.concat(chunks, size).toString('utf8');
+      if (Number(res.headers.get('content-length')) > MAX_TEXT_BYTES) throw new Error('页面过大，超过 5 MB');
+      return await readLimitedText(res.body, { ignoreBOM: true });
     } finally {
       res.close();
     }
