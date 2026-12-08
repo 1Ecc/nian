@@ -10,7 +10,7 @@ import { loadConfig, requestHost, requestProtocol } from './config.js';
 import { openDb } from './db.js';
 import { UserError } from './follow.js';
 import { createSwitchableLlm } from './llm/index.js';
-import { seedSources } from './pipeline/run.js';
+import { releaseHeldLeases, seedSources } from './pipeline/run.js';
 import { startScheduler } from './scheduler.js';
 import { createWebAssets } from './web-assets.js';
 
@@ -170,6 +170,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const stop = (code = 0) => {
     if (stopping) return;
     stopping = true;
+    // 先释放本进程持有的日批租约，重启后不必等租约过期。
+    try { releaseHeldLeases(); } catch (err) { log(`释放租约失败：${err.message}`); }
     server.close(() => { db.close(); process.exit(code); });
     server.closeIdleConnections?.();
     // 长连接或卡住的请求不阻止退出，交给容器重启。
