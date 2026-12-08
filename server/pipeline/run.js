@@ -184,15 +184,42 @@ export function runDaily(options) {
     return current.promise.then(() => runDaily(options));
   }
   const key = `run_lock:${day}`;
-  const promise = withLease(db, key, () => executeDaily(options)).then(result => result
-    ?? getRun(db, day) ?? { day, stage: 'fetching', stats: {}, note: '当天日批正在运行' }
-  ).finally(() => users.delete(db.userId));
+  const promise = withLease(db, key, () => {
+    options.onAcquired?.();
+    return executeDaily(options);
+  }).then(result => result ?? {
+    ...(getRun(db, day) ?? { day, stage: 'fetching', stats: {}, note: '当天日批正在运行' }),
+    locked: true,
+  }).finally(() => users.delete(db.userId));
   users.set(db.userId, { day, promise });
   return promise;
 }
 
 const running = new WeakMap();
 const LEASE_MS = 20 * 60 * 1000;
+const heldLeases = new Set();
+
+function releaseLease(lease) {
+  if (!heldLeases.has(lease)) return;
+  const { db, key, owner, heartbeat } = lease;
+  clearInterval(heartbeat);
+  db.tx(() => {
+    if (db.kvGet(key)?.owner === owner) db.kvDelete(key);
+  });
+  heldLeases.delete(lease);
+}
+
+export function releaseHeldLeases() {
+  const errors = [];
+  for (const lease of heldLeases) {
+    try {
+      releaseLease(lease);
+    } catch (err) {
+      errors.push(err);
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, '释放日批或共享抓取租约失败');
+}
 
 async function withLease(db, key, action) {
   const owner = randomUUID();
@@ -209,13 +236,12 @@ async function withLease(db, key, action) {
     });
   }, LEASE_MS / 4);
   heartbeat.unref();
+  const lease = { db, key, owner, heartbeat };
+  heldLeases.add(lease);
   try {
     return await action();
   } finally {
-    clearInterval(heartbeat);
-    db.tx(() => {
-      if (db.kvGet(key)?.owner === owner) db.kvDelete(key);
-    });
+    releaseLease(lease);
   }
 }
 

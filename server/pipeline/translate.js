@@ -2,7 +2,7 @@ import { visibleItems, visibleShifts, saveShiftState } from '../visibility.js';
 // 译：对照用户档案，把当天的变化写成主卡、叫醒卡和野卡。
 // 卡上的依据（来源、链接、时间）由代码从库里取，不让模型自己写，保证“依据可查”。
 import fs from 'node:fs';
-import { clip, evidenceUrl, daysBetween, nowIso, shiftDay } from '../util.js';
+import { clip, evidenceUrl, daysBetween, nowIso, shiftDay, mapConcurrent } from '../util.js';
 import { getProfile } from '../profile.js';
 import { trialSlots } from '../follow-state.js';
 import { LlmError, LlmPending } from '../llm/index.js';
@@ -147,19 +147,21 @@ async function writeRanked(picks, write, stats) {
     if (!(err instanceof LlmError) || err.code !== 'truncated' || picks.length <= 1) throw err;
   }
 
-  const cards = [];
-  let failure;
-  for (const pick of picks) {
+  const results = await mapConcurrent(picks, 2, async pick => {
     try {
       const result = await writePicks([pick]);
       if (!result.cards.length) throw new LlmError(`模型没有写出 ${pick.shiftKey} 的卡片`, { code: 'invalid' });
-      cards.push(...result.cards);
-      stats.invalid += result.invalid;
+      return result;
     } catch (err) {
-      stats.invalid += 1;
-      if (!failure || err instanceof LlmPending) failure = err;
+      return { cards: [], invalid: 1, error: err };
     }
+  });
+  let failure;
+  for (const result of results) {
+    stats.invalid += result.invalid;
+    if ('error' in result && (!failure || result.error instanceof LlmPending)) failure = result.error;
   }
+  const cards = results.flatMap(result => result.cards);
   if (!cards.length) throw failure;
   return { cards, emptyNote: '' };
 }
@@ -207,7 +209,10 @@ export async function translateDay({ db, llm, config, day }) {
   let out = { cards: [], emptyNote: '' };
   if (byKey.size) {
     const user = userBlock(db, day, profile);
+    let writeCount = 0;
+    let latestModelCall = 0;
     const write = async (keys, selection) => {
+      const call = ++writeCount;
       try {
         const result = await llm.json({
           day,
@@ -220,7 +225,10 @@ export async function translateDay({ db, llm, config, day }) {
           schema: ranked ? RankedTranslateOutput : TranslateOutput,
         });
         stats.usage = addUsage(stats.usage, result.usage);
-        stats.model = result.model;
+        if (call > latestModelCall) {
+          latestModelCall = call;
+          stats.model = result.model;
+        }
         return result.data;
       } catch (err) {
         stats.usage = addUsage(stats.usage, failedUsage(err));

@@ -18,6 +18,11 @@ function loadEnvFiles(files) {
   }
 }
 
+function concurrency(value, fallback) {
+  const n = Number(value);
+  return value?.trim() && Number.isInteger(n) ? Math.min(8, Math.max(1, n)) : fallback;
+}
+
 export function loadConfig(overrides = {}) {
   // 两处都不进 Git：.secrets/*.env 放密钥，根目录的 .env 放本机的运行设置。
   const root = overrides.root ?? ROOT;
@@ -54,6 +59,7 @@ export function loadConfig(overrides = {}) {
     // 单次归并请求的条数与字符预算，避免单批过长触发截断或结构失效。
     siftBatchSize: Number(env.NIAN_SIFT_BATCH_SIZE || 50),
     siftBatchChars: Number(env.NIAN_SIFT_BATCH_CHARS || 16000),
+    siftConcurrency: concurrency(env.NIAN_SIFT_CONCURRENCY, 3),
     // 来源自带评分（目前只有 AIHOT）低于这个数的不送模型。
     weakScore: Number(env.NIAN_WEAK_SCORE || 45),
     llm: {
@@ -73,6 +79,7 @@ export function loadConfig(overrides = {}) {
       wecomWebhook: env.NIAN_WECOM_WEBHOOK ?? '',
     },
     scheduler: env.NIAN_SCHEDULER !== 'off',
+    schedulerConcurrency: concurrency(env.NIAN_SCHEDULER_CONCURRENCY, 2),
     ...overrides,
   };
 }

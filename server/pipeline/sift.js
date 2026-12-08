@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { LlmError, LlmPending } from '../llm/index.js';
 import { visibleItems, visibleShifts, saveItemState } from '../visibility.js';
-import { canonicalUrl, clip, daysBetween, normTitle, shiftDay, evidenceUrl, nowIso } from '../util.js';
+import { canonicalUrl, clip, daysBetween, normTitle, shiftDay, evidenceUrl, nowIso, mapConcurrent } from '../util.js';
 import { parseSiftLenient, SiftWireOutput } from './schemas.js';
 
 const PROMPT = fs.readFileSync(new URL('./prompts/sift.md', import.meta.url), 'utf8');
@@ -223,8 +223,8 @@ async function siftBatch({ llm, day, scope, model, batch, previews, priorById, d
   } catch (err) {
     if (err instanceof LlmError && err.code === 'truncated' && batch.length >= 4 && depth < 4) {
       const mid = Math.ceil(batch.length / 2);
-      const left = await siftBatch({ llm, day, scope, model, batch: batch.slice(0, mid), previews, priorById, depth: depth + 1 });
-      const right = await siftBatch({ llm, day, scope, model, batch: batch.slice(mid), previews, priorById, depth: depth + 1 });
+      const [left, right] = await mapConcurrent([batch.slice(0, mid), batch.slice(mid)], 2, part =>
+        siftBatch({ llm, day, scope, model, batch: part, previews, priorById, depth: depth + 1 }));
       return {
         proposals: [...left.proposals, ...right.proposals],
         ignored: [...left.ignored, ...right.ignored],
@@ -372,22 +372,21 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
   const canResume = progress?.fingerprint === fingerprint && Array.isArray(progress.batches) && progress.batches.length === batches.length;
   const batchResults = canResume ? progress.batches.map((b) => (b && Array.isArray(b.proposals) ? b : null)) : Array(batches.length).fill(null);
 
-  let firstError;
-  const failedIds = new Set();
-  for (let i = 0; i < batches.length; i += 1) {
-    if (batchResults[i]) continue;
+  const batchErrors = [];
+  await mapConcurrent(batches, config.siftConcurrency ?? 3, async (batch, i) => {
+    if (batchResults[i]) return;
     try {
       batchResults[i] = await siftBatch({
-        llm, day, scope, model: config.llm.siftModel, batch: batches[i], previews, priorById,
+        llm, day, scope, model: config.llm.siftModel, batch, previews, priorById,
       });
     } catch (err) {
       if (err instanceof LlmPending || !(err instanceof LlmError)) throw err;
-      firstError ??= err;
-      for (const it of batches[i]) failedIds.add(it.id);
+      batchErrors[i] = err;
       batchResults[i] = { failed: true, error: err.message };
     }
-    onProgress?.({ fingerprint, batches: batchResults });
-  }
+    onProgress?.({ fingerprint, batches: [...batchResults] });
+  });
+  const failedIds = new Set(batches.flatMap((batch, i) => batchErrors[i] ? batch.map(it => it.id) : []));
   stats.batches = batches.length;
   stats.unsifted = failedIds.size;
   const retry = failedIds.size ? { fingerprint, failedIds: [...failedIds] } : null;
@@ -396,7 +395,7 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
       saveFates(db, fates);
       onComplete?.(stats, retry);
     }));
-    throw firstError;
+    throw batchErrors.find(Boolean);
   }
 
   let totalUsage = null;
