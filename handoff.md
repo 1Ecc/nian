@@ -1,10 +1,10 @@
 # 小念 Nian 交接
 
-更新于 **2026-12-08**。`feat/frontend-v3` 已经通过 PR #1 合进 `main`。当前开发分支是 `feat/perf-cost`，在 worktree `../Nian-perf` 里，还没有合并，也没有部署。公网预发 [nian.eccxai.com](https://nian.eccxai.com) 仍运行 2026-11-30 的版本。
+更新于 **2026-12-09**。`feat/perf-cost` 已经通过 PR #2 合进 `main`（`7a6db7a`），并于 2026-12-09 07:25（北京时间）部署到公网预发 [nian.eccxai.com](https://nian.eccxai.com)。
 
 接手先看 [Spec 索引](docs/spec/INDEX.md)。运行与上线步骤以 [部署方案](docs/global/delivery/部署方案.md) 为准，产品边界以 [产品定义](docs/global/product/产品定义.md) 和 [形态与定位决策](docs/global/product/形态与定位决策.md) 为准。性能与成本方案见 [08 design](docs/spec/08-性能与成本/design.md) 和 [ADR-0011](docs/spec/ADR/0011-platform-public-sift-and-daily-schedule.md)。管线与信源见 [07 design](docs/spec/07-管线与信源/design.md)。
 
-## 本分支做了什么（`feat/perf-cost`，相对 main）
+## 最近合入（PR #2 `feat/perf-cost`）
 
 | 提交 | 内容 |
 | --- | --- |
@@ -14,18 +14,18 @@
 | `perf(pipeline)` | 筛选批次并发、写卡兜底并发、租约感知的重试计数、账号并发池、请求体 5 MB 上限、关停释放租约 |
 | `feat(public-sift)` | 公共信号每天 06:00 全站只筛一次，使用平台密钥和 DeepSeek V4.1 Flash，每日 token 预算 40 万；失败 3 次后降级为只写私人信号，未筛完的条目次日续筛。账号按各自的「定时写卡」时刻跑日批 |
 
-上线前要做三件事：
-1. 把平台密钥写进服务器 `.secrets/public-llm.json`，内容为 `{"apiKey": "..."}`，权限 0600。没有这个文件时，系统退回旧行为，由各账号自己筛。
-2. 打开 `NIAN_SCHEDULER`。如需调整公共处理时刻，设置 `NIAN_PUBLIC_AT`。
-3. 在设置里为每个账号打开「每天定时写卡」，它默认关。
+预发已完成上线配置：
+- 平台密钥在凭据卷的 `.secrets/public-llm.json`（0600）。换 DeepSeek 密钥时，这个文件要同步更新。没有这个文件时，系统退回旧行为，由各账号自己筛。
+- 服务器 `/opt/nian-preview/.env` 已设 `NIAN_SCHEDULER=on`。公共处理时刻仍用默认 06:00，可用 `NIAN_PUBLIC_AT` 调整。
+- 「每天定时写卡」默认关，需要各账号在设置里自己打开。
 
 ## 当前运行状态
 
 | 项目 | 当前状态 |
 | --- | --- |
-| 本机 | launchd 服务 `com.nian.server` 跑的是 `main`。`feat/perf-cost` 上 `npm test` 240/240 通过，`npm run check:docs` 通过 |
+| 本机 | launchd 服务 `com.nian.server`。`main` 上 `npm test` 240/240 通过，`npm run check:docs` 通过 |
 | 本机模型 | `deepseek-flash`（OpenAI 兼容适配器）。12-08 全天约 4.2 万输入、2.2 万输出 token |
-| VPS | RackNerd 洛杉矶，`<预发服务器 IP>`，Ubuntu 24.04。`/opt/nian-preview` 下 Docker Compose 项目 `nian-preview`，Caddy 反代 `127.0.0.1:4180`，预发定时器关闭 |
+| VPS | RackNerd 洛杉矶，`<预发服务器 IP>`，Ubuntu 24.04。`/opt/nian-preview` 下 Docker Compose 项目 `nian-preview`，Caddy 反代 `127.0.0.1:4180` 并压缩接口 JSON。镜像 `nian-preview-nian:7a6db7a`，回滚镜像 `:before-perf-cost`，旧发行目录 `/opt/nian-preview-prev-20261208-2324`。定时器已开。运维账号 `nianops` 另有本 Mac 的部署密钥 `~/.ssh/nian_deploy_macmini` |
 | 数据 | 服务器数据卷 `nian-preview_nian_data` 与凭据卷 `nian-preview_nian_secrets`，与本地 `data/nian.db`、`.secrets/` 独立 |
 | 账号 | 公网预发开放自助注册，须通过 ALTCHA 校验；管理员授权按 [ADR-0008](docs/spec/ADR/0008-explicit-site-admin-provisioning.md) |
 
@@ -38,10 +38,10 @@
 
 ## 下一步
 
-- [ ] 审阅并合并 `feat/perf-cost`，然后按 [部署方案](docs/global/delivery/部署方案.md) 发版到预发（部署走 `npm ci`，要重新构建镜像），再按上面三件事配置。
-- [ ] **第一次真实 06:00 公共处理**。看系统账号的 `llm_calls`（`scope='public'`，确认 token 在预算内、`attempts`、`cached`），以及 kv 里的 `public_sift:<day>`（`ready`、`degraded`）。
+- [x] 发版 `7a6db7a`。部署后立即跑了第一次公共处理（12-09）：220 条候选分 5 批筛完，都是一次成功，得到 25 个共享变化；共 2.4 万输入、1.0 万输出 token，约为每日预算的 8.5%，没有思考 token。
+- [ ] **看后续几天 06:00 的公共处理**。重点看 `llm_calls`（`scope='public'`）和 kv 里 `public_sift:<day>` 的 `degraded`。
+- [ ] **定时写卡**。打开「每天定时写卡」的账号，第二天确认按时出卡。
 - [ ] **验收公网入口**。国内宽带和手机流量实测首页与「今日」接口，验证跨账号隔离、设备配对和真实订阅。
-- [ ] **发版记录**。记录提交、镜像校验值与部署时间。
 - [ ] 后续优化见 [08 todo](docs/spec/08-性能与成本/todo.md) P1/P2：离线回放评测、translate thinking 评测、标题先筛、自适应批大小、公共筛选改用自托管小模型。
 
 ## 注意
