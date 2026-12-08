@@ -2,12 +2,13 @@
 // 每一条都会在当前账号留下去向和理由，信号页据此展示筛选过程。
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { LlmError } from '../llm/index.js';
+import { LlmError, LlmPending } from '../llm/index.js';
 import { visibleItems, visibleShifts, saveItemState } from '../visibility.js';
 import { canonicalUrl, clip, daysBetween, normTitle, shiftDay, evidenceUrl, nowIso } from '../util.js';
-import { SiftWireOutput } from './schemas.js';
+import { parseSiftLenient, SiftWireOutput } from './schemas.js';
 
 const PROMPT = fs.readFileSync(new URL('./prompts/sift.md', import.meta.url), 'utf8');
+const PROMPT_HASH = createHash('sha256').update(PROMPT).digest('hex').slice(0, 8);
 const MAX_SHIFTS = 25;
 const PER_SOURCE = 25; // 每个来源在送模型的候选里至少保有的名额
 
@@ -140,6 +141,12 @@ export function prefilter(db, config, day, scope = 'public') {
   });
 }
 
+export function pendingSiftScopes(db, day, ids) {
+  const rows = db.all(`SELECT i.id, CASE WHEN ${itemScope.public} THEN 'public' ELSE 'private' END AS scope
+    FROM json_each(?) r JOIN ${visibleItems} i ON i.id=r.value WHERE i.day=? AND i.fate='new'`, JSON.stringify(ids), day);
+  return new Map(rows.map(({ id, scope }) => [id, scope]));
+}
+
 const line = (it, n) => `[${n}] ${it.author || it.source_id} | ${clip(it.title, 90)} | ${clip(it.summary, 180)}${it.echo ? `（另有 ${it.echo} 个来源在说同一件事）` : ''}`;
 
 function recipeFrom(raw, items) {
@@ -170,7 +177,7 @@ function chunkCandidates(candidates, batchSize = 50, batchChars = 16000) {
   return batches;
 }
 
-function addUsage(total, next) {
+export function addUsage(total, next) {
   if (!next) return total;
   const base = total || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   return {
@@ -211,9 +218,10 @@ async function siftBatch({ llm, day, scope, model, batch, previews, priorById, d
       system: PROMPT,
       user,
       schema: SiftWireOutput,
+      parse: parseSiftLenient,
     });
   } catch (err) {
-    if (err instanceof LlmError && err.code === 'truncated' && batch.length >= 10 && depth < 3) {
+    if (err instanceof LlmError && err.code === 'truncated' && batch.length >= 4 && depth < 4) {
       const mid = Math.ceil(batch.length / 2);
       const left = await siftBatch({ llm, day, scope, model, batch: batch.slice(0, mid), previews, priorById, depth: depth + 1 });
       const right = await siftBatch({ llm, day, scope, model, batch: batch.slice(mid), previews, priorById, depth: depth + 1 });
@@ -224,16 +232,19 @@ async function siftBatch({ llm, day, scope, model, batch, previews, priorById, d
         usage: addUsage(left.usage, right.usage),
         model: right.model || left.model,
         splits: 1 + left.splits + right.splits,
+        dropped: left.dropped + right.dropped,
       };
     }
     throw err;
   }
 
+  // 本机适配器可直接返回按 schema 校验后的结构。
+  const { data, dropped } = result.data?.dropped === undefined ? parseSiftLenient(result.data) : result.data;
   const seenIds = new Set();
   const proposals = [];
   const overflowIgnored = [];
-  for (const s of result.data.shifts) {
-    const picked = [...new Set(s.items)].map((n) => batch[n - 1]).filter((it) => it && !seenIds.has(it.id));
+  for (const s of data.shifts) {
+    const picked = s.items.map((n) => batch[n - 1]).filter((it) => it && !seenIds.has(it.id));
     if (!picked.length) continue;
     const stage = s.stage === 'emerging' ? 'emerging' : 'formed';
     const continues = priorById.has(s.continues) ? s.continues : '';
@@ -262,7 +273,7 @@ async function siftBatch({ llm, day, scope, model, batch, previews, priorById, d
     });
   }
   const ignored = [];
-  for (const g of result.data.ignored) {
+  for (const g of data.ignored) {
     for (const n of g.items) {
       const it = batch[n - 1];
       if (!it || seenIds.has(it.id)) continue;
@@ -277,6 +288,7 @@ async function siftBatch({ llm, day, scope, model, batch, previews, priorById, d
     usage: result.usage || null,
     model: result.model || '',
     splits: 0,
+    dropped,
   };
 }
 
@@ -323,9 +335,14 @@ function mergeProposals(allProposals) {
 }
 
 /** 每个范围独立归并，私人线索和历史预告都不会进入公共请求。 */
-export async function siftDay({ db, llm, config, day, scope = 'public', progress = null, onProgress, onComplete }) {
-  const { candidates, counts, fates } = planPrefilter(db, config, day, scope);
-  const stats = { ...counts, candidates: candidates.length, shifts: 0, inShifts: 0, offtopic: 0, batches: 0, splits: 0, usage: null };
+export async function siftDay({ db, llm, config, day, scope = 'public', progress = null, retryIds, onProgress, onComplete, onAllFailed }) {
+  const { candidates, counts, fates } = retryIds ? {
+    candidates: db.all(`SELECT i.* FROM json_each(?) r JOIN ${visibleItems} i ON i.id=r.value
+      WHERE i.day=? AND i.fate='new' AND ${itemScope[scope]} ORDER BY r.key`, JSON.stringify(retryIds), day),
+    counts: { dup: 0, weak: 0 },
+    fates: [],
+  } : planPrefilter(db, config, day, scope);
+  const stats = { ...counts, candidates: candidates.length, shifts: 0, inShifts: 0, offtopic: 0, batches: 0, splits: 0, dropped: 0, unsifted: 0, usage: null };
   if (!candidates.length) {
     db.tx(() => {
       saveFates(db, fates);
@@ -335,17 +352,19 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
   }
 
   // 模型这一步如果没做成，候选仍是“还没筛”的状态，下次从这里接着来。
-  const previews = db.all(`SELECT s.id,s.title,s.missing_evidence FROM ${visibleShifts} s
+  const prior = db.all(`SELECT s.id,s.title,s.missing_evidence FROM ${visibleShifts} s
     WHERE s.stage='emerging' AND s.day BETWEEN ? AND ? AND ${previewScope[scope]}
-    ORDER BY s.day DESC,s.id LIMIT 50`, shiftDay(day, -7), shiftDay(day, -1));
-  const priorById = new Map(previews.map((s) => [s.id, s]));
+    ORDER BY s.day DESC,s.id LIMIT 20`, shiftDay(day, -7), shiftDay(day, -1));
+  const priorById = new Map(prior.map((s) => [s.id, s]));
+  const previews = prior.map(({ id, title, missing_evidence }) => ({ id, title, missing_evidence: clip(missing_evidence, 60) }));
   const candidateById = new Map(candidates.map((it) => [it.id, it]));
   const batchSize = Math.max(1, config.siftBatchSize || 50);
   const batchChars = Math.max(500, config.siftBatchChars || 16000);
   const batches = chunkCandidates(candidates, batchSize, batchChars);
   const fingerprint = createHash('sha256').update(JSON.stringify({
     candidates: candidates.map((it) => it.id),
-    previews: previews.map((p) => p.id),
+    previews,
+    prompt: PROMPT_HASH,
     batchSize,
     batchChars,
   })).digest('hex').slice(0, 16);
@@ -353,18 +372,31 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
   const canResume = progress?.fingerprint === fingerprint && Array.isArray(progress.batches) && progress.batches.length === batches.length;
   const batchResults = canResume ? progress.batches.map((b) => (b && Array.isArray(b.proposals) ? b : null)) : Array(batches.length).fill(null);
 
+  let firstError;
+  const failedIds = new Set();
   for (let i = 0; i < batches.length; i += 1) {
     if (batchResults[i]) continue;
-    batchResults[i] = await siftBatch({
-      llm,
-      day,
-      scope,
-      model: config.llm.siftModel,
-      batch: batches[i],
-      previews,
-      priorById,
-    });
+    try {
+      batchResults[i] = await siftBatch({
+        llm, day, scope, model: config.llm.siftModel, batch: batches[i], previews, priorById,
+      });
+    } catch (err) {
+      if (err instanceof LlmPending || !(err instanceof LlmError)) throw err;
+      firstError ??= err;
+      for (const it of batches[i]) failedIds.add(it.id);
+      batchResults[i] = { failed: true, error: err.message };
+    }
     onProgress?.({ fingerprint, batches: batchResults });
+  }
+  stats.batches = batches.length;
+  stats.unsifted = failedIds.size;
+  const retry = failedIds.size ? { fingerprint, failedIds: [...failedIds] } : null;
+  if (failedIds.size === candidates.length) {
+    onAllFailed?.(() => db.tx(() => {
+      saveFates(db, fates);
+      onComplete?.(stats, retry);
+    }));
+    throw firstError;
   }
 
   let totalUsage = null;
@@ -374,9 +406,11 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
   const allIgnored = [];
   const batchOverflow = [];
   for (const res of batchResults) {
+    if (res.failed) continue;
     totalUsage = addUsage(totalUsage, res.usage);
     if (res.model) lastModel = res.model;
     totalSplits += res.splits || 0;
+    stats.dropped += res.dropped || 0;
     allProposals.push(...res.proposals);
     allIgnored.push(...res.ignored);
     if (res.overflowIgnored?.length) batchOverflow.push(...res.overflowIgnored);
@@ -385,7 +419,6 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
 
   stats.usage = totalUsage;
   stats.model = lastModel;
-  stats.batches = batches.length;
   stats.splits = totalSplits;
   const used = new Set();
   db.tx(() => {
@@ -437,8 +470,10 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
     };
     for (const g of allIgnored) mark(candidateById.get(g.id), g.reason);
     for (const o of [...overflowIgnored, ...batchOverflow]) mark(candidateById.get(o.id), o.reason);
-    for (const it of candidates) mark(it, '模型没有交代去向，按无关处理');
-    onComplete?.(stats);
+    for (const it of candidates) {
+      if (!failedIds.has(it.id)) mark(it, '和个人能做的事关系不大');
+    }
+    onComplete?.(stats, retry);
   });
   return stats;
 }

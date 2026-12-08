@@ -1,22 +1,23 @@
 // Claude API 接入，用官方 SDK。
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import { LlmError, validate } from './index.js';
+import { LlmError, stepTimeoutMs, validate } from './index.js';
 
 // 支持“拒答后由服务端换模型重跑”的模型。Haiku 5.5 不支持，发了会报错。
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const supportsFallback = (model) => /^claude-(fable-5-[12]|opus-5|sonnet-5-5)/.test(model);
 
-function describe(err) {
-  if (err instanceof Anthropic.AuthenticationError) return new LlmError('模型密钥无效或没有配置', { cause: err });
-  if (err instanceof Anthropic.PermissionDeniedError) return new LlmError('当前密钥没有权限调用这个模型', { cause: err });
-  if (err instanceof Anthropic.RateLimitError) return new LlmError('模型接口限流，稍后重试', { cause: err, retryable: true });
-  if (err instanceof Anthropic.BadRequestError) return new LlmError('模型接口拒绝了请求，请检查模型名称、权限及支持的参数', { cause: err });
+function describe(err, model) {
+  const options = { cause: err, meta: { model } };
+  if (err instanceof Anthropic.AuthenticationError) return new LlmError('模型密钥无效或没有配置', options);
+  if (err instanceof Anthropic.PermissionDeniedError) return new LlmError('当前密钥没有权限调用这个模型', options);
+  if (err instanceof Anthropic.RateLimitError) return new LlmError('模型接口限流，稍后重试', { ...options, retryable: true });
+  if (err instanceof Anthropic.BadRequestError) return new LlmError('模型接口拒绝了请求，请检查模型名称、权限及支持的参数', options);
   if (err instanceof Anthropic.APIConnectionError) {
     const reason = [err?.message, err?.cause?.message, err?.cause?.cause?.message].find((m) => /地址未解析到公网|模型接口不能重定向|模型接口须使用公网/.test(m || ''));
-    return new LlmError(reason ? `连不上模型接口（${reason}）` : '连不上模型接口', { cause: err, retryable: true });
+    return new LlmError(reason ? `连不上模型接口（${reason}）` : '连不上模型接口', { ...options, retryable: true });
   }
-  if (err instanceof Anthropic.APIError) return new LlmError(`模型接口出错（${err.status ?? '未知状态'}）`, { cause: err, retryable: (err.status ?? 0) >= 500 });
+  if (err instanceof Anthropic.APIError) return new LlmError(`模型接口出错（${err.status ?? '未知状态'}）`, { ...options, retryable: (err.status ?? 0) >= 500 });
   return err;
 }
 
@@ -28,8 +29,8 @@ export function createAnthropicLlm(config, { anthropicClient, fetchImpl } = {}) 
   return {
     name: 'anthropic',
     live: true,
-    async json({ step, model, effort = 'high', system, shared = '', user, schema, maxTokens = 16000, cacheShared = false }) {
-      if (explicit && !config.llm.apiKey) throw new LlmError('请填写你自己的 API 密钥');
+    async json({ step, model, effort = 'high', system, shared = '', user, schema, parse, maxTokens = 16000, cacheShared = false, timeoutMs = stepTimeoutMs(step) }) {
+      if (explicit && !config.llm.apiKey) throw new LlmError('请填写你自己的 API 密钥', { meta: { model } });
       const content = [];
       if (shared) content.push({ type: 'text', text: shared, ...(cacheShared ? { cache_control: { type: 'ephemeral' } } : {}) });
       content.push({ type: 'text', text: user });
@@ -41,21 +42,23 @@ export function createAnthropicLlm(config, { anthropicClient, fetchImpl } = {}) 
         output_config: { effort, format: zodOutputFormat(schema) },
         messages: [{ role: 'user', content }],
       };
+      const options = { timeout: timeoutMs };
       let message;
       try {
         message = config.llm.fallbacks !== 'off' && supportsFallback(model)
-          ? await client.beta.messages.create({ ...params, betas: [FALLBACK_BETA], fallbacks: 'default' })
-          : await client.messages.create(params);
+          ? await client.beta.messages.create({ ...params, betas: [FALLBACK_BETA], fallbacks: 'default' }, options)
+          : await client.messages.create(params, options);
       } catch (err) {
-        throw describe(err);
+        throw describe(err, model);
       }
+      const meta = { model: message.model || model, usage: message.usage || null };
       if (message.stop_reason === 'refusal') {
-        throw new LlmError(`模型拒绝了这次请求（${step}）${message.stop_details?.category ? `：${message.stop_details.category}` : ''}`);
+        throw new LlmError(`模型拒绝了这次请求（${step}）${message.stop_details?.category ? `：${message.stop_details.category}` : ''}`, { meta });
       }
       if (message.stop_reason === 'max_tokens') {
         throw new LlmError(`模型输出被截断（${step}），需要调大 max_tokens 或减少候选条数`, {
           code: 'truncated',
-          meta: { stopReason: 'max_tokens', model: message.model, usage: message.usage || null },
+          meta: { ...meta, stopReason: 'max_tokens' },
         });
       }
       const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
@@ -63,11 +66,11 @@ export function createAnthropicLlm(config, { anthropicClient, fetchImpl } = {}) 
       try {
         raw = JSON.parse(text);
       } catch (err) {
-        throw new LlmError(`模型输出不是合法的 JSON（${step}）`, { cause: err });
+        throw new LlmError(`模型输出不是合法的 JSON（${step}）`, { cause: err, meta });
       }
       const u = message.usage || {};
       return {
-        data: validate(schema, raw, step),
+        data: validate(schema, raw, step, parse),
         usage: { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 },
         model: message.model,
       };

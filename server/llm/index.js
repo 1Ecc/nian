@@ -1,5 +1,5 @@
 // 模型接入。流水线只认一个接口：
-//   llm.json({ day, step, scope, model, effort, system, shared, user, schema }) → { data, usage, model }
+//   llm.json({ day, step, scope, model, effort, system, shared, user, schema, parse, timeoutMs }) → { data, usage, model }
 // scope 区分归并输入范围，shared 是请求内可供模型供应商缓存的前缀。
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -32,8 +32,15 @@ export class LlmError extends Error {
   }
 }
 
+export function stepTimeoutMs(step) {
+  if (step === 'sift') return 180_000;
+  if (['translate', 'rank', 'write'].includes(step)) return 300_000;
+  return 120_000;
+}
+
 /** 按结构校验模型输出，不合格抛 LlmError。 */
-export function validate(schema, raw, step) {
+export function validate(schema, raw, step, parse) {
+  if (parse) return parse(raw);
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
@@ -49,7 +56,7 @@ function createManualLlm(config) {
   return {
     name: 'manual',
     live: false,
-    async json({ day, step, scope, system, shared = '', user, schema }) {
+    async json({ day, step, scope, system, shared = '', user, schema, parse }) {
       const dir = path.join(root, 'llm', day);
       let name = step;
       if (step === 'sift' && ['public', 'private'].includes(scope)) {
@@ -67,7 +74,7 @@ function createManualLlm(config) {
         } catch (err) {
           throw new LlmError(`${resFile} 不是合法的 JSON`, { cause: err });
         }
-        return { data: validate(schema, raw, step), usage: null, model: 'manual' };
+        return { data: validate(schema, raw, step, parse), usage: null, model: 'manual' };
       }
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const doc = [
@@ -105,7 +112,7 @@ export function createFixtureLlm(handlers) {
       const h = handlers[req.step];
       if (!h) throw new LlmError(`fixture 里没有 ${req.step}`);
       const raw = typeof h === 'function' ? await h(req) : h;
-      return { data: validate(req.schema, raw, req.step), usage: null, model: 'fixture' };
+      return { data: validate(req.schema, raw, req.step, req.parse), usage: null, model: 'fixture' };
     },
   };
 }

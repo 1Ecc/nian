@@ -89,7 +89,7 @@ test('日批端到端：每一条都有去向，最多 3 张卡，依据来自�
   assert.equal(f.scanned, f.dup + f.weak + f.offtopic + f.relevant + f.pending, '漏斗要对得上');
   assert.equal(f.pending, 0);
   assert.equal(f.cards, 3, '第 4 张和找不到出处的那张都不能要');
-  assert.equal(db.get(`SELECT fate_reason AS r FROM ${visibleItems} WHERE id = 'aihot:e7'`).r, '模型没有交代去向，按无关处理');
+  assert.equal(db.get(`SELECT fate_reason AS r FROM ${visibleItems} WHERE id = 'aihot:e7'`).r, '和个人能做的事关系不大');
   assert.equal(db.get(`SELECT fate_reason AS r FROM ${visibleShifts} WHERE fate = 'skipped'`).r, '和你的目标不沾边');
 
   const third = JSON.parse(db.get(`SELECT body FROM cards WHERE rank = 3`).body);

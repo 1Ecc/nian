@@ -1,6 +1,7 @@
 // 模型输出的结构。既用来约束模型（结构化输出），也用来在入库前校验。
 // 结构化输出不支持数值范围等约束，所以数量上限（例如最多 3 张卡）在代码里另行截断。
 import { z } from 'zod';
+import { LlmError } from '../llm/index.js';
 
 export const ShiftKind = z.enum(['作品', '能力', '工具', '渠道', '规则']);
 export const DimensionId = z.enum(['career', 'interest', 'efficiency', 'finance', 'health', 'growth', 'other']);
@@ -8,6 +9,7 @@ const Recipe = z.object({
   tools: z.array(z.object({ name: z.string(), role: z.string() })),
   effort: z.string(), cost: z.string(),
 });
+const IgnoredGroup = z.object({ reason: z.string(), items: z.array(z.number().int()) });
 
 export const SiftShiftWire = z.object({
   title: z.string(),
@@ -23,18 +25,60 @@ export const SiftShiftWire = z.object({
 
 export const SiftWireOutput = z.object({
   shifts: z.array(SiftShiftWire),
-  ignored: z.array(z.object({
-    reason: z.string(),
-    items: z.array(z.number().int()),
-  })),
+  ignored: z.array(IgnoredGroup).optional(),
 });
+
+const kindPattern = new RegExp(ShiftKind.options.join('|'));
+const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const string = value => typeof value === 'string' ? value.trim() : '';
+
+function siftIndexes(raw) {
+  if (!Array.isArray(raw)) return [];
+  const numbers = raw.map(value => {
+    if (typeof value === 'number') return value;
+    if (typeof value === 'string' && value.trim()) return Number(value);
+    return NaN;
+  });
+  return [...new Set(numbers.filter(Number.isInteger))];
+}
+
+export function parseSiftLenient(raw) {
+  if (!isObject(raw) || !Array.isArray(raw.shifts)) {
+    throw new LlmError('模型输出不合结构（sift）：缺少 shifts 数组', { code: 'invalid' });
+  }
+  const shifts = [];
+  for (const entry of raw.shifts) {
+    if (!isObject(entry)) continue;
+    const title = string(entry.title);
+    const shift = string(entry.shift);
+    const items = siftIndexes(entry.items);
+    if (!title || !shift || !items.length) continue;
+    const recipe = Recipe.safeParse(entry.recipe);
+    shifts.push({
+      title, shift, items, who: string(entry.who),
+      kind: string(entry.kind).match(kindPattern)?.[0] || '工具',
+      stage: entry.stage === 'emerging' ? 'emerging' : 'formed',
+      continues: string(entry.continues),
+      missingEvidence: string(entry.missingEvidence),
+      ...(recipe.success ? { recipe: recipe.data } : {}),
+    });
+  }
+  const ignored = [];
+  for (const group of Array.isArray(raw.ignored) ? raw.ignored : []) {
+    if (!isObject(group)) continue;
+    const reason = string(group.reason);
+    const items = siftIndexes(group.items);
+    if (reason && items.length) ignored.push({ reason, items });
+  }
+  return { data: { shifts, ignored }, dropped: raw.shifts.length - shifts.length };
+}
 
 export const SiftOutput = z.object({
   shifts: z.array(SiftShiftWire.refine(
     s => s.stage !== 'emerging' || (s.missingEvidence?.trim() && s.items.length >= 1 && s.items.length <= 2),
     '预告需要一至两条线索与缺失证据说明',
   )),
-  ignored: SiftWireOutput.shape.ignored,
+  ignored: z.array(IgnoredGroup),
 });
 
 export const CardDraft = z.object({

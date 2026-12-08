@@ -53,7 +53,7 @@ export function startScheduler({ db, config, llm, ctx = {}, log = () => {}, now 
           const run = getRun(scope.db, day);
           const backfill = scope.db.kvGet('needs_backfill') === true;
           const waiting = ['wait_model', 'awaiting-llm'].includes(run?.stage) && scope.llm.live;
-          const needsRun = !run || waiting || backfill || ['failed', 'fetching', 'sifting', 'translating'].includes(run.stage);
+          const needsRun = !run || waiting || backfill || (run.stage === 'done' && run.stats.partial) || ['failed', 'fetching', 'sifting', 'translating'].includes(run.stage);
           const a = attempts.get(user.id) ?? { n: 0, at: 0 };
           const modelReady = waiting && run.stage === 'wait_model';
           const canRetry = modelReady || a.n < MAX_ATTEMPTS && +t - a.at > RETRY_GAP_MS;

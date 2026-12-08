@@ -242,6 +242,12 @@ CREATE TABLE IF NOT EXISTS user_runs (
   finished_at TEXT, stats TEXT NOT NULL DEFAULT '{}', note TEXT NOT NULL DEFAULT '', error TEXT,
   PRIMARY KEY(user_id,day)
 );
+CREATE TABLE IF NOT EXISTS llm_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, day TEXT, step TEXT, scope TEXT, model TEXT,
+  input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER, ms INTEGER, outcome TEXT,
+  error_code TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS llm_calls_user_day ON llm_calls(user_id,day);
 CREATE TABLE IF NOT EXISTS user_shift_states (
   user_id TEXT NOT NULL, shift_id TEXT NOT NULL, fate TEXT NOT NULL DEFAULT 'pool',
   fate_reason TEXT NOT NULL DEFAULT '', card_id TEXT, prioritized INTEGER NOT NULL DEFAULT 0,
