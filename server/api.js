@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { getProfile, saveProfile, cleanProfile } from './profile.js';
 import { runDailyForUser } from './pipeline/run.js';
 import { ProfileDraft } from './pipeline/schemas.js';
-import { SOURCE_KINDS, sourceFeedUrl, sourceFromText, sourceWebsite } from './pipeline/sources.js';
+import { SOURCE_KINDS, resolveWechatSource, sourceContext, sourceFeedUrl, sourceFromText, sourceRunnable, sourceWebsite } from './pipeline/sources.js';
 import { recordSourceFailure, recordSourceSuccess } from './pipeline/source-health.js';
 import { buildOpml, parseOpml } from './opml.js';
 import { buildMorning, channels, PUSH_TITLE, sendAll } from './push.js';
@@ -50,6 +50,7 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
 function userApi({ db, config, llm, ctx, now, user, ip }) {
   const today = () => dayOf(now(), config.tz);
   const state = () => buildState({ db, config, llm, day: today() });
+  const sourceCtx = { ...sourceContext(config, ctx), allowFakeIp: !config.allowRemote };
 
   const range = (q) => {
     const to = q.day ?? today();
@@ -155,10 +156,11 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
       return meResult();
     }],
 
-    ['POST', /^\/api\/sources$/, (_m, body) => {
+    ['POST', /^\/api\/sources$/, async (_m, body) => {
       const text = clip(String(body.text || ''), 300);
       if (text.length < 2) throw new UserError('贴一个账号、链接或关键词');
-      const s = sourceFromText(text);
+      const parsed = sourceFromText(text, config);
+      const s = parsed.kind === 'wechat-mp' ? await resolveWechatSource(parsed, sourceCtx) : parsed;
       db.run(
         'INSERT INTO sources (id, kind, name, descr, config, enabled, builtin, created_at, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, $user)',
         `u-${crypto.randomUUID()}`, s.kind, s.name, s.descr, JSON.stringify(s.config), s.enabled, nowIso(),
@@ -204,9 +206,11 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
     }],
     ['POST', /^\/api\/sources\/([\w-]+)\/toggle$/, ([id]) => {
       db.tx(() => {
-        const s = db.get(`SELECT kind, enabled, owner_user_id FROM ${visibleSources} WHERE id = ?`, id);
+        const s = db.get(`SELECT kind, enabled, owner_user_id, config FROM ${visibleSources} WHERE id = ?`, id);
         if (!s) throw new UserError('没有这个信号源', 404);
-        if (s.kind === 'x-account') throw new UserError('X 账号暂时还盯不了', 409);
+        if (!s.enabled && !sourceRunnable({ ...s, config: JSON.parse(s.config) }, config)) {
+          throw new UserError('这个信号源暂时无法启用，请查看站点的信号源配置', 409);
+        }
         if (s.owner_user_id) db.run('UPDATE sources SET enabled=? WHERE id=? AND owner_user_id=$user', Number(!s.enabled), id);
         else db.run(`INSERT INTO user_source_prefs VALUES ($user,?,?,?) ON CONFLICT(user_id,source_id)
           DO UPDATE SET enabled=excluded.enabled,updated_at=excluded.updated_at`, id, Number(!s.enabled), nowIso());
@@ -216,16 +220,17 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
     ['POST', /^\/api\/sources\/([\w-]+)\/test$/, async ([id]) => {
       const s = db.get(`SELECT * FROM ${visibleSources} WHERE id = ?`, id);
       if (!s) throw new UserError('没有这个信号源', 404);
-      if (s.kind === 'x-account' || !Object.hasOwn(SOURCE_KINDS, s.kind)) {
+      const source = { ...s, config: JSON.parse(s.config) };
+      if (!sourceRunnable(source, config)) {
         throw new UserError('这个信号源暂不支持在线抓取测试', 409);
       }
       const started = Date.now();
       try {
         const items = await SOURCE_KINDS[s.kind](
-          { ...s, config: JSON.parse(s.config) },
+          source,
           {
-            aihotSocksProxy: config.aihotSocksProxy, ...ctx,
-            sinceIso: new Date(Date.now() - 24 * 3600 * 1000).toISOString(), maxPages: 1, allowFakeIp: !config.allowRemote,
+            ...sourceCtx,
+            sinceIso: new Date(Date.now() - 24 * 3600 * 1000).toISOString(), maxPages: 1,
           },
         );
         db.tx(() => {

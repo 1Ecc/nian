@@ -4,7 +4,7 @@ import { channels, safePushError } from './push.js';
 import { getProfile, profileMissing, profileReady } from './profile.js';
 import { dayOf, daysBetween, shiftDay } from './util.js';
 import { getSettings } from './settings.js';
-import { sourceWebsite } from './pipeline/sources.js';
+import { sourceRunnable, sourceWebsite } from './pipeline/sources.js';
 
 import { getMe } from './me.js';
 import { funnel } from './signals.js';
@@ -80,12 +80,16 @@ export function buildState({ db, config, llm, day }) {
     WHERE c.user_id=$user AND c.day BETWEEN ? AND ? GROUP BY i.source_id
   ) SELECT s.*, COALESCE(scanned.n, 0) AS scanned, COALESCE(picked.n, 0) AS picked
     FROM ${visibleSources} s LEFT JOIN scanned ON scanned.source_id = s.id LEFT JOIN picked ON picked.source_id = s.id
-    ORDER BY s.builtin DESC, s.created_at`, weekFrom, day, weekFrom, day).map(s => ({
-      id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin), runnable: s.kind !== 'x-account',
-      scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
-      lastSuccessAt: s.last_ok_at, lastErrorAt: s.last_error_at, consecutiveFailures: s.consecutive_failures || 0, error: s.last_error,
-      websiteUrl: sourceWebsite(s, JSON.parse(s.config)),
-    }));
+    ORDER BY s.builtin DESC, s.created_at`, weekFrom, day, weekFrom, day).map(s => {
+      const cfg = JSON.parse(s.config);
+      return {
+        id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin),
+        runnable: sourceRunnable({ ...s, config: cfg }, config),
+        scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
+        lastSuccessAt: s.last_ok_at, lastErrorAt: s.last_error_at, consecutiveFailures: s.consecutive_failures || 0, error: s.last_error,
+        websiteUrl: sourceWebsite(s, cfg),
+      };
+    });
 
   const lastPush = db.get(`SELECT day, channel, body, sent_at, ok, error FROM pushes WHERE user_id = $user AND channel != 'test' ORDER BY id DESC LIMIT 1`);
   const lastDecided = cards.length && cards.every((c) => c.decision)

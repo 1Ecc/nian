@@ -5,10 +5,10 @@ import { UserError } from '../follow.js';
 import { LlmPending } from '../llm/index.js';
 import { withCallLog } from '../llm/calls.js';
 import { randomUUID } from 'node:crypto';
-import { clip, isPublicHttpUrl, nowIso, stripHtml } from '../util.js';
+import { clip, isPublicHttpUrl, nowIso } from '../util.js';
 import { profileReady, getProfile } from '../profile.js';
-import { DEFAULT_SOURCES, SOURCE_KINDS } from './sources.js';
-import { fetchPublicText } from './drop-page.js';
+import { DEFAULT_SOURCES, SOURCE_KINDS, sourceContext } from './sources.js';
+import { readLink } from '../readers/index.js';
 import { recordSourceFailure, recordSourceSuccess } from './source-health.js';
 import { addUsage, pendingSiftScopes, siftDay } from './sift.js';
 import { translateDay } from './translate.js';
@@ -114,20 +114,24 @@ async function ingestDrops({ db, day, ctx }) {
   const drops = db.all(`SELECT * FROM drops WHERE user_id = $user AND status = 'new'`);
   for (const d of drops) {
     const url = d.text.match(/https?:\/\/[^\s"'<>）)]+/i)?.[0] || '';
-    let title = clip(d.text.replace(url, '').trim() || url, 100);
-    let summary = d.text;
+    let article;
     if (url && isPublicHttpUrl(url)) {
       try {
-        const html = await fetchPublicText(url, { fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp) });
-        const pageTitle = stripHtml(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '');
-        if (pageTitle) title = clip(pageTitle, 100);
-        summary = `${d.text}\n${clip(stripHtml(html), 1000)}`;
+        article = await readLink(url, ctx);
       } catch { /* 读不到正文就只用用户贴的文字 */ }
     }
+    const title = clip(article?.title || d.text.replace(url, '').trim() || url, 100);
+    const author = article?.author || '你丢的';
+    const summary = article ? `${article.author ? '（你丢的）' : ''}${d.text}\n${clip(article.text, 1000)}`.slice(0, 1200) : d.text;
     db.tx(() => {
       if (!db.get("SELECT id FROM drops WHERE user_id = $user AND id=? AND status='new'", d.id)) return;
-      insertItem(db, day, 'drop', { extId: d.id, url, title, summary, author: '你丢的', publishedAt: d.created_at, score: null }, db.userId, true);
-      db.run("UPDATE drops SET status='queued',item_id=? WHERE user_id = $user AND id=?", `drop:${d.id}`, d.id);
+      const id = `drop:${d.id}`;
+      const added = insertItem(db, day, 'drop', {
+        extId: d.id, url, title, summary, author, publishedAt: article?.publishedAt || d.created_at, score: null,
+      }, db.userId, true);
+      // 通用入库会压平空白。投喂保留用户原话与网页正文之间的换行。
+      if (added && article) db.run('UPDATE items SET summary=? WHERE id=? AND owner_user_id=$user', summary, id);
+      db.run("UPDATE drops SET status='queued',item_id=? WHERE user_id = $user AND id=?", id, d.id);
     });
   }
   return drops.length;
@@ -361,7 +365,7 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
   run.error = null;
   if (!retryingSift) run.note = '';
 
-  const effectiveCtx = { aihotSocksProxy: config.aihotSocksProxy, allowFakeIp: !config.allowRemote, ...ctx };
+  const effectiveCtx = sourceContext(config, ctx);
   try {
     if (retryingSift) return await retrySift({ db, llm, config, day, run });
     if (backfillRequested && (!run.stats.backfill || (run.stage === 'done' && run.stats.fetched))) {
