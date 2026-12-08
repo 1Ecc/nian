@@ -3,11 +3,11 @@
 方案见 [design.md](design.md)，决策见 [ADR-0011](../ADR/0011-platform-public-sift-and-daily-schedule.md)。
 
 ## P0
-- [ ] 前端：Caddy 压缩、内容哈希版本号、modulepreload、immutable 缓存、内存静态响应（Claude）
-- [ ] 设置：每天定时写卡开关与时刻、公共处理时刻展示（Claude）
-- [ ] C1 模型调用层：rank 关 thinking、带错重问、usage 累加与 reasoning/attempts、缓存命中口径、结果缓存、熔断、SQLite pragma（Codex）
-- [ ] C2 管线与调度：筛选并发、写卡兜底并发、租约计数与释放、进程兜底、账号并发池、抓取体积上限（Codex）
-- [ ] C3 公共筛选全站一次：平台连接、06:00 公共处理、账号日批改读共享变化、停用源过滤、预算上限、定时写卡调度（Codex）
+- [x] 前端：Caddy 压缩、内容哈希版本号、modulepreload、immutable 缓存、内存静态响应（Claude）
+- [x] 设置：每天定时写卡开关与时刻、公共处理时刻展示（Claude）
+- [x] C1 模型调用层：rank 关 thinking、带错重问、usage 累加与 reasoning/attempts、缓存命中口径、结果缓存、熔断、SQLite pragma（Codex）
+- [x] C2 管线与调度：筛选并发、写卡兜底并发、租约计数与释放、进程兜底、账号并发池、抓取体积上限（Codex）
+- [x] C3 公共筛选全站一次：平台连接、06:00 公共处理、账号日批改读共享变化、停用源过滤、预算上限、定时写卡调度、失败降级（Codex + Claude）
 
 ## P1
 - [ ] 离线回放评测 `npm run eval:pipeline`
