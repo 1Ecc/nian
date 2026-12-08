@@ -4,6 +4,7 @@
 import path from 'node:path';
 import { readSecret, secretsRoot } from './secrets.js';
 import { daysBetween, nowIso } from './util.js';
+import { PushResponseError, guardedFetch, parseNotifyUrl, validWecomWebhook } from './push-channels.js';
 
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const NOT_READY = '今天的卡还没准备好';
@@ -33,48 +34,12 @@ export function buildMorning(db, config, day) {
 
 // ---------- 通道 ----------
 
-export function validWecomWebhook(value) {
-  if (!/^https:\/\//i.test(value) || !URL.canParse(value)) return false;
-  const url = new URL(value);
-  return url.protocol === 'https:' && url.hostname === 'qyapi.weixin.qq.com'
-    && !url.username && !url.password && !url.port && !url.hash;
-}
+export { validWecomWebhook };
 
 export function safePushError(value) {
   if (!value) return null;
   // 旧推送记录可能带有上游原文。只保留本地文案和 HTTP 状态。
-  return String(value).match(/^(?:Server酱|企业微信)返回 [1-5]\d{2}(?=[:：\s]|$)/)?.[0] || '推送失败，请检查通道配置';
-}
-
-class PushResponseError extends Error {}
-
-// Server酱：把消息推到个人微信。免费版每天 5 条，够一天一推。
-async function viaServerchan(key, msg, fetchImpl) {
-  const sc3 = key.match(/^sctp(\d+)t/);
-  const url = sc3 ? `https://${sc3[1]}.push.ft07.com/send/${key}.send` : `https://sctapi.ftqq.com/${key}.send`;
-  const res = await fetchImpl(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: msg.title, desp: `${msg.body}\n\n[打开今天的卡](${msg.url})` }),
-    signal: AbortSignal.timeout(15000),
-    redirect: 'error',
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || (data.code !== undefined && data.code !== 0)) throw new PushResponseError(`Server酱返回 ${res.status}`);
-}
-
-// 企业微信群机器人：推到一个企业微信群里。
-async function viaWecom(webhook, msg, fetchImpl) {
-  if (!validWecomWebhook(webhook)) throw new Error('企业微信机器人地址不对');
-  const res = await fetchImpl(webhook, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ msgtype: 'markdown', markdown: { content: `**${msg.title}**\n${msg.body}\n[打开今天的卡](${msg.url})` } }),
-    signal: AbortSignal.timeout(15000),
-    redirect: 'error',
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.errcode) throw new PushResponseError(`企业微信返回 ${res.status}`);
+  return String(value).match(/^(?:Server酱|企业微信|ntfy|Bark)返回 [1-5]\d{2}(?=[:：\s]|$)/)?.[0] || '推送失败，请检查通道配置';
 }
 
 export function readPushSettings(config, user = config.user) {
@@ -82,11 +47,20 @@ export function readPushSettings(config, user = config.user) {
   return readSecret(file, '推送配置格式不正确') ?? (user ? {} : config.push ?? {});
 }
 
+/** 已配置的所有通道：旧的 SendKey / 企业微信字段按 schan:// 与 wecom 处理，再加上 notifyUrls 里的通知地址。 */
 export function channels(config) {
-  const { serverchanKey, wecomWebhook } = config.push ?? {};
+  const { serverchanKey, wecomWebhook, notifyUrls = [] } = config.push ?? {};
+  const raws = [serverchanKey && { id: 'serverchan', raw: `schan://${serverchanKey}` }, wecomWebhook && { id: 'wecom', raw: wecomWebhook },
+    ...notifyUrls.map((raw) => ({ raw }))].filter(Boolean);
   const list = [];
-  if (serverchanKey) list.push({ id: 'serverchan', name: '微信（Server酱）', send: (m, f) => viaServerchan(serverchanKey, m, f) });
-  if (wecomWebhook) list.push({ id: 'wecom', name: '企业微信群机器人', send: (m, f) => viaWecom(wecomWebhook, m, f) });
+  for (const { id, raw } of raws) {
+    try {
+      const parsed = parseNotifyUrl(raw);
+      if (list.some((c) => c.id === (id || parsed.id))) continue;
+      list.push({ id: id || parsed.id, name: id ? parsed.adapterName : parsed.name,
+        send: (m, f) => parsed.send(m, guardedFetch(f, parsed, { allowFakeIp: !config.allowRemote })) });
+    } catch { /* 坏掉的地址不影响其他通道 */ }
+  }
   return list;
 }
 

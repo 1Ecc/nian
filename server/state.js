@@ -1,13 +1,13 @@
 // 给前端的数据：一次取全“今日、跟进、信号、我”四页要用的东西；信号页的明细另有接口按需取。
 import { visibleItems, visibleSources } from './visibility.js';
 import { channels, safePushError } from './push.js';
-import { getProfile, profileReady } from './profile.js';
+import { getProfile, profileMissing, profileReady } from './profile.js';
 import { dayOf, daysBetween, shiftDay } from './util.js';
 import { getSettings } from './settings.js';
-import { sourceWebsite } from './pipeline/sources.js';
+import { sourceRunnable, sourceWebsite } from './pipeline/sources.js';
 
 import { getMe } from './me.js';
-import { funnel } from './signals.js';
+import { funnel, listShifts } from './signals.js';
 import { cardSnapshot, trialDay, waitView } from './follow-views.js';
 import { buildFollow } from './follow-state.js';
 export { funnel, listItems, listShifts } from './signals.js';
@@ -80,12 +80,16 @@ export function buildState({ db, config, llm, day }) {
     WHERE c.user_id=$user AND c.day BETWEEN ? AND ? GROUP BY i.source_id
   ) SELECT s.*, COALESCE(scanned.n, 0) AS scanned, COALESCE(picked.n, 0) AS picked
     FROM ${visibleSources} s LEFT JOIN scanned ON scanned.source_id = s.id LEFT JOIN picked ON picked.source_id = s.id
-    ORDER BY s.builtin DESC, s.created_at`, weekFrom, day, weekFrom, day).map(s => ({
-      id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin), runnable: s.kind !== 'x-account',
-      scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
-      lastOkAt: s.last_ok_at, error: s.last_error,
-      websiteUrl: sourceWebsite(s, JSON.parse(s.config)),
-    }));
+    ORDER BY s.builtin DESC, s.created_at`, weekFrom, day, weekFrom, day).map(s => {
+      const cfg = JSON.parse(s.config);
+      return {
+        id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin),
+        runnable: sourceRunnable({ ...s, config: cfg }, config),
+        scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
+        lastSuccessAt: s.last_ok_at, lastErrorAt: s.last_error_at, consecutiveFailures: s.consecutive_failures || 0, error: s.last_error,
+        websiteUrl: sourceWebsite(s, cfg),
+      };
+    });
 
   const lastPush = db.get(`SELECT day, channel, body, sent_at, ok, error FROM pushes WHERE user_id = $user AND channel != 'test' ORDER BY id DESC LIMIT 1`);
   const lastDecided = cards.length && cards.every((c) => c.decision)
@@ -106,6 +110,7 @@ export function buildState({ db, config, llm, day }) {
   }));
   const drops = followDrops.map(({ id, text, status }) => ({ id, text, status }));
   const counts = { today: funnel(db, day, day), week: funnel(db, weekFrom, day) };
+  const emergingItems = listShifts(db, { from: day, to: day, stage: 'emerging' });
   const emptyNote = cards.length ? '' : (db.kvGet(`empty:${day}`) || '');
   return {
     brand: 'nian',
@@ -115,7 +120,8 @@ export function buildState({ db, config, llm, day }) {
     llm: { provider: llm.name, live: llm.live },
     profile,
     profileReady: profileReady(profile),
-    run: runRow ? { stage: runRow.stage, note: runRow.note, error: runRow.error, scanned: stats.scanned || 0, startedAt: runRow.started_at, finishedAt: runRow.finished_at } : null,
+    profileMissing: profileMissing(profile),
+    run: runRow ? { stage: runRow.stage, note: runRow.note, partial: Boolean(stats.partial), error: runRow.error, scanned: stats.scanned || 0, startedAt: runRow.started_at, finishedAt: runRow.finished_at } : null,
     cards,
     backlog,
     emptyNote,
@@ -150,7 +156,7 @@ export function buildState({ db, config, llm, day }) {
     sources,
     funnel: counts,
     drops,
-    signals: { funnel: counts, shifts: counts.today.formed, emerging: counts.today.emerging, sources, drops },
+    signals: { funnel: counts, shifts: counts.today.formed, emerging: counts.today.emerging, emergingItems, sources, drops },
     me: getMe(db, config),
     push: {
       channels: channels(config).map((c) => ({ id: c.id, name: c.name })),

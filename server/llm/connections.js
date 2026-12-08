@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { isPublicHttpUrl } from '../util.js';
-import { PROVIDERS, getProvider } from './providers.js';
+import { PROVIDERS, catalogSyncedAt, getProvider } from './providers.js';
 import { buildModels, connectionModels } from './models.js';
 import { readSecret, secretsRoot, writeSecret } from '../secrets.js';
 import { SUBSCRIPTION_ADAPTERS, buildSubscription } from './subscriptions.js';
@@ -177,7 +177,7 @@ export function publicConnections(config, user = config.user) {
   if (user !== config.user) config = { ...config, user };
   const state = readConnections(config);
   return {
-    version: 2, activeConnectionId: state.activeConnectionId, providers: PROVIDERS, subscriptionAdapters: SUBSCRIPTION_ADAPTERS,
+    version: 2, activeConnectionId: state.activeConnectionId, providers: PROVIDERS, catalogSyncedAt, subscriptionAdapters: SUBSCRIPTION_ADAPTERS,
     connections: state.connections.map(c => {
       const displayName = c.id === 'legacy' && c.name === '原有模型连接'
         ? `${getProvider(c.providerId).name} · 默认连接`

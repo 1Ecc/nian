@@ -243,3 +243,18 @@ test('Codex 订阅传输可选草稿时使用严格结构，空草稿还原为�
   const out = await llm.json({ step: 'me-dialog', schema: MeDialogOutput });
   assert.deepEqual(out.data, { reply: answer.reply, options: answer.options });
 });
+
+test('建档缺口：已有方向只缺投入时间时，只报告 hours，就绪规则不变', async () => {
+  const { db, read } = app();
+  db.kvSet('profile', { goals: ['副业：做 AI 视频'], hours: 0, confirmed: true });
+  let state = await read('/api/state');
+  assert.equal(state.profileReady, false);
+  assert.deepEqual(state.profileMissing, ['hours']);
+  db.kvSet('profile', { goals: ['副业：做 AI 视频'], hours: 6, confirmed: true });
+  state = await read('/api/state');
+  assert.equal(state.profileReady, true);
+  assert.deepEqual(state.profileMissing, []);
+  db.kvSet('profile', { goals: [], hours: 0, confirmed: false });
+  state = await read('/api/state');
+  assert.deepEqual(state.profileMissing, ['direction', 'hours', 'confirm']);
+});

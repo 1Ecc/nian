@@ -1,0 +1,10 @@
+/* 「丢给小念」弹窗。 */
+.drop-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.drop-guide { font-size: var(--fs-sm); color: var(--ink-2); }
+.drop-dests { display: grid; gap: 8px; }
+.drop-dest {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--fs-sm);
+}

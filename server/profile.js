@@ -58,4 +58,11 @@ export function saveProfile(db, config, patch) {
 }
 
 /** 档案够不够写卡：至少要有一个目标，并且知道能投入多少时间。 */
-export const profileReady = (p) => Boolean(p.confirmed && (p.goals.length || p.meHasContext) && p.hours > 0);
+export const profileReady = (p) => profileMissing(p).length === 0;
+
+/** 档案还缺什么：direction（方向/背景）、hours（每周投入时间）、confirm（尚未确认）。就绪规则不变，仅供前端从缺口处续填。 */
+export const profileMissing = (p) => [
+  ...((p.goals.length || p.meHasContext) ? [] : ['direction']),
+  ...(p.hours > 0 ? [] : ['hours']),
+  ...(p.confirmed ? [] : ['confirm']),
+];

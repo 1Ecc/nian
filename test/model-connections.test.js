@@ -110,10 +110,12 @@ test('运行中切换：请求捕获自己的密钥与模型，草稿测试不�
     return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }));
   } });
   const inflight = llm.json({ step: 'sift', model: 'stale-model', system: '', user: '', schema });
+  await llm.json({ step: 'rank', model: 'stale-model', system: '', user: '', schema });
   activateConnection(config, second); llm.reload();
   await llm.json({ step: 'translate', model: 'stale-model', system: '', user: '', schema });
   release(); await inflight;
-  assert.deepEqual(sent, [{ key: 'Bearer secret-user-key', model: 'sifter' }, { key: 'Bearer second-key', model: 'other-writer' }]);
+  assert.deepEqual(sent, [{ key: 'Bearer secret-user-key', model: 'sifter' }, { key: 'Bearer secret-user-key', model: 'sifter' },
+    { key: 'Bearer second-key', model: 'other-writer' }]);
   prepareConnection(config, byok({ id: first, apiKey: '' }));
   assert.equal(readConnections(config).activeConnectionId, second);
   activateConnection(config, null); llm.reload();

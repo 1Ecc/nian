@@ -10,13 +10,6 @@ export const COPY = {
     { id: 'signals', label: '信号', hash: '#/signals' },
     { id: 'me', label: '我', hash: '#/me' },
   ],
-  ambitionLabel: {
-    altitude: '高度 · 跨界',
-    depth: '深度 · 单人破壁',
-    breadth: '广度 · 跨界组合',
-    wildcard: '额外的奇想',
-    avoid: '避坑 · 敢说不',
-  },
   decisionLabel: {
     try: '试一下',
     wait: '再等等',
@@ -33,10 +26,8 @@ export const COPY = {
     pass: ['本周精力顾不上', '方向不对路', '门槛还是太高'],
   },
   passReasons: ['本周精力顾不上', '方向不对路', '门槛还是太高'],
-  passComfort: '记下了，清醒的拒绝也是资产。一个月后回头看这步放得对不对。',
   stopComfort: '及时止损，省下的时间留给更值得的念头。',
   winCongrats: '成了！已放进「战绩 → 作品卡册」。要不要顺手把新能力记入「我的条件」？',
-  rocketIcon: '<svg class="rocket-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09Z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2Z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>',
   refineCapsules: [
     { key: 'cut_4h', label: '砍到周末 4 小时' },
     { key: 'shift_angle', label: '换个切口' },
@@ -142,16 +133,7 @@ export const COPY = {
     weak: { label: '低分 · 略过', short: '低分' },
     dup: { label: '重复 · 略过', short: '重复' },
   },
-  emptyToday: (scanned) => `今天替你看了 ${scanned} 条，没有够格打扰你的事，所以早上没叫你。去信号页看看筛选过程？`,
   closingBanner: (count, durationText) => `今天的 ${count} 件事拍完了，用时 ${durationText}。`,
-  morningMessage: (scanned, mainCount, due, awakened) => {
-    const parts = [];
-    if (mainCount > 0) parts.push(`早，替你看了 ${scanned} 条，值得你拍板的有 ${mainCount} 件。`);
-    else parts.push('早，今天没有新的主卡。');
-    if (awakened > 0) parts.push(`另外，你等的 ${awakened} 件事有动静了。`);
-    if (due > 0) parts.push(`另有 ${due} 件试做到期了，等你说结果。`);
-    return parts.join('');
-  },
 };
 
 export const BADGE_ICONS = {

@@ -6,13 +6,14 @@
 
 | 模块目录 | 主题 | 状态 | 版本 | 入口文档 | 关联 ADR |
 |---|---|---|---|---|---|
-| [00-全局与视觉/](00-全局与视觉/README.md) | 导航框架、视觉基线与全局渐进披露红线 | `active` | `v2.2` | [README.md](00-全局与视觉/README.md) | [ADR-0001](ADR/0001-decision-driven-personal-agent.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
+| [00-全局与视觉/](00-全局与视觉/README.md) | 导航框架、视觉基线与全局渐进披露红线；前端评估与优化方案（执行中） | `active` | `v2.2` | [README.md](00-全局与视觉/README.md), [design.md](00-全局与视觉/design.md) | [ADR-0001](ADR/0001-decision-driven-personal-agent.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0009](ADR/0009-frontend-stack-and-borrowed-infrastructure.md) |
 | [01-今日/](01-今日/README.md) | 单卡翻页卡组、三层结构、叫醒卡/野卡、改一改 | `review` | `v2.2` | [prd.md](01-今日/prd.md), [design.md](01-今日/design.md), [prompt.md](01-今日/prompt.md) | [ADR-0002](ADR/0002-daily-card-cap-and-slots.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0006](ADR/0006-shared-signal-processing.md) |
 | [02-跟进/](02-跟进/README.md) | `在试/在等/战绩`、原卡详情、双卡册、统一 `xxx.md` 导出 | `review` | `v2.2` | [prd.md](02-跟进/prd.md), [design.md](02-跟进/design.md) | [ADR-0002](ADR/0002-daily-card-cap-and-slots.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0006](ADR/0006-shared-signal-processing.md) |
 | [03-信号/](03-信号/README.md) | 4 格一体化漏斗、5 类杠杆、配方详情与捞回 | `review` | `v2.2` | [prd.md](03-信号/prd.md), [design.md](03-信号/design.md), [prompt.md](03-信号/prompt.md) | [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0006](ADR/0006-shared-signal-processing.md) |
 | [04-我/](04-我/README.md) | 统一 7 维度、分栏引导对话、我的条件 4 行摘要 | `accepted` | `v2.2` | [prd.md](04-我/prd.md), [design.md](04-我/design.md), [prompt.md](04-我/prompt.md) | [ADR-0001](ADR/0001-decision-driven-personal-agent.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
 | [05-设置与连接/](05-设置与连接/README.md) | 5 Tab 系统设置、信号源、本机/BYOK 模型连接、微信推送与数据导出 | `review` | `v2.2` | [prd.md](05-设置与连接/prd.md), [design.md](05-设置与连接/design.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
-| [06-账号与认证/](06-账号与认证/README.md) | 统一账号、直接注册、站点管理与个人设备授权 | `review` | `v2.4` | [prd.md](06-账号与认证/prd.md), [design.md](06-账号与认证/design.md), [todo.md](06-账号与认证/todo.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0005](ADR/0005-multi-user-account-and-auth-isolation.md), [ADR-0006](ADR/0006-shared-signal-processing.md), [ADR-0007](ADR/0007-unified-accounts-and-device-grants.md), [ADR-0008](ADR/0008-explicit-site-admin-provisioning.md) |
+| [06-账号与认证/](06-账号与认证/README.md) | 统一账号、直接注册、站点管理与个人设备授权 | `review` | `v2.5` | [prd.md](06-账号与认证/prd.md), [design.md](06-账号与认证/design.md), [todo.md](06-账号与认证/todo.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0005](ADR/0005-multi-user-account-and-auth-isolation.md), [ADR-0006](ADR/0006-shared-signal-processing.md), [ADR-0007](ADR/0007-unified-accounts-and-device-grants.md), [ADR-0008](ADR/0008-explicit-site-admin-provisioning.md) |
+| [07-管线与信源/](07-管线与信源/design.md) | 刷/筛/写卡/预告的稳定、成本与质量优化；X 与公众号信源桥、链接读取器 | `active` | `v0.2` | [design.md](07-管线与信源/design.md), [todo.md](07-管线与信源/todo.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0006](ADR/0006-shared-signal-processing.md), [ADR-0010](ADR/0010-source-bridges-and-link-readers.md) |
 
 > 状态说明：`draft` 草案梳理中 · `review` Spec/原型/后端已落盘待 ecc 验收 · `accepted` 已验收定案 · `active` 持续生效约束。
 
@@ -28,6 +29,8 @@
 | `ADR-0006` | 公共信号共享加工与私人推理自费 | `accepted` | 2026-11-29 | [0006-shared-signal-processing.md](ADR/0006-shared-signal-processing.md) |
 | `ADR-0007` | 统一账号、直接注册与个人设备授权 | `accepted` | 2026-11-30 | [0007-unified-accounts-and-device-grants.md](ADR/0007-unified-accounts-and-device-grants.md) |
 | `ADR-0008` | 站点管理员由服务器运维显式授权 | `accepted` | 2026-11-30 | [0008-explicit-site-admin-provisioning.md](ADR/0008-explicit-site-admin-provisioning.md) |
+| `ADR-0009` | 前端采用 Preact + htm 零构建组件化，并借力成熟基础设施 | `accepted` | 2026-12-07 | [0009-frontend-stack-and-borrowed-infrastructure.md](ADR/0009-frontend-stack-and-borrowed-infrastructure.md) |
+| `ADR-0010` | X 与公众号信源走可替换的桥，单条链接走读取器；管线按批隔离失败 | `accepted` | 2026-12-08 | [0010-source-bridges-and-link-readers.md](ADR/0010-source-bridges-and-link-readers.md) |
 
 ## 常用跨板块直达（`../global/`）
 

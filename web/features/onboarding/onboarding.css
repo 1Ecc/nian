@@ -1,0 +1,91 @@
+/* 首次建档（三步表单与只差投入时间的补全页）。页头复用今日页的 .today-head。 */
+.ob-page {
+  max-width: 660px;
+  width: 100%;
+  margin: 12px auto 0;
+  padding: 28px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: var(--shadow-card);
+  display: grid;
+  gap: 18px;
+}
+.ob-page .ui-field-label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+.ob-form {
+  display: grid;
+  gap: 14px;
+}
+.ob-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.ob-text {
+  font-size: var(--fs-base);
+  line-height: 1.65;
+  color: var(--ink-2);
+}
+.ob-dim-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 8px;
+}
+.ob-dim-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  font-size: var(--fs-base);
+  font-weight: 500;
+  color: var(--ink-2);
+  transition: border-color 140ms var(--ease), background 140ms var(--ease), color 140ms var(--ease);
+}
+.ob-dim-chip:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.ob-dim-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-weight: 600;
+}
+.ob-dim-icon {
+  width: 18px;
+  height: 18px;
+  color: var(--ink-3);
+}
+.ob-dim-chip.active .ob-dim-icon { color: var(--accent); }
+.ob-narrow-input { width: 160px; }
+.ob-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 6px;
+}
+.ob-summary-box {
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  display: grid;
+  gap: 6px;
+  font-size: var(--fs-base);
+  color: var(--ink-2);
+}
+
+@media (max-width: 820px) {
+  .ob-page {
+    padding: 18px 16px;
+    border-radius: 16px;
+    margin-top: 4px;
+  }
+}

@@ -183,6 +183,7 @@ CREATE TABLE IF NOT EXISTS feedback_events (
 `;
 
 const additions = {
+  sources: { last_error_at: 'TEXT', consecutive_failures: 'INTEGER NOT NULL DEFAULT 0' },
   items: { source_id: "TEXT NOT NULL DEFAULT ''", url: "TEXT NOT NULL DEFAULT ''",
     title: "TEXT NOT NULL DEFAULT ''", summary: "TEXT NOT NULL DEFAULT ''", author: "TEXT NOT NULL DEFAULT ''",
     published_at: 'TEXT', fetched_at: "TEXT NOT NULL DEFAULT ''", score: 'REAL',
@@ -241,6 +242,12 @@ CREATE TABLE IF NOT EXISTS user_runs (
   finished_at TEXT, stats TEXT NOT NULL DEFAULT '{}', note TEXT NOT NULL DEFAULT '', error TEXT,
   PRIMARY KEY(user_id,day)
 );
+CREATE TABLE IF NOT EXISTS llm_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, day TEXT, step TEXT, scope TEXT, model TEXT,
+  input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER, ms INTEGER, outcome TEXT,
+  error_code TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS llm_calls_user_day ON llm_calls(user_id,day);
 CREATE TABLE IF NOT EXISTS user_shift_states (
   user_id TEXT NOT NULL, shift_id TEXT NOT NULL, fate TEXT NOT NULL DEFAULT 'pool',
   fate_reason TEXT NOT NULL DEFAULT '', card_id TEXT, prioritized INTEGER NOT NULL DEFAULT 0,

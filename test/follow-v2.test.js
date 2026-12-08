@@ -248,7 +248,7 @@ test('state.follow 字段完整、读取真实统计，并完整保留旧版顶�
   db.run("INSERT INTO drops (user_id, id,text,created_at,status) VALUES ($user,'sample','一条线索',?,'new')", AT);
   db.run("UPDATE ledger SET tag='放对了', evidence_url=? WHERE id='l-c2'", link);
   const state = await json('/api/state');
-  const legacy = ['day', 'maxCards', 'llm', 'profile', 'profileReady', 'run', 'cards', 'backlog', 'emptyNote', 'seenAt',
+  const legacy = ['day', 'maxCards', 'llm', 'profile', 'profileReady', 'profileMissing', 'run', 'cards', 'backlog', 'emptyNote', 'seenAt',
     'finishedAt', 'today', 'trying', 'waiting', 'ledger', 'sources', 'funnel', 'drops', 'signals', 'me', 'push'];
   const keys = (object) => Object.keys(object).sort();
   assert.deepEqual(keys(state), [...legacy, 'follow', 'brand', 'settings'].sort());

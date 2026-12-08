@@ -1,0 +1,59 @@
+// 统一空状态的文案与下一步：说明为什么空、给一个动作。
+
+/** 空状态属于哪一种：还没跑 / 正在跑 / 跑失败 / 确实没有。 */
+export function emptyStateKind(state, ui = {}) {
+  const run = state.run;
+  if (ui.runningNow || (run && ['fetching', 'sifting', 'translating'].includes(run.stage))) return 'running';
+  if (run?.stage === 'failed') return 'failed';
+  if (!run || !state.llm?.live) return 'idle';
+  return 'nothing';
+}
+
+/**
+ * scope: 'signals' | 'follow'，只影响措辞；kind 缺省时按当前运行状态判断。
+ * 返回 { kind, title, body, actions: [{ label, action, primary?, tab?, href? }] }，
+ * action 取值：refresh-state / run-now / open-settings-tab / signal-tab / link。
+ */
+export function describeEmptyState(state, ui = {}, { scope = 'signals', kind = emptyStateKind(state, ui) } = {}) {
+  const hasModel = Boolean(state.llm?.live);
+  const run = state.run;
+  const what = scope === 'follow' ? '在试的事' : '变化';
+  if (kind === 'running') {
+    return {
+      kind,
+      title: '小念正在翻今天的信源…',
+      body: `抓完、归并后，${scope === 'follow' ? '值得动手的事会出现在今日卡片里' : '这里就会出现归并出的变化'}，稍候几十秒。`,
+      actions: [{ label: '刷新状态', action: 'refresh-state' }],
+    };
+  }
+  if (kind === 'failed') {
+    return {
+      kind,
+      title: '今天这一轮没跑完。',
+      body: run?.error ? `原因：${run.error}` : '抓取或整理中途出了问题。已抓到的内容还在，可以再试一次。',
+      actions: [{ label: '重试一次', action: 'run-now', primary: true }],
+    };
+  }
+  if (kind === 'idle') {
+    return {
+      kind,
+      title: hasModel ? '今天还没开始扫描。' : '还没连上大模型，所以没有可看的。',
+      body: hasModel
+        ? `点一下“现在扫描”，小念会去翻信源并归并出${what === '变化' ? '今天的变化' : '值得动手的事'}。`
+        : '连上模型后，小念才能替你归并变化、写卡。',
+      actions: [hasModel
+        ? { label: '现在扫描今天', action: 'run-now', primary: true }
+        : { label: '去配置模型', action: 'open-settings-tab', tab: 'models', primary: true }],
+    };
+  }
+  return {
+    kind,
+    title: scope === 'follow' ? `手头还没有${what}。` : '今天没有值得你看的变化。',
+    body: scope === 'follow'
+      ? '在今日卡片里点“试一下”，就会出现在这里。宁缺毋滥，没有够格的事不会硬凑。'
+      : '宁缺毋滥：看过的信息里没有够格的变化，就不硬凑。想知道每条为什么被略过，可以去看漏斗里的条目。',
+    actions: [scope === 'follow'
+      ? { label: '去今日看看', action: 'link', href: '#/today' }
+      : { label: '看看被略过的条目', action: 'signal-tab', tab: 'items' }],
+  };
+}

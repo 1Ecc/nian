@@ -75,9 +75,16 @@ ChatGPT 的官方接入资料（2026-11-14 查阅）：
 |---|---|---|
 | GET | `/api/model-config` | 服务商、订阅适配器、脱敏连接、活动连接 |
 | PUT | `/api/model-config/connections` | 新增或编辑；不自动启用其他连接 |
+| POST | `/api/model-config/models` | 获取模型列表：草稿 `{providerId, baseUrl, apiKey}` 或 `{connectionId}`（复用已存密钥）；见下 |
 | POST | `/api/model-config/test` | 测试草稿中所有不同模型；不落盘 |
 | PUT | `/api/model-config/active` | 传连接 ID 启用，传 `null` 暂停 |
 | DELETE | `/api/model-config/connections/:id` | 删除非活动连接及其引用 |
+
+#### 模型目录快照与「获取模型列表」（2026-12-07）
+
+- 目录来源：`scripts/sync-model-catalog.mjs`（`npm run catalog:sync`）把 [models.dev](https://models.dev) 的公开目录压缩成 `server/llm/catalog.json`（每家最多 40 个文本模型，新到旧，含上下文长度、每百万 token 单价、结构化输出/工具调用标记）。**运行时从不访问 models.dev**；快照缺失或损坏时 `providers.js` 回退到手写清单。
+- `GET /api/model-config` 的每个服务商 `models` 仍是 id 字符串数组（取快照里最新的 8 个），新增 `modelInfo: { [id]: { name, contextWindow, inputCostPerM, outputCostPerM, structuredOutput, toolCall, releaseDate } }`；顶层新增 `catalogSyncedAt`。
+- `POST /api/model-config/models` 由 `server/llm/model-list.js` 处理：OpenAI 兼容走 `GET {baseUrl}/models`（Bearer），Anthropic 走 `GET /v1/models`（`x-api-key` + `anthropic-version`）。沿用「公网 HTTPS」限制与 DNS 校验，密钥只用于该次请求，不出现在响应或错误里。成功返回 `{ ok: true, subscription: false, providerId, count, models: [{ id, name, inCatalog, ...modelInfo }], catalogSyncedAt }`（目录命中的在前、较新的在前）；失败返回 `{ ok: false, code, error }`，`code` 为 `invalid_key`（401/403）、`insufficient_balance`（402 或响应含余额不足）、`bad_endpoint`（404/5xx/响应不是模型列表）、`rate_limited`、`network`，`error` 是中文人话。订阅连接返回 `{ ok: true, subscription: true, models: [], message }`。他人的 `connectionId`、非公网地址、缺密钥（Anthropic）按 `UserError` 返回 404/400。
 
 兼容旧 GET `/api/llm`。新版文件存在后，旧 PUT `/api/llm` 返回 409，避免两套可写配置。旧 `.secrets/llm.json` 保留，不在新写操作中覆盖。
 

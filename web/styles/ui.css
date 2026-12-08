@@ -1,0 +1,264 @@
+/* 基础组件（web/ui/）的样式。只用 tokens.css 里的变量；断点同 tokens.css 登记的 820px。 */
+
+/* ---------- Dialog：原生 <dialog> + showModal() ---------- */
+html:has(dialog.ui-dialog[open]) { overflow: hidden; }
+
+.ui-dialog {
+  padding: 0;
+  width: min(720px, calc(100% - 36px));
+  max-width: none;
+  max-height: 88dvh;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.ui-dialog[open] { display: flex; flex-direction: column; }
+.ui-dialog:focus { outline: none; }
+.ui-dialog::backdrop {
+  background: rgba(15, 16, 18, 0.42);
+  backdrop-filter: blur(4px);
+}
+.ui-dialog-frame {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.ui-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.ui-dialog-title { font-size: var(--fs-md); font-weight: 600; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ui-dialog[open] { animation: ui-dialog-in 180ms var(--ease); }
+  @keyframes ui-dialog-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+@media (max-width: 820px) {
+  /* 手机：全高底板 */
+  .ui-dialog {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .ui-dialog-head {
+    padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--space-4) var(--space-3);
+  }
+}
+
+/* 弹窗的常用版式：窄 / 宽、正文滚动区、底部操作条、分段小标题 */
+.ui-dialog.is-narrow { width: min(500px, calc(100% - 36px)); }
+.ui-dialog.is-wide { width: min(880px, calc(100% - 36px)); }
+@media (max-width: 820px) {
+  .ui-dialog.is-narrow, .ui-dialog.is-wide { width: 100%; }
+}
+.ui-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.ui-dialog-foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--line);
+}
+.ui-dialog-form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.dialog-sec { display: grid; gap: var(--space-2); }
+.dialog-k { font-size: var(--fs-xs); font-weight: 600; color: var(--ink-3); }
+.dialog-text { font-size: var(--fs-base); line-height: var(--lh-loose); color: var(--ink-2); }
+.dialog-empty { font-size: var(--fs-sm); color: var(--ink-3); }
+.dialog-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.dialog-sub { font-size: var(--fs-xs); color: var(--ink-3); }
+@media (max-width: 820px) {
+  .ui-dialog-body { padding: var(--space-4); }
+  .ui-dialog-foot { padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom)); }
+}
+
+/* ---------- Tabs ---------- */
+.ui-tabs { display: flex; gap: var(--space-1); }
+.ui-tab {
+  padding: 6px 13px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-align: left;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.ui-tab:hover { color: var(--ink); }
+.ui-tab.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+}
+.ui-tabpanel:focus { outline: none; }
+.ui-tabpanel:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
+
+/* 页面级分段标签（跟进的 在试 / 在等 / 战绩） */
+.ui-tabs.is-segmented {
+  display: inline-flex;
+  padding: var(--space-1);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.ui-tabs.is-segmented .ui-tab { padding: 6px 13px; border-radius: var(--r-sm); text-align: center; }
+
+/* ---------- FilterBar / SearchInput ---------- */
+.ui-filter { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-4); }
+.ui-filter-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: 5px 2px;
+  border: 0;
+  background: transparent;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+  transition: color 140ms var(--ease);
+}
+.ui-filter-btn:hover { color: var(--ink); }
+.ui-filter-btn.is-active { color: var(--ink); font-weight: 600; }
+.ui-filter-btn.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -7px;
+  height: 2px;
+  background: var(--ink);
+}
+.ui-filter-count { font-size: var(--fs-xs); font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.ui-search {
+  width: 200px;
+  max-width: 100%;
+  padding: 6px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: var(--fs-sm);
+  color: var(--ink);
+}
+.ui-search:focus { outline: none; border-color: var(--line-strong); background: var(--surface); }
+.ui-search:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.ui-svg { width: 1em; height: 1em; flex: none; }
+.tabular { font-variant-numeric: tabular-nums; }
+
+
+/* ---------- Field ---------- */
+.ui-field { display: grid; gap: var(--space-1); min-width: 0; align-content: start; }
+.ui-field-label { font-size: var(--fs-xs); color: var(--ink-3); }
+.ui-field-hint { font-size: var(--fs-xs); color: var(--ink-3); }
+.ui-field-error { font-size: var(--fs-xs); color: var(--danger); }
+.ui-field .input[aria-invalid="true"] { border-color: var(--danger); }
+
+/* ---------- Menu：行尾「更多」菜单 ---------- */
+.ui-menu { position: relative; flex: none; }
+.ui-menu-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-3);
+  font-size: var(--fs-lg);
+  line-height: 1;
+}
+.ui-menu-btn:hover, .ui-menu-btn[aria-expanded="true"] { background: var(--surface-hover); color: var(--ink); }
+.ui-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--space-1));
+  z-index: var(--z-dropdown);
+  min-width: 148px;
+  padding: var(--space-1);
+  display: grid;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-modal);
+}
+.ui-menu-item {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  text-align: left;
+  font-size: var(--fs-sm);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.ui-menu-item:hover:not(:disabled), .ui-menu-item:focus-visible { background: var(--surface-2); outline: none; }
+.ui-menu-item.is-danger { color: var(--danger); }
+.ui-menu-item:disabled { color: var(--ink-3); cursor: not-allowed; }
+
+/* ---------- Toast：popover 进入顶层，压在模态弹窗之上 ---------- */
+.toast[popover] {
+  top: auto;
+  right: auto;
+  width: max-content;
+  max-width: calc(100% - var(--space-7));
+  height: auto;
+  margin: 0;
+  border: 0;
+  overflow: visible;
+}
+
+/* ---------- 演示模式标记 ---------- */
+.demo-badge {
+  position: fixed;
+  top: var(--space-3);
+  right: var(--space-4);
+  z-index: var(--z-toast);
+  padding: 3px 10px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--warn);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+}
+@media (max-width: 820px) {
+  .demo-badge {
+    top: auto;
+    right: var(--space-3);
+    bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+}
+/* 手机上对话栏全屏时，演示标记会挡住输入框 */
+@media (max-width: 1023px) {
+  html:has(.shell.chat-open) .demo-badge { display: none; }
+}

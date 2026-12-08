@@ -3,12 +3,14 @@ import { visibleItems, visibleShifts, saveRescue } from '../visibility.js';
 import { userModels } from '../user-context.js';
 import { UserError } from '../follow.js';
 import { LlmPending } from '../llm/index.js';
+import { withCallLog } from '../llm/calls.js';
 import { randomUUID } from 'node:crypto';
-import { clip, isPublicHttpUrl, nowIso, stripHtml } from '../util.js';
+import { clip, isPublicHttpUrl, nowIso } from '../util.js';
 import { profileReady, getProfile } from '../profile.js';
-import { DEFAULT_SOURCES, SOURCE_KINDS } from './sources.js';
-import { fetchPublicText } from './drop-page.js';
-import { siftDay } from './sift.js';
+import { DEFAULT_SOURCES, SOURCE_KINDS, sourceContext } from './sources.js';
+import { readLink } from '../readers/index.js';
+import { recordSourceFailure, recordSourceSuccess } from './source-health.js';
+import { addUsage, pendingSiftScopes, siftDay } from './sift.js';
 import { translateDay } from './translate.js';
 
 export function seedSources(db) {
@@ -55,7 +57,7 @@ async function fetchSources({ db, day, sinceIso, ctx, sources }) {
     if (result.status === 'rejected') {
       const msg = clip(result.reason?.message || String(result.reason), 160);
       bySource[s.id] = { fetched: 0, fresh: 0, error: msg };
-      db.run('UPDATE sources SET last_error=? WHERE id=? AND owner_user_id IS ?', msg, s.id, s.owner_user_id);
+      recordSourceFailure(db, s, msg);
       return;
     }
     let fresh = 0;
@@ -64,7 +66,7 @@ async function fetchSources({ db, day, sinceIso, ctx, sources }) {
       for (const it of result.value) {
         if (it.title && it.extId) fresh += insertItem(db, day, s.id, it, s.owner_user_id);
       }
-      db.run('UPDATE sources SET last_ok_at=?,last_error=NULL WHERE id=? AND owner_user_id IS ?', nowIso(), s.id, s.owner_user_id);
+      recordSourceSuccess(db, s);
     });
     bySource[s.id] = { fetched: result.value.length, fresh };
   });
@@ -112,20 +114,24 @@ async function ingestDrops({ db, day, ctx }) {
   const drops = db.all(`SELECT * FROM drops WHERE user_id = $user AND status = 'new'`);
   for (const d of drops) {
     const url = d.text.match(/https?:\/\/[^\s"'<>）)]+/i)?.[0] || '';
-    let title = clip(d.text.replace(url, '').trim() || url, 100);
-    let summary = d.text;
+    let article;
     if (url && isPublicHttpUrl(url)) {
       try {
-        const html = await fetchPublicText(url, { fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp) });
-        const pageTitle = stripHtml(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '');
-        if (pageTitle) title = clip(pageTitle, 100);
-        summary = `${d.text}\n${clip(stripHtml(html), 1000)}`;
+        article = await readLink(url, ctx);
       } catch { /* 读不到正文就只用用户贴的文字 */ }
     }
+    const title = clip(article?.title || d.text.replace(url, '').trim() || url, 100);
+    const author = article?.author || '你丢的';
+    const summary = article ? `${article.author ? '（你丢的）' : ''}${d.text}\n${clip(article.text, 1000)}`.slice(0, 1200) : d.text;
     db.tx(() => {
       if (!db.get("SELECT id FROM drops WHERE user_id = $user AND id=? AND status='new'", d.id)) return;
-      insertItem(db, day, 'drop', { extId: d.id, url, title, summary, author: '你丢的', publishedAt: d.created_at, score: null }, db.userId, true);
-      db.run("UPDATE drops SET status='queued',item_id=? WHERE user_id = $user AND id=?", `drop:${d.id}`, d.id);
+      const id = `drop:${d.id}`;
+      const added = insertItem(db, day, 'drop', {
+        extId: d.id, url, title, summary, author, publishedAt: article?.publishedAt || d.created_at, score: null,
+      }, db.userId, true);
+      // 通用入库会压平空白。投喂保留用户原话与网页正文之间的换行。
+      if (added && article) db.run('UPDATE items SET summary=? WHERE id=? AND owner_user_id=$user', summary, id);
+      db.run("UPDATE drops SET status='queued',item_id=? WHERE user_id = $user AND id=?", id, d.id);
     });
   }
   return drops.length;
@@ -236,12 +242,115 @@ function resetDay(db, day) {
   db.kvDelete(`empty:${day}`);
 }
 
+const SIFT_SCOPES = [['public', 'sift'], ['private', 'siftPrivate']];
+const SIFT_RETRY_NOTE = '已补筛并保存，今天的卡片没有重写';
+
+function updateSiftNote(run, finishedNote = '') {
+  const remaining = Object.values(run.stats.siftRetry ?? {}).reduce((n, retry) => n + retry.failedIds.length, 0);
+  if (remaining) {
+    run.stats.partial = true;
+    run.note = `有 ${remaining} 条今天没筛完，稍后会自动再试`;
+  } else {
+    delete run.stats.partial;
+    delete run.stats.siftRetry;
+    run.note = finishedNote;
+  }
+}
+
+async function siftScope({ db, llm, config, day, run, scope, key, retryIds }) {
+  let settleFailed;
+  try {
+    await siftDay({
+      db, llm, config, day, scope, retryIds,
+      onAllFailed: settle => { settleFailed = settle; },
+      progress: run.stats.siftProgress?.[scope],
+      onProgress: (progress) => {
+        const siftProgress = { ...run.stats.siftProgress, [scope]: progress };
+        saveRun(db, { ...run, stats: { ...run.stats, siftProgress } });
+        run.stats.siftProgress = siftProgress;
+      },
+      onComplete: (stats, retry) => {
+        const siftProgress = { ...run.stats.siftProgress };
+        const siftRetry = { ...run.stats.siftRetry };
+        delete siftProgress[scope];
+        if (retry) siftRetry[scope] = retry;
+        else delete siftRetry[scope];
+        const previous = run.stats[key];
+        const nextStats = { ...run.stats, [key]: stats, siftRetry };
+        if (retryIds) {
+          nextStats[key] = { ...previous, unsifted: stats.unsifted, model: stats.model || previous.model,
+            usage: addUsage(previous.usage, stats.usage) };
+          for (const count of ['shifts', 'inShifts', 'offtopic', 'batches', 'splits', 'dropped']) {
+            nextStats[key][count] = (previous[count] ?? 0) + stats[count];
+          }
+          settleDrops(db);
+        }
+        if (Object.keys(siftProgress).length) nextStats.siftProgress = siftProgress;
+        else delete nextStats.siftProgress;
+        const next = { ...run, stats: nextStats };
+        updateSiftNote(next, retryIds ? SIFT_RETRY_NOTE : '');
+        saveRun(db, next);
+        Object.assign(run, next);
+      },
+    });
+  } catch (error) {
+    if (!settleFailed) throw error;
+    return { error, settle: settleFailed };
+  }
+  return null;
+}
+
+async function retrySift({ db, llm, config, day, run }) {
+  delete run.stats.pending;
+  const retry = run.stats.siftRetry ?? {};
+  const scopes = pendingSiftScopes(db, day, Object.values(retry).flatMap(({ failedIds }) => failedIds));
+  const regrouped = {};
+  let moved = false;
+  for (const [scope, { fingerprint, failedIds }] of Object.entries(retry)) {
+    for (const id of failedIds) {
+      // 期间捞回或撤销捞回的条目，按当前范围发给模型。
+      const latestScope = scopes.get(id) ?? scope;
+      moved ||= latestScope !== scope;
+      regrouped[latestScope] ??= { fingerprint: retry[latestScope]?.fingerprint ?? fingerprint, failedIds: [] };
+      regrouped[latestScope].failedIds.push(id);
+    }
+  }
+  if (moved) {
+    for (const [scope, key] of SIFT_SCOPES) {
+      const unsifted = regrouped[scope]?.failedIds.length ?? 0;
+      run.stats[key].candidates += unsifted - (retry[scope]?.failedIds.length ?? 0);
+      run.stats[key].unsifted = unsifted;
+    }
+    run.stats.siftRetry = regrouped;
+    saveRun(db, run);
+  }
+  for (const [scope, key] of SIFT_SCOPES) {
+    const retryIds = run.stats.siftRetry?.[scope]?.failedIds;
+    if (!retryIds?.length) continue;
+    try {
+      const failed = await siftScope({ db, llm, config, day, run, scope, key, retryIds });
+      failed?.settle();
+    } catch (err) {
+      if (err instanceof LlmPending) {
+        run.stats.pending = err.detail;
+        break;
+      }
+      throw err;
+    }
+  }
+  updateSiftNote(run, SIFT_RETRY_NOTE);
+  saveRun(db, run);
+  return run;
+}
+
 async function executeDaily({ db, config, llm, day, ctx = {}, force = false, backfill = false, shared }) {
   seedSources(db);
   const needsBackfill = db.kvGet('needs_backfill') === true;
   let run = getRun(db, day);
   const backfillRequested = backfill || needsBackfill;
-  if (run?.stage === 'done' && !force && !backfillRequested) return run;
+  const retryingSift = run?.stage === 'done' && !force && !backfillRequested;
+  if (retryingSift && !run.stats.partial) return run;
+  llm = withCallLog(llm, db);
   if (!run || force) {
     const last = db.get(`SELECT started_at FROM user_runs WHERE user_id = $user AND day < ? AND stage != 'failed' ORDER BY day DESC LIMIT 1`, day);
     const floor = Date.now() - 48 * 3600 * 1000;
@@ -254,10 +363,11 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
     run = next;
   }
   run.error = null;
-  run.note = '';
+  if (!retryingSift) run.note = '';
 
-  const effectiveCtx = { aihotSocksProxy: config.aihotSocksProxy, allowFakeIp: !config.allowRemote, ...ctx };
+  const effectiveCtx = sourceContext(config, ctx);
   try {
+    if (retryingSift) return await retrySift({ db, llm, config, day, run });
     if (backfillRequested && (!run.stats.backfill || (run.stage === 'done' && run.stats.fetched))) {
       run.stats = { since: new Date(Date.now() - 7 * 86400000).toISOString(), backfill: true };
       run.finished_at = null;
@@ -290,26 +400,17 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
     if (!run.stats.sift || !run.stats.siftPrivate) {
       run.stage = 'sifting';
       saveRun(db, run);
-      for (const [scope, key] of [['public', 'sift'], ['private', 'siftPrivate']]) {
+      const failed = [];
+      for (const [scope, key] of SIFT_SCOPES) {
         if (run.stats[key]) continue;
-        run.stats[key] = await siftDay({
-          db, llm, config, day, scope,
-          progress: run.stats.siftProgress?.[scope],
-          onProgress: (progress) => {
-            const siftProgress = { ...(run.stats.siftProgress || {}), [scope]: progress };
-            saveRun(db, { ...run, stats: { ...run.stats, siftProgress } });
-            run.stats.siftProgress = siftProgress;
-          },
-          onComplete: (stats) => {
-            const siftProgress = { ...(run.stats.siftProgress || {}) };
-            delete siftProgress[scope];
-            const nextStats = { ...run.stats, [key]: stats };
-            if (Object.keys(siftProgress).length) nextStats.siftProgress = siftProgress;
-            else delete nextStats.siftProgress;
-            saveRun(db, { ...run, stats: nextStats });
-            run.stats = nextStats;
-          },
-        });
+        const result = await siftScope({ db, llm, config, day, run, scope, key });
+        if (result) failed.push(result);
+      }
+      if (failed.length) {
+        const hasSuccess = SIFT_SCOPES.some(([, key]) => run.stats[key]?.candidates > (run.stats[key]?.unsifted ?? 0));
+        if (!hasSuccess) throw failed[0].error;
+        // 一个范围全部失败时，仍可保留另一个范围筛完的结果。
+        for (const result of failed) result.settle();
       }
     }
     if (llm.name === 'none') throw new LlmPending('还没接模型，先保留今天的信号', { missing: 'provider' });
@@ -325,7 +426,7 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
     delete run.stats.pending;
     delete run.stats.siftProgress;
     run.stage = 'done';
-    run.note = '';
+    updateSiftNote(run);
     run.finished_at = nowIso();
   } catch (err) {
     if (err instanceof LlmPending) {

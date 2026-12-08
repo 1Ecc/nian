@@ -1,10 +1,13 @@
 // 刷：各个信号源的抓取。每个源返回统一结构的条目：
 //   { extId, url, title, summary, author, publishedAt, score }
 // 选型理由、访问限制和成本见 docs/调研-信号源.md。
+import { createHash } from 'node:crypto';
 import { fetch as proxyFetch, Socks5ProxyAgent } from 'undici';
 import { clip, decodeEntities, evidenceUrl, fetchJson, isPublicHttpUrl, sleep, stripHtml } from '../util.js';
 import { UserError } from '../follow.js';
 import { fetchPublicText } from './drop-page.js';
+import { isWechatArticle, parseWechat, wechatBizFromHtml, WechatVerificationError } from '../readers/wechat.js';
+import { publishedIso } from '../readers/x.js';
 
 const UA = 'nian/0.1 (personal, non-commercial)';
 
@@ -170,13 +173,132 @@ export function parseFeed(xml) {
   }).filter((it) => it.title && it.extId);
 }
 
+// ---------- RSSHub：把没有订阅源的站点（GitHub Trending、X、公众号…）生成成 RSS ----------
+// 来源里只存 RSSHub 路由（如 /github/trending/daily/any），实际地址在抓取时按当前 RSSHUB_BASE 拼出，
+// 换实例（NIAN_RSSHUB_BASE）后已添加的源自动跟着走。
+export const DEFAULT_RSSHUB_BASE = 'https://rsshub.app';
+
+export function rsshubBase(env = process.env) {
+  return String(env.NIAN_RSSHUB_BASE || DEFAULT_RSSHUB_BASE).trim().replace(/\/+$/, '');
+}
+
+/** 认出 `rsshub://github/trending/daily/any` 或以 / 开头的路由，返回规范路由；不是则返回 null。 */
+export function parseRsshubRoute(text) {
+  const t = String(text).trim();
+  const route = /^rsshub:\/\//i.test(t) ? `/${t.slice(9).replace(/^\/+/, '')}` : /^\/(?!\/)/.test(t) ? t : null;
+  if (route === null) return null;
+  if (route.length < 2 || route.length > 200 || /\s|\.\.|[<>"\\]/.test(route) || !/^\/[\w\-.~%!$&'()*+,;=:@/?#]+$/.test(route)) {
+    throw new UserError('RSSHub 路由格式不对，例如 rsshub://github/trending/daily/any');
+  }
+  return route;
+}
+
+export function rsshubUrl(route, base = rsshubBase()) {
+  return `${base}${route}`;
+}
+
+function feedUrl(config) {
+  return config.rsshub ? rsshubUrl(config.rsshub) : config.url;
+}
+
 async function fetchRss(source, ctx) {
-  const xml = await fetchPublicText(source.config.url, { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp) });
-  const since = Date.parse(ctx.sinceIso);
-  return parseFeed(xml)
-    .filter((it) => !it.publishedAt || Date.parse(it.publishedAt) >= since)
+  const items = await fetchFeed(feedUrl(source.config), ctx);
+  return items
     .slice(0, source.config.limit || 40)
     .map((it) => ({ ...it, author: source.name, score: null }));
+}
+
+const since = (items, sinceIso) => {
+  const cutoff = Date.parse(sinceIso);
+  return items.filter(it => !it.publishedAt || !(Date.parse(it.publishedAt) < cutoff));
+};
+
+async function fetchFeed(url, ctx) {
+  const xml = await fetchPublicText(url, { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp) });
+  return since(parseFeed(xml), ctx.sinceIso);
+}
+
+// ---------- X 账号与公众号的站点级订阅桥 ----------
+const X_BRIDGE_MISSING = 'X 账号还没接数据桥（NIAN_X_BRIDGE）';
+const WECHAT_BRIDGE_MISSING = '公众号还没接订阅桥（NIAN_WECHAT_RSS_BASE）';
+const xBridgeOn = ({ xBridge }) => xBridge === 'rsshub' || xBridge === 'twitterapi';
+const wechatBridgeOn = (cfg, { wechatRssBase }) => Boolean(cfg?.feedUrl || wechatRssBase);
+
+function xHandle(text) {
+  const home = text.match(/^https?:\/\/(?:www\.)?(?:x\.com|(?:mobile\.)?twitter\.com)\/@?([a-z0-9_]{1,15})(?:\/status\/\d+)?\/?(?:[?#].*)?$/i);
+  return home?.[1] || text.match(/^@([a-z0-9_]{1,15})$/i)?.[1] || '';
+}
+
+function fromTweet(tweet, author, handle) {
+  const text = typeof tweet?.text === 'string' ? clip(tweet.text, 400) : '';
+  const id = typeof tweet?.id === 'string' || Number.isSafeInteger(tweet?.id) ? String(tweet.id) : '';
+  const url = evidenceUrl(tweet?.url) || (id ? `https://x.com/${handle}/status/${encodeURIComponent(id)}` : '');
+  const publishedAt = publishedIso(tweet?.createdAt);
+  if (!id && !url && !text) return null;
+  const extId = id || url || createHash('sha256').update(JSON.stringify([text, publishedAt])).digest('hex');
+  return {
+    extId, url, title: clip(text, 100) || 'X 帖子', summary: text, author, publishedAt,
+    score: Number.isFinite(tweet?.likeCount) ? tweet.likeCount : null,
+  };
+}
+
+async function fetchTwitterApi(handle, author, ctx) {
+  const key = ctx.twitterApiKey;
+  if (!key) throw new Error('twitterapi.io 缺少密钥（NIAN_TWITTERAPI_KEY）');
+  const query = new URLSearchParams({ userName: handle });
+  let tweets;
+  try {
+    const data = await fetchJson(`https://api.twitterapi.io/twitter/user/last_tweets?${query}`, {
+      headers: { 'X-API-Key': key }, fetchImpl: ctx.fetchImpl, redirect: 'error',
+    });
+    tweets = data?.data?.tweets ?? data?.tweets;
+    if (!Array.isArray(tweets)) throw new Error();
+  } catch {
+    // 上游错误或注入的 fetch 可能回显请求内容，统一返回固定文案。
+    throw new Error('twitterapi.io 抓取失败，请检查数据桥与密钥配置');
+  }
+  return since(tweets.map(tweet => fromTweet(tweet, author, handle))
+    .filter(it => it && !Object.values(it).some(value => typeof value === 'string' && value.includes(key))), ctx.sinceIso).slice(0, 40);
+}
+
+async function fetchXAccount(source, ctx) {
+  if (!xBridgeOn(ctx)) throw new Error(X_BRIDGE_MISSING);
+  const saved = String(source.config.handle ?? '');
+  const handle = /^[a-z0-9_]{1,15}$/i.test(saved) ? saved : xHandle(saved);
+  if (!handle) throw new Error('请添加有效的 X 账号主页或 @账号名');
+  const author = `X：@${handle}`;
+  if (ctx.xBridge === 'twitterapi') return fetchTwitterApi(handle, author, ctx);
+  const items = await fetchFeed(rsshubUrl(`/twitter/user/${handle}`, ctx.rsshubBase), ctx);
+  return items.slice(0, 40).map(it => ({ ...it, author, score: null }));
+}
+
+async function fetchWechatMp(source, ctx) {
+  const cfg = source.config;
+  if (!wechatBridgeOn(cfg, ctx)) throw new Error(WECHAT_BRIDGE_MISSING);
+  if (!cfg.feedUrl && !cfg.biz) throw new Error('没有识别到公众号标识，请重新添加公众号文章链接');
+  // WeWe RSS 的订阅路径约定。we-mp-rss 用户可直接填写 feedUrl。
+  const url = cfg.feedUrl || `${ctx.wechatRssBase.replace(/\/+$/, '')}/feeds/${encodeURIComponent(cfg.biz)}.atom`;
+  const items = await fetchFeed(url, ctx);
+  return items.slice(0, 40).map(it => ({ ...it, author: `公众号：${cfg.name || source.name}`, score: null }));
+}
+
+export async function resolveWechatSource(source, ctx = {}) {
+  const { articleUrl } = source.config;
+  let html;
+  let article;
+  try {
+    html = await fetchPublicText(articleUrl, ctx);
+    article = parseWechat(html, articleUrl);
+  } catch (error) {
+    if (error instanceof WechatVerificationError) throw new UserError(error.message);
+    throw new UserError('读不到这篇公众号文章，请检查链接或换一篇文章');
+  }
+  const name = article.author.slice('公众号：'.length);
+  const biz = wechatBizFromHtml(html) || new URL(articleUrl).searchParams.get('__biz');
+  if (!biz || !name) throw new UserError('这篇文章里没有找到公众号名称或标识，请换一篇文章');
+  const resolved = { ...source, name, config: { ...source.config, biz, name } };
+  const runnable = sourceRunnable(resolved, ctx);
+  return { ...resolved, enabled: Number(runnable), descr: runnable ? '通过公众号订阅桥抓取' : '已记下。站点配置 NIAN_WECHAT_RSS_BASE 后即可抓取' };
 }
 
 // 关键词：同时去 AIHOT 和 Hacker News 搜。
@@ -197,7 +319,23 @@ export const SOURCE_KINDS = {
   github: fetchGithub,
   rss: fetchRss,
   keyword: fetchKeyword,
+  'x-account': fetchXAccount,
+  'wechat-mp': fetchWechatMp,
 };
+
+/** 抓取信号源时的上下文：站点级的代理与 X、公众号桥配置。调用方传入的 ctx 可覆盖（测试注入 fetchImpl 等）。 */
+export function sourceContext(config, ctx = {}) {
+  return {
+    aihotSocksProxy: config.aihotSocksProxy, xBridge: config.xBridge, twitterApiKey: config.twitterApiKey,
+    wechatRssBase: config.wechatRssBase, allowFakeIp: !config.allowRemote, ...ctx,
+  };
+}
+
+export function sourceRunnable(source, options = {}) {
+  if (source.kind === 'x-account') return xBridgeOn(options);
+  if (source.kind === 'wechat-mp') return wechatBridgeOn(source.config, options);
+  return Object.hasOwn(SOURCE_KINDS, source.kind);
+}
 
 const sourceHomepages = {
   aihot: 'https://aihot.news/',
@@ -205,11 +343,16 @@ const sourceHomepages = {
   github: 'https://github.com/trending',
 };
 
+/** 订阅源的实际抓取地址（RSSHub 源按当前 base 展开）。 */
+export const sourceFeedUrl = feedUrl;
+
 export function sourceWebsite(source, config) {
+  if (source.kind === 'rss' && (config?.rsshub || config?.htmlUrl)) return evidenceUrl(config.htmlUrl);
   if (source.kind === 'rss') return source.builtin && source.id === 'ph' ? 'https://www.producthunt.com/' : evidenceUrl(config?.url);
+  if (source.kind === 'wechat-mp') return evidenceUrl(config?.articleUrl);
   if (source.kind === 'x-account') {
     const handle = config?.handle;
-    return typeof handle === 'string' && /^[A-Za-z0-9_]{2,15}$/.test(handle)
+    return typeof handle === 'string' && /^[A-Za-z0-9_]{1,15}$/.test(handle)
       ? `https://x.com/${handle}` : evidenceUrl(handle);
   }
   return Object.hasOwn(sourceHomepages, source.kind) ? sourceHomepages[source.kind] : '';
@@ -224,19 +367,29 @@ export const DEFAULT_SOURCES = [
 ];
 
 /**
- * 把用户贴进来的一段话认成信号源。能认出三种：订阅地址、X 账号、关键词。
- * X 账号目前抓不了（需要付费的数据服务），先记下来并如实标注。
+ * 把用户贴进来的一段话认成信号源。公众号文章的归属在保存前另行确认。
  */
-export function sourceFromText(text) {
+export function sourceFromText(text, options = {}) {
   const t = text.trim();
+  const route = parseRsshubRoute(t);
+  if (route) {
+    if (!isPublicHttpUrl(rsshubUrl(route))) throw new UserError('RSSHub 实例地址（NIAN_RSSHUB_BASE）必须是公开的 HTTP 或 HTTPS 地址');
+    return { kind: 'rss', name: clip(`RSSHub ${route}`, 60), descr: '通过 RSSHub 生成的订阅', config: { url: rsshubUrl(route), rsshub: route }, enabled: 1 };
+  }
   const urlInput = /^(?:[a-z][\w+.-]*:\/\/|https?:|javascript:|data:|file:|\/\/)/i.test(t);
   if (urlInput && (!/^https?:\/\//i.test(t) || !isPublicHttpUrl(t))) throw new UserError('请使用公开且不含凭据的 HTTP 或 HTTPS 链接');
-  const handle = t.match(/^(?:https?:\/\/(?:www\.)?(?:x|twitter)\.com\/)?@?([A-Za-z0-9_]{2,15})\/?$/);
-  if (/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\//i.test(t) || /^@[A-Za-z0-9_]{2,15}$/.test(t)) {
-    const name = handle ? `@${handle[1]}` : t;
-    return { kind: 'x-account', name, descr: '已记下。单独盯 X 账号需要付费的数据服务，第一版还没接', config: { handle: handle?.[1] || t }, enabled: 0 };
+  const handle = xHandle(t);
+  if (handle) {
+    const enabled = Number(xBridgeOn(options));
+    return {
+      kind: 'x-account', name: `@${handle}`, config: { handle }, enabled,
+      descr: enabled ? '通过 X 数据桥抓取' : '已记下。站点配置 NIAN_X_BRIDGE 后即可抓取',
+    };
   }
   if (urlInput) {
+    if (isWechatArticle(new URL(t))) {
+      return { kind: 'wechat-mp', name: '公众号', descr: '正在识别公众号', config: { articleUrl: t }, enabled: 0 };
+    }
     return { kind: 'rss', name: new URL(t).hostname.replace(/^www\./, ''), descr: '你添加的订阅地址', config: { url: t }, enabled: 1 };
   }
   return { kind: 'keyword', name: clip(t, 40), descr: '你添加的关键词，在 AIHOT 和 Hacker News 里搜', config: { q: clip(t, 80) }, enabled: 1 };

@@ -9,6 +9,7 @@ import { getMe } from './me.js';
 import { writeProfile } from './me-profile.js';
 import { getProfile } from './profile.js';
 import { safePushError, validWecomWebhook } from './push.js';
+import { NOTIFY_LIMIT, NotifyUrlError, parseNotifyUrl } from './push-channels.js';
 import { nowIso } from './util.js';
 
 const defaults = { theme: 'light', accent: 'amber', language: 'zh-CN' };
@@ -19,10 +20,14 @@ const settingsInput = z.strictObject({
   language: z.literal('zh-CN').optional(),
   serverchanKey: z.string().trim().regex(/^[A-Za-z0-9_-]{0,256}$/).optional(),
   wecomWebhook: z.string().trim().max(2000).optional(),
+  // 通知地址只写不读：addNotifyUrl 追加一条，removeNotifyUrl 按列表里的 id 删除
+  addNotifyUrl: z.string().trim().max(2000).optional(),
+  removeNotifyUrl: z.string().trim().max(80).optional(),
 });
 const inputErrors = {
   theme: '请选择有效的外观主题', accent: '请选择有效的强调色', pushTime: '推送时间须为 HH:MM 格式',
   language: '目前仅支持简体中文', serverchanKey: 'Server酱 SendKey 格式无效', wecomWebhook: '企业微信 Webhook 格式无效',
+  addNotifyUrl: '通知地址格式无效', removeNotifyUrl: '通知地址编号无效',
 };
 const secretName = /^(?:key|apikey|sendkey|serverchankey|wecomwebhook|webhook(?:url|key)?|token|accesstoken|refreshtoken|authtoken|clientsecret|secret|auth|authorization|signature|passwd|password(?:hash)?|tokenhash|credentials?)$/i;
 const isSecretName = (name) => secretName.test(name.replace(/[-_]/g, ''));
@@ -47,9 +52,16 @@ function scrubText(text, secrets) {
 }
 
 function pushSecrets({ push = {} }) {
-  const { serverchanKey, wecomWebhook } = push;
+  const { serverchanKey, wecomWebhook, notifyUrls = [] } = push;
   const webhookParams = URL.canParse(wecomWebhook) ? [...new URL(wecomWebhook).searchParams.values()] : [];
-  return [serverchanKey, wecomWebhook, ...webhookParams].filter(Boolean).sort((a, b) => b.length - a.length);
+  const notify = notifyUrls.flatMap((raw) => { try { return [raw, ...parseNotifyUrl(raw).secrets]; } catch { return []; } });
+  return [serverchanKey, wecomWebhook, ...webhookParams, ...notify].filter(Boolean).sort((a, b) => b.length - a.length);
+}
+
+function notifyList(config) {
+  return (config.push?.notifyUrls ?? []).flatMap((raw) => {
+    try { const p = parseNotifyUrl(raw); return [{ id: p.id, kind: p.kind, mask: p.display }]; } catch { return []; }
+  });
 }
 
 export function getSettings(db, config, profile = getProfile(db, config)) {
@@ -69,6 +81,7 @@ export function getSettings(db, config, profile = getProfile(db, config)) {
       serverchanConfigured: Boolean(key),
       serverchanMask: key.length > 8 ? `${key.slice(0, 4)}****${key.slice(-2)}` : key ? '****' : '',
       wecomConfigured: Boolean(config.push?.wecomWebhook),
+      ...(config.push?.notifyUrls?.length ? { notifyUrls: notifyList(config) } : {}),
       webPushEnabled: false,
     },
     pushLogs,
@@ -78,13 +91,25 @@ export function getSettings(db, config, profile = getProfile(db, config)) {
 export function saveSettings(db, config, body) {
   const parsed = settingsInput.safeParse(body);
   if (!parsed.success) throw new UserError(inputErrors[parsed.error.issues[0]?.path[0]] || '设置字段无效');
-  const { serverchanKey, wecomWebhook, ...patch } = parsed.data;
+  const { serverchanKey, wecomWebhook, addNotifyUrl, removeNotifyUrl, ...patch } = parsed.data;
   if (wecomWebhook && !validWecomWebhook(wecomWebhook)) {
     throw new UserError('企业微信 Webhook 须使用 https://qyapi.weixin.qq.com');
   }
-  const push = serverchanKey === undefined && wecomWebhook === undefined ? null : {
+  let notifyUrls = config.push?.notifyUrls ?? [];
+  if (removeNotifyUrl) notifyUrls = notifyUrls.filter((raw) => { try { return parseNotifyUrl(raw).id !== removeNotifyUrl; } catch { return true; } });
+  if (addNotifyUrl) {
+    let added;
+    try { added = parseNotifyUrl(addNotifyUrl); } catch (err) { throw new UserError(err instanceof NotifyUrlError ? err.message : '通知地址格式无效'); }
+    if (!notifyUrls.some((raw) => { try { return parseNotifyUrl(raw).id === added.id; } catch { return false; } })) {
+      if (notifyUrls.length >= NOTIFY_LIMIT) throw new UserError(`最多添加 ${NOTIFY_LIMIT} 个通知地址`);
+      notifyUrls = [...notifyUrls, addNotifyUrl];
+    }
+  }
+  const notifyChanged = Boolean(addNotifyUrl || removeNotifyUrl);
+  const push = serverchanKey === undefined && wecomWebhook === undefined && !notifyChanged ? null : {
     serverchanKey: serverchanKey ?? config.push?.serverchanKey ?? '',
     wecomWebhook: wecomWebhook ?? config.push?.wecomWebhook ?? '',
+    ...(notifyUrls.length ? { notifyUrls } : {}),
   };
   db.tx(() => {
     const current = getProfile(db, config);

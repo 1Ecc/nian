@@ -28,6 +28,7 @@ export function loadConfig(overrides = {}) {
   ]);
   const env = process.env;
   const publicUrls = (env.NIAN_PUBLIC_URL ?? '').split(',').map(url => url.trim().replace(/\/$/, '')).filter(Boolean);
+  const xBridge = env.NIAN_X_BRIDGE?.trim();
   return {
     root,
     registrationOpen: env.NIAN_REGISTRATION_OPEN !== '0',
@@ -40,6 +41,9 @@ export function loadConfig(overrides = {}) {
     dataDir: path.resolve(root, env.NIAN_DATA_DIR || 'data'),
     webDir: path.join(root, 'web'),
     aihotSocksProxy: env.NIAN_AIHOT_SOCKS_PROXY || '',
+    xBridge: xBridge === 'rsshub' || xBridge === 'twitterapi' ? xBridge : 'off',
+    twitterApiKey: env.NIAN_TWITTERAPI_KEY?.trim() || '',
+    wechatRssBase: env.NIAN_WECHAT_RSS_BASE?.trim().replace(/\/+$/, '') || '',
     tz: env.NIAN_TZ || 'Asia/Shanghai',
     // 对外可访问的地址，写进推送消息里的链接。
     publicUrl: publicUrls[0] || `http://localhost:${env.NIAN_PORT || 4180}`,

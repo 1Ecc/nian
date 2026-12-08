@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { openDb } from '../server/db.js';
-import { createFixtureLlm } from '../server/llm/index.js';
+import { createFixtureLlm, LlmError } from '../server/llm/index.js';
 import { getRun, runDaily, seedSources } from '../server/pipeline/run.js';
 import { saveProfile } from '../server/profile.js';
 import { buildMorning, morningPush } from '../server/push.js';
@@ -241,4 +241,29 @@ test('定时器到点时在启动缺失批次前发出到期提醒，无事项�
   db.run("INSERT INTO user_runs (user_id, day, stage, started_at) VALUES ($user,?, 'done', ?)", tomorrow, tomorrow);
   for (let i = 0; i < 2; i++) await morningPush({ db, config, day: tomorrow });
   assert.equal(db.get("SELECT COUNT(*) AS n FROM pushes WHERE day = ? AND channel = 'skip'", tomorrow).n, 1);
+});
+
+test('定时器会补筛当天已完成但仍有失败批的日批', { timeout: 3000 }, async t => {
+  const { db, config } = fixture(t, { tz: 'UTC', siftBatchSize: 1 });
+  seedItems(db, DAY, [item(1), item(2)]);
+  let retrying = false;
+  const llm = createFixtureLlm({
+    sift: req => {
+      if (!retrying && req.user.includes('摘要 2')) throw new LlmError('暂时失败');
+      return { shifts: [] };
+    },
+  });
+  const first = await runDaily({ db, config, llm, day: DAY });
+  assert.equal(first.stats.partial, true);
+  retrying = true;
+  const completed = Promise.withResolvers();
+  const scheduler = startScheduler({
+    db, config, llm, now: () => new Date(DAY + 'T07:30:00Z'),
+    log: message => { if (message.startsWith(DAY + '：done，已补筛')) completed.resolve(); },
+  });
+  t.after(scheduler.stop);
+  await completed.promise;
+  assert.equal(getRun(db, DAY).stats.partial, undefined);
+  assert.equal(llm.calls.length, 3);
+  assert.match(llm.calls.at(-1).user, /摘要 2/);
 });

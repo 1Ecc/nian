@@ -1,0 +1,530 @@
+// 演示模式的请求层：全部在内存里完成，不连后端。
+// 地址参数（都要和 ?demo=1 一起用）：
+//   &onboarding=1      没建档，走三步首次建档
+//   &onboarding=hours  只差投入时间，走补全页
+//   &auth=1            未登录，显示登录屏（任意账号密码都能登录；&auth=register 打开注册）
+//   #/devices?code=WDJB-MJHT  电脑授权确认（BBBB-BBBB 无效码，ZZZZ-ZZZZ 试错过多）
+// 获取模型列表时 Key 含 bad / money / down 分别演示 Key 不对、余额不足、连不上。
+// 主要读写接口都有最小的内存实现；没实现的写操作提示「演示模式不会提交」。
+import { ApiError, setTransport } from '../core/api.js';
+import { COPY } from '../copy.js';
+import { buildPromptMarkdown, slugifyFilename } from '../share-card.js';
+import { createDemoFixtures } from './fixtures.js';
+
+const clone = (v) => structuredClone(v);
+const DEMO_MODEL_FAILURES = [
+  ['bad', 'invalid_key', 'Key 无效，请检查是否复制完整、是否属于这家服务商'],
+  ['money', 'insufficient_balance', '余额不足，请到服务商控制台充值后再试'],
+  ['down', 'network', '网络不通，连不上这个地址'],
+];
+
+/** 按地址参数调整演示数据的起始状态。 */
+export function demoOptions(search = globalThis.location?.search || '') {
+  const q = new URLSearchParams(search);
+  return { onboarding: q.get('onboarding') || '', auth: q.get('auth') || '' };
+}
+
+function applyOptions(db, { onboarding, auth }) {
+  if (onboarding === 'hours') {
+    Object.assign(db.state, { profileReady: false, profileMissing: ['hours'] });
+    db.state.profile = { ...db.state.profile, hours: 0, goals: ['做出第一个有人付费的 AI 小工具'], confirmed: false };
+    db.state.me.conditions.invest.hoursPerWeek = 0;
+  } else if (onboarding) {
+    Object.assign(db.state, { profileReady: false, profileMissing: ['direction', 'hours'] });
+    db.state.profile = { ...db.state.profile, confirmed: false };
+  }
+  db.signedIn = !auth;
+}
+
+const REFINE_REPLIES = {
+  cut_4h: { reply: '砍掉了录屏剪辑，只留一次能跑通的最小演示。', patch: { cost: '1 个周末下午（约 3h）· ¥0', test: { pass: '3 小时内跑通一次，并录下 30 秒片段' } } },
+  shift_angle: { reply: '换个切口：先做给同事看的内部演示，再决定要不要公开。', patch: { yours: '先在团队周会上做 5 分钟现场演示，收集 3 条反馈，再决定要不要做成公开作品。' } },
+  critique: { reply: '冷水：最容易卡在第一步的环境搭建，留出 1 小时缓冲。', patch: { test: { stop: '环境搭建超过 1 小时还没跑通，就改用现成模板' } } },
+  retool: { reply: '按你手头的工具重配：只用已经订阅的模型和本地脚本。', patch: { cost: '1 个晚上 · ¥0（只用现有订阅）' } },
+};
+
+export function createDemoBackend(options = demoOptions()) {
+  const db = createDemoFixtures();
+  applyOptions(db, options);
+  const state = () => clone(db.state);
+  const stamp = () => new Date().toISOString();
+  const demoSource = (over) => ({
+    id: '', kind: 'rss', name: '', desc: '', on: true, builtin: false, runnable: true, scanned: 0, picked: 0, ratio: null,
+    lastSuccessAt: null, lastErrorAt: null, consecutiveFailures: 0, error: null, websiteUrl: '', ...over,
+  });
+  const refreshSources = () => { db.state.signals.sources = db.state.sources; };
+  const findSource = (id) => db.state.sources.find((s) => s.id === id);
+  const config = () => clone(db.modelConfig);
+  const listOf = (q, all) => all.filter((x) => !q.kind || x.kind === q.kind);
+
+  const today = () => db.state.day;
+  const shortDay = () => today().slice(5);
+  const follow = () => db.state.follow;
+  const findTrial = (id) => follow().trials.find((t) => t.id === id);
+
+  function exportOf(kind, id) {
+    const trial = kind === 'trial' ? findTrial(id) : null;
+    const card = trial
+      ? { id: trial.id, serial: trial.serial || '#NIAN-TRIAL', title: trial.title, goal: trial.goal, recipe: { tools: [] }, test: { steps: trial.steps.map((s) => s.t), pass: trial.pass, stop: trial.stop } }
+      : db.state.today.cards.find((c) => c.id === id);
+    if (!card) throw new ApiError('没有这张卡', { status: 404 });
+    return { filename: slugifyFilename(card.title, card.serial), title: card.title, markdown: buildPromptMarkdown(card) };
+  }
+
+  function addRecord(rec) {
+    follow().records.unshift({ cardId: '', kind: 'try', evidenceUrl: '', canReopen: false, reopened: false, ...rec });
+  }
+
+  function settle(id, r, impact) {
+    const t = findTrial(id);
+    if (!t) throw new ApiError('没有这件在试的事', { status: 404 });
+    if (r === 'extend') {
+      t.total += 3;
+      t.due = false;
+      return;
+    }
+    follow().trials = follow().trials.filter((x) => x.id !== id);
+    if (r === 'go') {
+      const n = follow().works.length + 1;
+      follow().works.unshift({ id, ledgerId: id, cardId: '', serial: `#${String(n).padStart(2, '0')}`, title: t.title, date: shortDay(), impact: impact || '已跑通最小验证', svgIcon: '' });
+      follow().stats.worksCount += 1;
+      addRecord({ id, title: t.title, date: shortDay(), outcome: impact || '已跑通最小验证', tag: '试过，成了' });
+    } else {
+      addRecord({ id, title: t.title, date: shortDay(), outcome: '及时止损，省下后续投入', tag: '试过，停了' });
+    }
+  }
+
+  const findCard = (id) => db.state.today.cards.find((c) => c.id === id) || db.state.today.backlogCards.find((c) => c.id === id);
+  const refineSessions = new Map();
+
+  function todayRoutes() {
+    return [
+      ['POST', /^\/api\/cards\/([\w-]+)\/undo$/, ([id]) => {
+        const card = findCard(id);
+        if (card) Object.assign(card, { decision: null, reason: '' });
+        follow().trials = follow().trials.filter((t) => t.id !== id);
+        return state();
+      }],
+      ['POST', /^\/api\/cards\/([\w-]+)\/reason$/, ([id], b) => {
+        const card = findCard(id);
+        if (card) {
+          card.reason = String(b.reason || '');
+          if (card.decision) card.decision.reason = card.reason;
+        }
+        return state();
+      }],
+      ['POST', /^\/api\/cards\/([\w-]+)\/refine$/, ([id], b) => {
+        const card = findCard(id);
+        if (!card) throw new ApiError('没有这张卡', { status: 404 });
+        const session = refineSessions.get(id) || { messages: [], round: 0, draftPatch: null };
+        const preset = REFINE_REPLIES[b.preset];
+        const ask = b.message ? String(b.message) : COPY.refineCapsules.find((c) => c.key === b.preset)?.label || b.preset;
+        const reply = preset?.reply || `好，按“${b.message}”调整：步骤压到 3 步以内，先做最小可演示的版本。`;
+        const patchPart = preset?.patch || { yours: `${card.yours.slice(0, 40)}……（按你的要求：${String(b.message || '').slice(0, 24)}）` };
+        session.messages.push({ role: 'user', content: ask }, { role: 'assistant', content: reply });
+        session.round += 1;
+        const prev = session.draftPatch || {};
+        session.draftPatch = { ...prev, ...patchPart, test: { ...prev.test, ...patchPart.test } };
+        refineSessions.set(id, session);
+        card.draftPatch = clone(session.draftPatch);
+        return { reply, ...clone(session), card: clone(card) };
+      }],
+      ['POST', /^\/api\/cards\/([\w-]+)\/forge$/, ([id], b) => {
+        const card = findCard(id);
+        if (!card) throw new ApiError('没有这张卡', { status: 404 });
+        const p = b.applyPatch ? card.draftPatch || {} : {};
+        Object.assign(card, {
+          tier: 'blueprint',
+          serial: `#NIAN-${String(Date.now()).slice(-4)}`,
+          blueprint: {
+            coreBet: p.yours || card.yours,
+            steps: p.test?.steps || card.test?.steps || [],
+            passLine: p.test?.pass || card.test?.pass || '',
+            stopLine: p.test?.stop || card.test?.stop || '',
+          },
+          cost: p.cost || card.cost,
+        });
+        return { card: clone(card), state: state() };
+      }],
+      ['PUT', /^\/api\/profile$/, (_m, b) => {
+        db.state.profile = { ...db.state.profile, ...b, confirmed: true };
+        Object.assign(db.state, { profileReady: true, profileMissing: [] });
+        if (b.pushTime) db.state.settings.pushTime = b.pushTime;
+        return state();
+      }],
+      ['POST', /^\/api\/run$/, () => {
+        db.state.run = { ...db.state.run, stage: 'done', finishedAt: stamp() };
+        return state();
+      }],
+    ];
+  }
+
+  function followRoutes() {
+    return [
+      ['POST', /^\/api\/cards\/([\w-]+)\/decide$/, ([id], b) => {
+        const card = findCard(id);
+        if (card) card.decision = { v: b.v, reason: '', at: stamp() };
+        if (card && b.v === 'try' && !findTrial(id)) {
+          follow().trials.push({
+            id, goal: card.goal || '', title: card.title, tier: 'raw', serial: null, weeklyHours: 2, day: 1, total: card.test?.days || 7, cardId: id, due: false,
+            steps: (card.test?.steps || []).map((t) => ({ t, done: false })), pass: card.test?.pass || '', stop: card.test?.stop || '', notes: [],
+          });
+        }
+        return state();
+      }],
+      ['GET', /^\/api\/follow\/items\/([^/]+)\/([^/]+)$/, ([kind, id]) => {
+        const f = follow();
+        const item = kind === 'trial' ? findTrial(id) : kind === 'wait' ? f.waits.find((w) => w.id === id) : f.records.find((r) => r.id === id);
+        if (!item) throw new ApiError('没有这条记录', { status: 404 });
+        return { kind, item, cardSnapshot: db.snapshots[`${kind}:${id}`] || null };
+      }],
+      ['GET', /^\/api\/follow\/export\/([^/]+)\/([^/]+)$/, ([kind, id]) => exportOf(kind, id)],
+      ['POST', /^\/api\/follow\/export\/([^/]+)\/([^/]+)\/launch$/, () => ({ ok: true, state: state() })],
+      ['POST', /^\/api\/trials\/([\w-]+)\/step$/, ([id], b) => {
+        const t = findTrial(id);
+        if (t?.steps[b.i]) t.steps[b.i].done = Boolean(b.done);
+        return state();
+      }],
+      ['POST', /^\/api\/trials\/([\w-]+)\/note$/, ([id], b) => {
+        const t = findTrial(id);
+        if (!t) throw new ApiError('没有这件在试的事', { status: 404 });
+        t.notes.unshift({ id: `n-${Date.now()}`, at: shortDay(), kind: b.kind === 'blocker' ? 'blocker' : 'progress', text: String(b.text || '') });
+        return { trial: t, state: state() };
+      }],
+      ['POST', /^\/api\/trials\/([\w-]+)\/result$/, ([id], b) => { settle(id, b.r, b.impact); return state(); }],
+      ['POST', /^\/api\/waits\/wish$/, (_m, b) => {
+        const wait = {
+          id: `wait-${Date.now()}`, origin: 'wish', title: b.title, waitFor: b.waitFor, sinceDays: 0, lastChecked: '',
+          readyItems: b.readyItems || [], missingItems: b.missingItems || [], cardId: '', status: 'waiting', hit: false,
+        };
+        follow().waits.unshift(wait);
+        return { wait, state: state() };
+      }],
+      ['PUT', /^\/api\/waits\/([\w-]+)$/, ([id], b) => {
+        const wait = follow().waits.find((w) => w.id === id);
+        if (!wait) throw new ApiError('没有这件在等的事', { status: 404 });
+        wait.readyItems = b.readyItems || [];
+        wait.missingItems = b.missingItems || [];
+        return { wait, state: state() };
+      }],
+      ['POST', /^\/api\/waits\/([\w-]+)\/drop$/, ([id]) => { follow().waits = follow().waits.filter((w) => w.id !== id); return state(); }],
+      ['POST', /^\/api\/ledger\/([\w-]+)\/reopen$/, ([id]) => {
+        const rec = follow().records.find((r) => r.id === id);
+        if (rec) {
+          rec.reopened = true;
+          rec.canReopen = false;
+          follow().trials.push({
+            id: `trial-${id}`, goal: '捡回来的事', title: rec.title, tier: 'raw', serial: null, weeklyHours: 2, day: 1, total: 7, cardId: '', due: false,
+            steps: [{ t: '按新做法跑通最小验证', done: false }], pass: '拿到可观察的真实反馈', stop: '超过预计投入仍卡死即停手', notes: [],
+          });
+        }
+        return state();
+      }],
+      ['POST', /^\/api\/drops$/, (_m, b) => {
+        follow().drops.unshift({ id: `dr-${Date.now()}`, text: String(b.text || ''), status: 'new', createdAt: '刚刚' });
+        return state();
+      }],
+    ];
+  }
+
+  const dimOf = (id) => db.state.me.dimensions.find((d) => d.id === id);
+  const metaOf = (id) => COPY.dimensions.find((d) => d.id === id);
+  const meState = () => ({ state: state() });
+  const meSessions = new Map();
+
+  function meReply(session) {
+    const mine = session.messages.filter((m) => m.role === 'user').map((m) => m.content);
+    const last = mine.at(-1) || '';
+    session.round += 1;
+    if (session.mode === 'dimension') {
+      const name = metaOf(session.dimId)?.name || '';
+      session.messages.push({
+        role: 'assistant',
+        content: `记下了。围绕「${name}」，你更在意先做出能被看见的小成果，还是先把基础补扎实？`,
+        options: ['先做出能被看见的小成果', '先把基础补扎实'],
+      });
+      session.draft = {
+        about: mine.join('；') || '在这个方向上想先小步验证。',
+        goals: last ? [last.slice(0, 40)] : [],
+        summary: (last || `${name}方向，先小步验证`).slice(0, 36),
+      };
+    } else {
+      session.messages.push({ role: 'assistant', content: '好的，我把这些整理成条件调整，你确认后就会更新。还有别的吗？', options: [] });
+      session.draft = { hoursPerWeek: 8, addHave: last ? [last.slice(0, 30)] : [], addWont: [], addLimit: [] };
+    }
+  }
+
+  function meRoutes() {
+    return [
+      ['PUT', /^\/api\/me\/dimensions\/([\w-]+)$/, ([id], b) => {
+        const d = dimOf(id);
+        if (!d) throw new ApiError('没有这个维度', { status: 404 });
+        Object.assign(d, { lit: true, about: b.about || '', goals: b.goals || [], summary: b.summary || '', updatedAt: Date.now() });
+        d.timeline.unshift({ id: `tl-${Date.now()}`, dateLabel: '今天', kind: 'manual', revocable: false, title: '手动微调了内容', detail: '' });
+        return state();
+      }],
+      ['POST', /^\/api\/me\/dimensions\/([\w-]+)\/reset$/, ([id]) => {
+        Object.assign(dimOf(id), { lit: false, about: '', goals: [], summary: '', timeline: [], updatedAt: 0 });
+        return state();
+      }],
+      ['POST', /^\/api\/me\/dimensions\/([\w-]+)\/timeline\/([\w-]+)\/revoke$/, ([id, tid]) => {
+        const d = dimOf(id);
+        d.timeline = d.timeline.filter((e) => e.id !== tid);
+        return state();
+      }],
+      ['PUT', /^\/api\/me\/conditions$/, (_m, b) => { Object.assign(db.state.me.conditions, b); return state(); }],
+      ['POST', /^\/api\/me\/dialog$/, (_m, b) => {
+        let session = b.sessionId && meSessions.get(b.sessionId);
+        if (!session) {
+          const meta = b.mode === 'dimension' ? metaOf(b.dimId) : null;
+          session = {
+            id: `ms-${Date.now()}`, mode: b.mode, dimId: b.dimId, round: 0, savedRound: -1, draft: null,
+            messages: [{
+              role: 'assistant',
+              content: meta ? meta.openingPrompt : '说说最近的时间、手头条件或新限制，我来帮你更新「我的条件」。',
+              options: meta ? meta.initialOptions : [],
+            }],
+          };
+          meSessions.set(session.id, session);
+        }
+        if (b.message) {
+          session.messages.push({ role: 'user', content: String(b.message) });
+          meReply(session);
+        }
+        return { session: clone(session), me: clone(db.state.me) };
+      }],
+      ['POST', /^\/api\/me\/dialog\/commit$/, (_m, b) => {
+        const session = meSessions.get(b.sessionId);
+        if (!session?.draft) throw new ApiError('还没有可写入的内容', { status: 400 });
+        if (session.mode === 'dimension') {
+          const d = dimOf(session.dimId);
+          Object.assign(d, { lit: true, ...session.draft, updatedAt: Date.now() });
+          d.timeline.unshift({ id: `tl-${Date.now()}`, dateLabel: '今天', kind: 'chat', revocable: false, title: `和小念聊了「${metaOf(session.dimId)?.name}」`, detail: session.draft.summary });
+        } else {
+          const c = db.state.me.conditions;
+          if (session.draft.hoursPerWeek != null) c.invest.hoursPerWeek = session.draft.hoursPerWeek;
+          c.have.push(...session.draft.addHave.map((text) => ({ text })));
+        }
+        session.savedRound = session.round;
+        return { session: clone(session), state: state() };
+      }],
+      ['POST', /^\/api\/me\/discoveries\/summarize$/, () => ({
+        proposals: db.state.me.pendingDiscoveries.filter((p) => p.status === 'pending'), ...meState(),
+      })],
+      ['POST', /^\/api\/me\/discoveries\/([\w-]+)\/(confirm|dismiss)$/, ([id, action]) => {
+        const p = db.state.me.pendingDiscoveries.find((x) => x.id === id);
+        if (!p) return state();
+        p.status = action === 'confirm' ? 'confirmed' : 'dismissed';
+        if (action === 'confirm' && p.targetType === 'condition') db.state.me.conditions[p.condKey].push({ text: p.addText, fromAuto: true });
+        if (action === 'confirm' && p.targetType === 'dimension') {
+          const d = dimOf(p.dimId);
+          d.about = `${d.about}${p.appendAbout || ''}`;
+          d.timeline.unshift({ id: `tl-${Date.now()}`, dateLabel: '今天', kind: 'auto', revocable: true, title: p.timelineTitle, detail: p.timelineDesc });
+        }
+        return state();
+      }],
+    ];
+  }
+
+  const signIn = (b) => {
+    db.signedIn = true;
+    if (b.displayName) db.user = { ...db.user, displayName: String(b.displayName) };
+    return { user: db.user };
+  };
+
+  /* 获取模型列表：Key 里带 bad / money / down 演示三种失败，其余返回目录 + 两个目录外的模型。 */
+  function listModels(b) {
+    const conn = b.connectionId ? db.modelConfig.connections.find((c) => c.id === b.connectionId) : null;
+    if (b.connectionId && !conn) throw new ApiError('找不到这条连接', { status: 404 });
+    if (conn?.mode === 'subscription') return { ok: true, subscription: true, models: [] };
+    const providerId = conn?.providerId || b.providerId;
+    const key = String(b.apiKey || '');
+    if (!conn && !key && providerId === 'anthropic') throw new ApiError('请先填写 API 密钥', { status: 400 });
+    for (const [word, code, error] of DEMO_MODEL_FAILURES) if (key.includes(word)) return { ok: false, code, error };
+    const p = db.modelConfig.providers.find((x) => x.id === providerId);
+    const known = Object.entries(p?.modelInfo || {}).map(([id, meta]) => ({ id, inCatalog: true, ...meta }));
+    const extra = [`${providerId}-experimental`, `${providerId}-legacy-chat`].map((id) => ({ id, name: id, inCatalog: false }));
+    return { ok: true, subscription: false, providerId, count: known.length + 2, models: [...known, ...extra], catalogSyncedAt: db.modelConfig.catalogSyncedAt };
+  }
+
+  /* 电脑授权：BBBB-BBBB 演示无效码，ZZZZ-ZZZZ 演示试错过多；处理过的码再用即失效。 */
+  const usedCodes = new Set();
+  function reviewDevice(action, input) {
+    const code = String(input || '').toUpperCase().replace(/[^A-Z]/g, '');
+    if (code === 'ZZZZZZZZ') throw new ApiError('操作过于频繁，请 15 分钟后再试', { status: 429 });
+    if (code.length !== 8 || code === 'BBBBBBBB' || usedCodes.has(code)) throw new ApiError('授权码无效或已过期', { status: 404 });
+    const userCode = `${code.slice(0, 4)}-${code.slice(4)}`;
+    const createdAt = new Date(Date.now() - 40e3);
+    if (action === 'lookup') {
+      return { request: { userCode, name: 'ecc-mbp-2026', ip: '203.0.113.24', createdAt: createdAt.toISOString(), expiresAt: new Date(createdAt.getTime() + 600e3).toISOString() } };
+    }
+    if (action === 'approve' && db.devices.length >= 10) throw new ApiError('最多授权 10 台电脑，请先移除闲置设备', { status: 409 });
+    usedCodes.add(code);
+    if (action === 'approve') db.devices.push({ id: `dev-${Date.now()}`, name: 'ecc-mbp-2026', createdAt: stamp(), online: true });
+    return { ok: true, status: action === 'approve' ? 'approved' : 'denied' };
+  }
+
+  /* 通知地址：只认 schan / ntfy(s) / bark(s) / 企业微信，返回打码后的列表。 */
+  function editNotifyUrls(list, b) {
+    let next = b.removeNotifyUrl ? list.filter((x) => x.id !== b.removeNotifyUrl) : list;
+    if (b.addNotifyUrl) {
+      const raw = String(b.addNotifyUrl).trim();
+      const m = raw.match(/^(schan|ntfys?|barks?):\/\/([A-Za-z0-9_./-]{1,200})$/i);
+      const wecom = /^https:\/\/qyapi\.weixin\.qq\.com\//i.test(raw);
+      if (!m && !wecom) throw new ApiError('通知地址格式不对，试试 ntfy://主题 或 bark://设备 Key', { status: 400 });
+      if (next.length >= 10) throw new ApiError('最多添加 10 个通知地址', { status: 400 });
+      const kind = wecom ? 'wecom' : m[1].toLowerCase().replace(/s$/, '');
+      const tail = wecom ? raw : m[2];
+      const mask = wecom ? 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?****' : `${m[1].toLowerCase()}://${tail.length > 8 ? `${tail.slice(0, 4)}****${tail.slice(-2)}` : '****'}`;
+      next = [...next, { id: `${kind}-${Date.now().toString(16).slice(-6)}`, kind, mask }];
+    }
+    return next;
+  }
+
+  const routes = [
+    ['GET', /^\/api\/auth\/status$/, () => ({
+      authenticated: db.signedIn, allowRemote: false, registrationOpen: !db.signedIn, authProofRequired: false, user: db.signedIn ? db.user : null,
+    })],
+    ['POST', /^\/api\/auth\/login$/, (_m, b) => signIn(b)],
+    ['POST', /^\/api\/auth\/register$/, (_m, b) => signIn(b)],
+    ['GET', /^\/api\/auth\/me$/, () => ({ user: db.user })],
+    ['PUT', /^\/api\/auth\/me$/, (_m, b) => { db.user = { ...db.user, displayName: String(b.displayName || db.user.displayName) }; return { user: db.user }; }],
+    ['GET', /^\/api\/auth\/sessions$/, () => ({ sessions: db.sessions })],
+    ['DELETE', /^\/api\/auth\/sessions\/(.+)$/, ([id]) => { db.sessions = db.sessions.filter((s) => s.current || (id !== 'others' && s.id !== id)); return { sessions: db.sessions }; }],
+    ['POST', /^\/api\/auth\/password$/, () => ({ ok: true, revokedOthers: 0 })],
+    ['POST', /^\/api\/auth\/logout$/, () => { db.signedIn = false; return { ok: true }; }],
+    ['GET', /^\/api\/admin\/users$/, () => ({ users: db.users })],
+    ['PUT', /^\/api\/admin\/users\/([^/]+)\/status$/, ([id], b) => { db.users = db.users.map((u) => (u.id === id ? { ...u, disabled: Boolean(b.disabled) } : u)); return { users: db.users }; }],
+
+    ['GET', /^\/api\/state$/, state],
+    ['POST', /^\/api\/today\/seen$/, () => ({ ok: true })],
+
+    ['GET', /^\/api\/settings$/, () => clone(db.state.settings)],
+    ['PUT', /^\/api\/settings$/, (_m, b) => {
+      const s = db.state.settings;
+      for (const k of ['theme', 'accent', 'pushTime']) if (b[k] !== undefined) s[k] = b[k];
+      if (b.serverchanKey !== undefined) Object.assign(s.pushChannels, { serverchanConfigured: Boolean(b.serverchanKey), serverchanMask: b.serverchanKey ? `${b.serverchanKey.slice(0, 4)}****` : '' });
+      if (b.wecomWebhook !== undefined) s.pushChannels.wecomConfigured = Boolean(b.wecomWebhook);
+      if (b.addNotifyUrl || b.removeNotifyUrl) s.pushChannels.notifyUrls = editNotifyUrls(s.pushChannels.notifyUrls || [], b);
+      return { settings: clone(s), state: state() };
+    }],
+    ['GET', /^\/api\/settings\/export$/, () => ({ exportedAt: stamp(), demo: true, state: state() })],
+    ['POST', /^\/api\/push\/test$/, () => ({ results: [{ channel: 'serverchan', ok: true }] })],
+
+    ['POST', /^\/api\/sources$/, (_m, b) => {
+      const text = String(b.text || '').trim();
+      const route = /^rsshub:\/\//i.test(text) ? `/${text.slice(9)}` : /^\/(?!\/)/.test(text) ? text : '';
+      const isUrl = /^https?:/.test(text);
+      db.state.sources.push(demoSource({
+        id: `src-${Date.now()}`, kind: isUrl || route ? 'rss' : 'keyword', name: route ? `RSSHub ${route}` : text,
+        desc: route ? '通过 RSSHub 生成的订阅' : '', websiteUrl: isUrl ? text : '',
+      }));
+      refreshSources();
+      return state();
+    }],
+    ['GET', /^\/api\/sources\/export\.opml$/, () => {
+      const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+      const rows = db.state.sources.filter((s) => /rss/i.test(s.kind)).map((s) =>
+        `    <outline type="rss" text="${esc(s.name)}" title="${esc(s.name)}" xmlUrl="https://example.com/feeds/${esc(s.id)}.xml"/>`);
+      return { filename: `nian-sources-${today()}.opml`, opml: `<?xml version="1.0" encoding="UTF-8"?>\n<opml version="2.0">\n  <head><title>小念的信号源</title></head>\n  <body>\n${rows.join('\n')}\n  </body>\n</opml>\n` };
+    }],
+    ['POST', /^\/api\/sources\/import-opml$/, (_m, b) => {
+      const text = String(b.opml || '');
+      if (/<!\s*(DOCTYPE|ENTITY)/i.test(text)) throw new ApiError('文件里含有不安全的声明（DOCTYPE/ENTITY），已拒绝', { status: 400 });
+      const found = [...text.matchAll(/<outline\b[^>]*?xmlUrl=["']([^"']+)["'][^>]*>/gi)].map((m) => ({
+        url: m[1].replace(/&amp;/g, '&'), title: (m[0].match(/\b(?:title|text)=["']([^"']*)["']/i) || [])[1] || '',
+      }));
+      if (!found.length) throw new ApiError('文件里没有找到订阅源', { status: 400 });
+      const known = new Set(db.state.sources.map((s) => s.name));
+      const res = { added: 0, skipped: 0, invalid: [], overLimit: Math.max(0, found.length - 100) };
+      for (const f of found.slice(0, 100)) {
+        if (!/^https?:\/\/[^/]+\.[^/]+/i.test(f.url) || /^https?:\/\/(localhost|127\.|10\.|192\.168\.)/i.test(f.url)) { res.invalid.push({ url: f.url, reason: '请使用公开且不含凭据的 HTTP 或 HTTPS 链接' }); continue; }
+        const name = f.title || new URL(f.url).hostname;
+        if (known.has(name)) { res.skipped += 1; continue; }
+        known.add(name);
+        db.state.sources.push(demoSource({ id: `src-${Date.now()}-${res.added}`, kind: 'rss', name, desc: '从 OPML 导入的订阅' }));
+        res.added += 1;
+      }
+      refreshSources();
+      return { ...res, state: state() };
+    }],
+    ['POST', /^\/api\/sources\/([\w-]+)\/toggle$/, ([id]) => { const s = findSource(id); if (s) s.on = !s.on; refreshSources(); return state(); }],
+    ['POST', /^\/api\/sources\/([\w-]+)\/test$/, ([id]) => {
+      const s = findSource(id);
+      if (s) Object.assign(s, { error: null, consecutiveFailures: 0, lastSuccessAt: stamp() });
+      refreshSources();
+      return { ok: true, count: 12, ms: 340, state: state() };
+    }],
+    ['DELETE', /^\/api\/sources\/([\w-]+)$/, ([id]) => { db.state.sources = db.state.sources.filter((s) => s.id !== id); refreshSources(); return state(); }],
+
+    ['GET', /^\/api\/model-config$/, config],
+    ['PUT', /^\/api\/model-config\/connections$/, (_m, b) => {
+      const { apiKey, ...conn } = b;
+      const id = conn.id || `conn-${Date.now()}`;
+      const prev = db.modelConfig.connections.find((c) => c.id === id);
+      const next = { ...prev, ...conn, id, hasKey: Boolean(apiKey || prev?.hasKey), test: prev?.test || null };
+      db.modelConfig.connections = prev ? db.modelConfig.connections.map((c) => (c.id === id ? next : c)) : [...db.modelConfig.connections, next];
+      return { ...config(), savedId: id, state: state() };
+    }],
+    ['PUT', /^\/api\/model-config\/active$/, (_m, b) => { db.modelConfig.activeConnectionId = b.id || null; db.state.llm.live = Boolean(b.id); return { ...config(), state: state() }; }],
+    ['DELETE', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id]) => { db.modelConfig.connections = db.modelConfig.connections.filter((c) => c.id !== id); return config(); }],
+    ['POST', /^\/api\/model-config\/test$/, (_m, b) => ({
+      ok: true, ms: 420,
+      checks: [{ purpose: '写卡', model: b.translateModel || '订阅默认模型', ok: true }],
+    })],
+    ['POST', /^\/api\/model-config\/models$/, (_m, b) => listModels(b)],
+    ['GET', /^\/api\/model-devices$/, () => ({ devices: db.devices })],
+    ['POST', /^\/api\/model-devices\/authorize\/(lookup|approve|deny)$/, ([action], b) => reviewDevice(action, b.userCode)],
+    ['DELETE', /^\/api\/model-devices\/([\w-]+)$/, ([id]) => { db.devices = db.devices.filter((d) => d.id !== id); return { ok: true }; }],
+
+    ['GET', /^\/api\/signals\/shifts\/([\w-]+)$/, ([id]) => ({ shift: [...db.signals.shifts, ...db.signals.emerging].find((s) => s.id === id) || null })],
+    ['GET', /^\/api\/signals\/shifts$/, (_m, _b, q) => ({ shifts: listOf(q, q.stage === 'emerging' ? db.signals.emerging : db.signals.shifts) })],
+    ['GET', /^\/api\/signals\/items$/, (_m, _b, q) => {
+      const all = db.signals.items.filter((it) => (!q.fate || it.fate === q.fate)
+        && (!q.q || `${it.title}${it.sourceName}`.toLowerCase().includes(q.q.toLowerCase())));
+      const offset = Number(q.offset) || 0;
+      return { items: all.slice(offset, offset + (Number(q.limit) || 40)), total: all.length };
+    }],
+    ['GET', /^\/api\/signals\/cards$/, () => ({ cards: db.signals.cards })],
+    ['POST', /^\/api\/signals\/shifts\/([\w-]+)\/prioritize$/, ([id], b) => {
+      const shift = db.signals.shifts.find((x) => x.id === id);
+      if (shift) shift.prioritized = b.prioritized !== false;
+      return { shift: shift || null, state: state() };
+    }],
+    ['POST', /^\/api\/signals\/emerging\/([\w-]+)\/promote$/, ([id]) => {
+      const em = db.signals.emerging.find((x) => x.id === id);
+      const wait = em && {
+        id: `wait-${id}`, origin: 'card', title: em.title, waitFor: em.missingEvidence || '更多实测案例', sinceDays: 0,
+        lastChecked: '', readyItems: [], missingItems: [em.missingEvidence || '更多实测案例'], cardId: '', status: 'waiting', hit: false,
+      };
+      if (em) em.sentToWaitId = wait.id;
+      if (wait) db.state.follow.waits.push(wait);
+      return { wait, state: state() };
+    }],
+    ['POST', /^\/api\/signals\/items\/(.+)\/rescue$/, ([id]) => {
+      const it = db.signals.items.find((x) => x.id === id);
+      if (it) it.rescued = !it.rescued;
+      return state();
+    }],
+
+    ...todayRoutes(),
+    ...followRoutes(),
+    ...meRoutes(),
+  ];
+
+  return async function demoTransport(method, path, body) {
+    const [pathname, search = ''] = String(path).split('?');
+    const query = Object.fromEntries(new URLSearchParams(search));
+    for (const [m, re, handler] of routes) {
+      const match = m === method && pathname.match(re);
+      if (match) return clone(handler(match.slice(1).map(decodeURIComponent), body || {}, query));
+    }
+    throw new ApiError('演示模式不会提交到后端，这个操作没有生效', { status: 501, path });
+  };
+}
+
+export function installDemo() {
+  const options = demoOptions();
+  if (options.auth === 'register' && location.hash !== '#/register') history.replaceState(null, '', '#/register');
+  setTransport(createDemoBackend(options));
+}

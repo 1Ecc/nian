@@ -12,6 +12,7 @@ import { createFixtureLlm } from '../server/llm/index.js';
 import { SiftOutput, MeDialogOutput, LearnOutput } from '../server/pipeline/schemas.js';
 import { siftDay } from '../server/pipeline/sift.js';
 import { translateDay } from '../server/pipeline/translate.js';
+import { dayOf, shiftDay } from '../server/util.js';
 import { createServer, createApi, cardDraft, item, requestInProcess, seedItems, setup, TEST_USER } from './helpers.js';
 
 const day = '2026-11-12';
@@ -185,6 +186,54 @@ test('新证据补齐此前预告，守候和来源沿用原 ID，历史日仍�
   const week = await api('GET', '/api/signals/shifts', { day: tomorrow, range: 'week', stage: 'all' });
   assert.equal(week.shifts.filter(s => s.id === id).length, 1);
   assert.equal((await api('GET', '/api/state')).funnel.today.emerging, 1);
+});
+
+test('信号和状态显示 14 天预告，超过 7 天未续接且未送入在等的预告排在末尾', async (t) => {
+  const { db, config } = setup();
+  t.after(() => db.close());
+  const current = new Date();
+  const today = dayOf(current, config.tz);
+  const llm = createFixtureLlm({ sift: ({ user }) => {
+    assert.match(user, /续接预告/);
+    assert.match(user, /公共预告/);
+    return { shifts: [
+      { ...preview, title: '补了一条线索', continues: 'resumed', items: [1] },
+      { ...signal, title: '补齐了公共预告', continues: 'shared-preview', items: [2] },
+    ] };
+  } });
+  for (const [id, age] of [['today', 0], ['seven', 7], ['eight', 8], ['old', 13], ['outside', 14], ['waiting', 10], ['resumed', 9]]) {
+    db.run(`INSERT INTO shifts (id, day, title, shift, kind, stage, missing_evidence, owner_user_id, sift_scope)
+      VALUES (?,?,?,'变化','工具','emerging','缺关键证据',$user,'public')`, id, shiftDay(today, -age), id === 'resumed' ? '续接预告' : id);
+  }
+  const publicDay = shiftDay(today, -11);
+  db.run(`INSERT INTO shifts (id, day, title, shift, kind, stage, missing_evidence)
+    VALUES ('shared-preview',?,'公共预告','变化','工具','emerging','缺关键证据')`, publicDay);
+  seedItems(db, publicDay, [item(8)]);
+  db.run("UPDATE items SET shift_id='shared-preview' WHERE id='aihot:e8'");
+  const resumedDay = shiftDay(today, -4);
+  seedItems(db, resumedDay, [item(3, { score: 99 }), item(4, { score: 90 })]);
+  await siftDay({ db, config, llm, day: resumedDay });
+
+  const api = createApi({ db, config, llm, now: () => current });
+  const { shift: promoted } = await api('POST', '/api/signals/emerging/waiting/promote');
+  assert.deepEqual([promoted.expired, promoted.expiredNote], [false, '']);
+  const expected = [
+    ['today', false], ['resumed', false], ['seven', false], ['waiting', false], ['shared-preview', false], ['eight', true], ['old', true],
+  ];
+  for (const range of ['today', 'week', '14']) {
+    const { shifts } = await api('GET', '/api/signals/shifts', { range, stage: 'emerging' });
+    assert.deepEqual(shifts.map(s => [s.id, s.expired]), expected);
+    assert.ok(shifts.every(s => s.expiredNote === (s.expired ? '7 天内没等到关键证据' : '')));
+    assert.equal(shifts.find(s => s.id === 'resumed').day, resumedDay);
+  }
+  const { shift: detail } = await api('GET', '/api/signals/shifts/eight');
+  assert.deepEqual([detail.expired, detail.expiredNote], [true, '7 天内没等到关键证据']);
+  const { signals } = await api('GET', '/api/state');
+  assert.equal(signals.emerging, 1);
+  assert.deepEqual(signals.emergingItems.map(s => [s.id, s.expired]), expected);
+
+  const history = await api('GET', '/api/signals/shifts', { day: shiftDay(today, -9), stage: 'emerging' });
+  assert.deepEqual(history.shifts.map(s => [s.id, s.expired]), [['resumed', false]]);
 });
 
 test('投喂的 DNS 检查拒绝内网解析并把检查过的地址直接交给连接层', async t => {

@@ -1,0 +1,138 @@
+import { useLayoutEffect, useState } from 'preact/hooks';
+import { getDueTrials } from '../../core/cards.js';
+import { html } from '../../core/html.js';
+import { slices } from '../../core/store.js';
+import { Button } from '../../ui/Button.js';
+import { openDue } from '../follow/index.js';
+import { OnboardingPage } from '../onboarding/index.js';
+import { openSettings } from '../settings/index.js';
+import { refreshState, runNow } from '../shared/run.js';
+import { consumeJump } from './actions.js';
+import { Deck, clampIndex } from './Deck.js';
+import {
+  describeTodayHead, formatTodayDate, formatTodayShortDate, getTodayDeck,
+} from './model.js';
+
+const FLASH_MS = 1400;
+
+function TodayHead({ head, server }) {
+  const t = server.today || {};
+  const day = t.day || server.day;
+  if (head.compact) {
+    return html`
+      <header class="today-head is-compact">
+        <p class="today-eyebrow">${formatTodayShortDate(day)}<span class="meta-sep">·</span>替你看了 ${Number(t.scannedCount || 0).toLocaleString('zh-CN')} 条</p>
+        <div class="today-lead-row">
+          <h1 class="today-lead">${head.accent != null ? html`今天 <span class="today-accent">${head.accent}</span> 件值得拍板` : head.lead}</h1>
+          <a class="today-how-link" href="#/signals">怎么筛的</a>
+        </div>
+      </header>
+    `;
+  }
+  return html`
+    <header class="today-head">
+      <p class="today-eyebrow">${formatTodayDate(day)}</p>
+      <h1 class="today-lead">${head.lead}</h1>
+      ${head.sub || head.followLink ? html`
+        <p class="today-sub">${head.sub}${head.followLink ? html`<a class="today-inline-link" href="#/follow">去看跟进</a>` : null}</p>
+      ` : null}
+    </header>
+  `;
+}
+
+function Banners({ head }) {
+  return html`
+    ${head.isBusyRun ? html`
+      <div class="state-banner" role="status">
+        <span>小念正在扫描并整理今天的信号…</span>
+        <${Button} size="sm" onClick=${refreshState}>刷新状态</${Button}>
+      </div>
+    ` : null}
+    ${head.runError ? html`
+      <div class="state-banner warn">
+        <span>上次运行未完成：${head.runError}</span>
+        <${Button} size="sm" variant="primary" onClick=${runNow}>重试一次</${Button}>
+      </div>
+    ` : null}
+    ${!head.hasModel ? html`
+      <div class="state-banner warn">
+        <span>还没有启用的模型连接，连接好模型后就能自动整理并写卡。</span>
+        <${Button} size="sm" variant="primary" onClick=${() => openSettings('models')}>配置模型</${Button}>
+      </div>
+    ` : null}
+  `;
+}
+
+/** 到期的在试：页头下方一行细字提醒，点开验收。 */
+function DueLines({ list }) {
+  if (!list.length) return null;
+  return html`
+    <div class="due-lines" role="group" aria-label="到期的在试">
+      ${list.map((d) => html`
+        <button key=${d.id} type="button" class="due-line" onClick=${() => openDue(d.id)}>
+          <span class="due-line-dot" aria-hidden="true"></span>
+          <span class="due-line-text">《${d.title}》试了 ${d.day} 天，结果怎样？</span>
+          <span class="due-line-arrow" aria-hidden="true">→</span>
+        </button>
+      `)}
+    </div>
+  `;
+}
+
+/** 今天没有卡：说明为什么，给下一步。 */
+function EmptyDeck({ head, server }) {
+  return html`
+    <div class="today-card">
+      <p>${server.today?.emptyNote || server.run?.note || '每一条看过的原始信号去了哪里、为什么被略过，都可以在信号页里查到。'}</p>
+      <div class="empty-card-actions">
+        ${!head.hasModel ? html`<${Button} size="sm" variant="primary" onClick=${() => openSettings('models')}>去配置模型</${Button}>` : null}
+        ${!head.runError ? html`
+          <${Button} size="sm" variant=${head.hasModel ? 'primary' : undefined} busy=${head.isBusyRun} busyLabel="正在扫描…" onClick=${runNow}>立即扫描今天</${Button}>
+        ` : null}
+        <a class="btn sm" href="#/signals">去信号页看看</a>
+      </div>
+    </div>
+  `;
+}
+
+/** 从信号页跳来：定位到那张卡，滚到视野中间并闪一下。 */
+function useJumpFlash() {
+  const [flashId, setFlashId] = useState(null);
+  const jumpCardId = slices.today.value.jumpCardId;
+  useLayoutEffect(() => {
+    const id = consumeJump();
+    if (!id) return undefined;
+    setFlashId(id);
+    requestAnimationFrame(() => {
+      document.querySelector(`.deck-slide.is-current [data-card-id="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    });
+    const timer = setTimeout(() => setFlashId(null), FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [jumpCardId]);
+  return flashId;
+}
+
+function TodayDeckPage({ server }) {
+  const today = slices.today.value;
+  const { runningNow } = slices.shell.value;
+  const flashId = useJumpFlash();
+  const deck = getTodayDeck(server, { wildForceOpen: today.wildForceOpen });
+  const head = describeTodayHead(server, { runningNow }, deck);
+  return html`
+    <div class="today-page">
+      <${TodayHead} head=${head} server=${server} />
+      <${Banners} head=${head} />
+      <${DueLines} list=${getDueTrials(server)} />
+      ${deck.slides.length
+        ? html`<${Deck} deck=${deck} index=${clampIndex(deck)} flashId=${flashId} />`
+        : html`<${EmptyDeck} head=${head} server=${server} />`}
+    </div>
+  `;
+}
+
+/** 今日页：没建档先走首次建档，否则是卡组。 */
+export function TodayPage() {
+  const server = slices.server.value;
+  return server.profileReady ? html`<${TodayDeckPage} server=${server} />` : html`<${OnboardingPage} />`;
+}
