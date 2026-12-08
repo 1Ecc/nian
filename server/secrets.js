@@ -33,6 +33,13 @@ export function readSecret(file, invalidMessage) {
   }
 }
 
+export function readPublicLlmKey(config) {
+  const file = path.join(secretsRoot({ root: config.root }), 'public-llm.json');
+  const saved = readSecret(file, '公共筛选密钥文件无效');
+  const key = typeof saved?.apiKey === 'string' ? saved.apiKey.trim() : '';
+  return key || process.env.NIAN_PUBLIC_LLM_KEY?.trim() || '';
+}
+
 export function prepareSecretsDir(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!fs.lstatSync(dir).isDirectory()) throw new Error('凭据目录无效');

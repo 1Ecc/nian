@@ -34,6 +34,7 @@ export function loadConfig(overrides = {}) {
   const env = process.env;
   const publicUrls = (env.NIAN_PUBLIC_URL ?? '').split(',').map(url => url.trim().replace(/\/$/, '')).filter(Boolean);
   const xBridge = env.NIAN_X_BRIDGE?.trim();
+  const publicDailyTokens = Number(env.NIAN_PUBLIC_LLM_DAILY_TOKENS?.trim() || 400000);
   return {
     root,
     registrationOpen: env.NIAN_REGISTRATION_OPEN !== '0',
@@ -50,6 +51,12 @@ export function loadConfig(overrides = {}) {
     twitterApiKey: env.NIAN_TWITTERAPI_KEY?.trim() || '',
     wechatRssBase: env.NIAN_WECHAT_RSS_BASE?.trim().replace(/\/+$/, '') || '',
     tz: env.NIAN_TZ || 'Asia/Shanghai',
+    publicAt: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(env.NIAN_PUBLIC_AT ?? '') ? env.NIAN_PUBLIC_AT : '06:00',
+    publicLlm: {
+      baseUrl: env.NIAN_PUBLIC_LLM_BASE?.trim() || 'https://api.deepseek.com',
+      model: env.NIAN_PUBLIC_LLM_MODEL?.trim() || 'deepseek-flash',
+      dailyTokens: Number.isSafeInteger(publicDailyTokens) && publicDailyTokens >= 0 ? publicDailyTokens : 400000,
+    },
     // 对外可访问的地址，写进推送消息里的链接。
     publicUrl: publicUrls[0] || `http://localhost:${env.NIAN_PORT || 4180}`,
     // 每天最多 3 张卡。产品定义里写死的上限，不做成配置项。

@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { LlmError, LlmPending } from '../llm/index.js';
-import { visibleItems, visibleShifts, saveItemState } from '../visibility.js';
+import { publicEvidence, publicItem, visibleItems, visibleShifts, saveItemState } from '../visibility.js';
 import { canonicalUrl, clip, daysBetween, normTitle, shiftDay, evidenceUrl, nowIso, mapConcurrent } from '../util.js';
 import { parseSiftLenient, SiftWireOutput } from './schemas.js';
 
@@ -30,9 +30,6 @@ export function similar(a, b) {
 }
 
 // 来源已获准共享，且这次没有被当前账号捞回，才进入公共归并。
-const publicItem = `i.owner_user_id IS NULL AND i.source_id <> 'drop' AND EXISTS (
-  SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.owner_user_id IS NULL AND s.builtin=1
-)`;
 const itemScope = {
   public: `(${publicItem} AND i.rescued=0)`,
   private: `NOT (${publicItem} AND i.rescued=0)`,
@@ -46,14 +43,24 @@ const previewScope = {
       AND NOT EXISTS (SELECT 1 FROM items i WHERE i.shift_id=s.id AND NOT (${publicItem} AND i.rescued=0))))`,
   private: `s.owner_user_id=$user AND COALESCE(s.sift_scope,'private')='private'`,
 };
+const platformItems = `(SELECT i.rowid,i.*,i.shift_id AS legacy_shift_id,0 AS rescued FROM items i WHERE ${publicItem})`;
+const platformPreview = `s.owner_user_id IS NULL
+  AND EXISTS (SELECT 1 FROM ${platformItems} i WHERE ${publicEvidence})
+  AND (s.sift_scope='public' OR (s.sift_scope IS NULL
+    AND NOT EXISTS (SELECT 1 FROM items i WHERE i.shift_id=s.id AND NOT (${publicItem}))))`;
 
 /** 规则筛选：重复的、来源评分低的、超出当天处理上限的，直接标记去向。返回要送模型的候选。 */
-function planPrefilter(db, config, day, scope) {
-  const fresh = db.all(
+function planPrefilter(db, config, day, scope, platform, carryIds = []) {
+  const order = 'COALESCE(i.score, 50) DESC, COALESCE(i.published_at, i.fetched_at) DESC, i.rowid';
+  const fresh = platform ? db.all(
+    `SELECT i.* FROM ${platformItems} i WHERE i.public_fate IS NULL
+    AND (i.day=? OR (i.day<? AND i.id IN (SELECT value FROM json_each(?)))) ORDER BY i.day, ${order}`,
+    day, day, JSON.stringify(carryIds),
+  ) : db.all(
     `SELECT i.* FROM ${visibleItems} i WHERE i.day=? AND i.fate='new' AND ${itemScope[scope]}
      AND (i.rescued=1 OR NOT EXISTS (SELECT 1 FROM user_source_prefs p WHERE p.user_id=$user AND p.source_id=i.source_id AND p.enabled=0))
      AND (i.rescued=1 OR NOT EXISTS (SELECT 1 FROM sources s WHERE s.id=i.source_id AND s.owner_user_id=$user AND s.enabled=0))
-     ORDER BY i.rescued DESC, COALESCE(i.score, 50) DESC, COALESCE(i.published_at, i.fetched_at) DESC, i.rowid`,
+     ORDER BY i.rescued DESC, ${order}`,
     day,
   );
   if (!fresh.length) return { candidates: [], counts: { dup: 0, weak: 0 }, fates: [] };
@@ -63,8 +70,11 @@ function planPrefilter(db, config, day, scope) {
   // 前 7 天已经看过的链接和标题
   const seenUrl = new Map();
   const seenTitle = new Map();
-  for (const old of db.all(`SELECT i.url,i.title FROM ${visibleItems} i
-    WHERE i.day<? AND i.day>=? AND i.fate NOT IN ('dup','new') AND ${itemScope[scope]}`, day, shiftDay(day, -7))) {
+  const seen = platform ? `SELECT i.url,i.title FROM ${platformItems} i
+    WHERE i.day<? AND i.day>=? AND i.public_fate NOT IN ('dup','new')`
+    : `SELECT i.url,i.title FROM ${visibleItems} i
+    WHERE i.day<? AND i.day>=? AND i.fate NOT IN ('dup','new') AND ${itemScope[scope]}`;
+  for (const old of db.all(seen, day, shiftDay(day, -7))) {
     const u = canonicalUrl(old.url);
     if (u) seenUrl.set(u, '前几天已经看过');
     const t = normTitle(old.title);
@@ -129,14 +139,14 @@ function planPrefilter(db, config, day, scope) {
   return { candidates, counts, fates };
 }
 
-function saveFates(db, fates) {
-  for (const { id, fate, reason } of fates) saveItemState(db, id, fate, reason);
+function saveFates(writeFate, fates) {
+  for (const { id, fate, reason } of fates) writeFate(id, fate, reason);
 }
 
 export function prefilter(db, config, day, scope = 'public') {
   return db.tx(() => {
     const { candidates, counts, fates } = planPrefilter(db, config, day, scope);
-    saveFates(db, fates);
+    saveFates((...args) => saveItemState(db, ...args), fates);
     return { candidates, counts };
   });
 }
@@ -205,7 +215,7 @@ function mergeRecipe(a, b) {
   };
 }
 
-async function siftBatch({ llm, day, scope, model, batch, previews, priorById, depth = 0 }) {
+async function siftBatch({ llm, day, scope, model, batch, previews, priorById, platform, depth = 0 }) {
   const user = `近七天可续接的预告（id、标题、缺口）：${JSON.stringify(previews)}\n今天是 ${day}。下面是今天刷到的 ${batch.length} 条，每条一行：编号、来源、标题、摘要。\n\n${batch.map((it, i) => line(it, i + 1)).join('\n')}`;
   let result;
   try {
@@ -223,8 +233,15 @@ async function siftBatch({ llm, day, scope, model, batch, previews, priorById, d
   } catch (err) {
     if (err instanceof LlmError && err.code === 'truncated' && batch.length >= 4 && depth < 4) {
       const mid = Math.ceil(batch.length / 2);
-      const [left, right] = await mapConcurrent([batch.slice(0, mid), batch.slice(mid)], 2, part =>
-        siftBatch({ llm, day, scope, model, batch: part, previews, priorById, depth: depth + 1 }));
+      const [left, right] = await mapConcurrent([batch.slice(0, mid), batch.slice(mid)], 2, async part => {
+        try {
+          return await siftBatch({ llm, day, scope, model, batch: part, previews, priorById, platform, depth: depth + 1 });
+        } catch (error) {
+          if (!platform || !(error instanceof LlmError)) throw error;
+          return { proposals: [], ignored: [], overflowIgnored: [], splits: 0, dropped: 0,
+            failedIds: part.map(it => it.id), error: { message: error.message, code: error.code } };
+        }
+      });
       return {
         proposals: [...left.proposals, ...right.proposals],
         ignored: [...left.ignored, ...right.ignored],
@@ -233,6 +250,7 @@ async function siftBatch({ llm, day, scope, model, batch, previews, priorById, d
         model: right.model || left.model,
         splits: 1 + left.splits + right.splits,
         dropped: left.dropped + right.dropped,
+        ...(platform && { failedIds: [...(left.failedIds ?? []), ...(right.failedIds ?? [])], error: left.error ?? right.error }),
       };
     }
     throw err;
@@ -335,25 +353,33 @@ function mergeProposals(allProposals) {
 }
 
 /** 每个范围独立归并，私人线索和历史预告都不会进入公共请求。 */
-export async function siftDay({ db, llm, config, day, scope = 'public', progress = null, retryIds, onProgress, onComplete, onAllFailed }) {
+export async function siftDay({ db, llm, config, day, scope = 'public', platform = false, carryIds, progress = null, retryIds, onProgress, onComplete, onAllFailed }) {
+  const writeFate = platform
+    ? (id, fate, reason, shiftId = null) => db.run(`UPDATE items AS i
+      SET public_fate=?,public_fate_reason=?,public_shift_id=?,public_shift_day=? WHERE i.id=? AND ${publicItem}`,
+    fate, reason, shiftId, shiftId ? day : null, id)
+    : (...args) => saveItemState(db, ...args);
   const { candidates, counts, fates } = retryIds ? {
-    candidates: db.all(`SELECT i.* FROM json_each(?) r JOIN ${visibleItems} i ON i.id=r.value
+    candidates: db.all(platform ? `SELECT i.* FROM json_each(?) r JOIN ${platformItems} i ON i.id=r.value
+      WHERE i.day<=? AND i.public_fate IS NULL ORDER BY r.key` : `SELECT i.* FROM json_each(?) r JOIN ${visibleItems} i ON i.id=r.value
       WHERE i.day=? AND i.fate='new' AND ${itemScope[scope]} ORDER BY r.key`, JSON.stringify(retryIds), day),
     counts: { dup: 0, weak: 0 },
     fates: [],
-  } : planPrefilter(db, config, day, scope);
+  } : planPrefilter(db, config, day, scope, platform, carryIds);
   const stats = { ...counts, candidates: candidates.length, shifts: 0, inShifts: 0, offtopic: 0, batches: 0, splits: 0, dropped: 0, unsifted: 0, usage: null };
   if (!candidates.length) {
     db.tx(() => {
-      saveFates(db, fates);
+      saveFates(writeFate, fates);
       onComplete?.(stats);
     });
     return stats;
   }
 
   // 模型这一步如果没做成，候选仍是“还没筛”的状态，下次从这里接着来。
-  const prior = db.all(`SELECT s.id,s.title,s.missing_evidence FROM ${visibleShifts} s
-    WHERE s.stage='emerging' AND s.day BETWEEN ? AND ? AND ${previewScope[scope]}
+  const previewsFrom = platform ? 'shifts' : visibleShifts;
+  const previewFilter = platform ? platformPreview : previewScope[scope];
+  const prior = db.all(`SELECT s.id,s.title,s.missing_evidence FROM ${previewsFrom} s
+    WHERE s.stage='emerging' AND s.day BETWEEN ? AND ? AND ${previewFilter}
     ORDER BY s.day DESC,s.id LIMIT 20`, shiftDay(day, -7), shiftDay(day, -1));
   const priorById = new Map(prior.map((s) => [s.id, s]));
   const previews = prior.map(({ id, title, missing_evidence }) => ({ id, title, missing_evidence: clip(missing_evidence, 60) }));
@@ -362,22 +388,24 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
   const batchChars = Math.max(500, config.siftBatchChars || 16000);
   const batches = chunkCandidates(candidates, batchSize, batchChars);
   const fingerprint = createHash('sha256').update(JSON.stringify({
-    candidates: candidates.map((it) => it.id),
+    candidates: candidates.map((it, i) => platform ? [it.id, line(it, i + 1)] : it.id),
     previews,
     prompt: PROMPT_HASH,
     batchSize,
     batchChars,
+    ...(platform && { model: config.llm.siftModel }),
   })).digest('hex').slice(0, 16);
 
   const canResume = progress?.fingerprint === fingerprint && Array.isArray(progress.batches) && progress.batches.length === batches.length;
   const batchResults = canResume ? progress.batches.map((b) => (b && Array.isArray(b.proposals) ? b : null)) : Array(batches.length).fill(null);
+  if (platform && !canResume) onProgress?.({ fingerprint, batches: [...batchResults] });
 
   const batchErrors = [];
   await mapConcurrent(batches, config.siftConcurrency ?? 3, async (batch, i) => {
     if (batchResults[i]) return;
     try {
       batchResults[i] = await siftBatch({
-        llm, day, scope, model: config.llm.siftModel, batch, previews, priorById,
+        llm, day, scope, model: config.llm.siftModel, batch, previews, priorById, platform,
       });
     } catch (err) {
       if (err instanceof LlmPending || !(err instanceof LlmError)) throw err;
@@ -386,16 +414,17 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
     }
     onProgress?.({ fingerprint, batches: [...batchResults] });
   });
-  const failedIds = new Set(batches.flatMap((batch, i) => batchErrors[i] ? batch.map(it => it.id) : []));
+  const failedIds = new Set(batches.flatMap((batch, i) => batchErrors[i] ? batch.map(it => it.id) : batchResults[i]?.failedIds ?? []));
   stats.batches = batches.length;
   stats.unsifted = failedIds.size;
   const retry = failedIds.size ? { fingerprint, failedIds: [...failedIds] } : null;
   if (failedIds.size === candidates.length) {
     onAllFailed?.(() => db.tx(() => {
-      saveFates(db, fates);
+      saveFates(writeFate, fates);
       onComplete?.(stats, retry);
     }));
-    throw batchErrors.find(Boolean);
+    const splitError = batchResults.find(result => result?.error?.message)?.error;
+    throw batchErrors.find(Boolean) ?? new LlmError(splitError.message, { code: splitError.code });
   }
 
   let totalUsage = null;
@@ -421,15 +450,18 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
   stats.splits = totalSplits;
   const used = new Set();
   db.tx(() => {
-    saveFates(db, fates);
-    let seq = db.get('SELECT COUNT(*) AS n FROM shifts WHERE owner_user_id=$user AND day=?', day).n;
+    saveFates(writeFate, fates);
+    const owner = platform ? null : db.userId;
+    let seq = db.get('SELECT COUNT(*) AS n FROM shifts WHERE owner_user_id IS ? AND day=?', owner, day).n;
     for (const s of kept) {
       const picked = s.itemIds.map((id) => candidateById.get(id)).filter((it) => it && !used.has(it.id));
       if (!picked.length) continue;
       const stage = s.stage || 'formed';
-      const prior = priorById.has(s.continues) ? db.get(`SELECT s.* FROM ${visibleShifts} s
-        WHERE s.id=? AND s.stage='emerging' AND s.day<? AND ${previewScope[scope]}`, s.continues, day) : null;
-      const oldItems = !prior ? [] : prior.owner_user_id === null
+      const prior = priorById.has(s.continues) ? db.get(`SELECT s.* FROM ${previewsFrom} s
+        WHERE s.id=? AND s.stage='emerging' AND s.day<? AND ${previewFilter}`, s.continues, day) : null;
+      const oldItems = !prior ? [] : platform
+        ? db.all(`SELECT i.* FROM ${platformItems} i JOIN shifts s ON s.id=? WHERE ${publicEvidence}`, prior.id)
+        : prior.owner_user_id === null
         ? db.all(`SELECT i.* FROM ${visibleItems} i WHERE i.shared_shift_id=? AND (i.shift_id IS NULL OR i.shift_id=i.shared_shift_id)
             AND ${itemScope.public}`, prior.id)
         : db.all(`SELECT i.* FROM ${visibleItems} i WHERE i.shift_id=?`, prior.id);
@@ -440,23 +472,23 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
       const data = [day, clip(s.title, 28), clip(s.shift, 400), clip(s.who, 80), s.kind, items.length, stage,
         JSON.stringify(recipeFrom(s.recipe, items)), stage === 'emerging' ? clip(s.missingEvidence, 300) : ''];
       let shiftId;
-      if (resume && prior.owner_user_id === db.userId) {
+      if (resume && prior.owner_user_id === owner && (!platform || prior.sift_scope === 'public')) {
         shiftId = prior.id;
         db.run('INSERT INTO shift_history VALUES (?,?,?,?)', shiftId, prior.day, prior.stage, JSON.stringify(prior));
-        db.run(`UPDATE shifts SET day=?,title=?,shift=?,who=?,kind=?,item_count=?,stage=?,recipe_json=?,missing_evidence=?,days_seen=? WHERE id=? AND owner_user_id=$user`,
-          ...data, prior.days_seen + daysBetween(prior.day, day), shiftId);
+        db.run(`UPDATE shifts SET day=?,title=?,shift=?,who=?,kind=?,item_count=?,stage=?,recipe_json=?,missing_evidence=?,days_seen=? WHERE id=? AND owner_user_id IS ?`,
+          ...data, prior.days_seen + daysBetween(prior.day, day), shiftId, owner);
       } else {
-        do { shiftId = `${day}-s${++seq}-${db.userId}`; } while (db.get('SELECT id FROM shifts WHERE id=?', shiftId));
-        // 即使只归并公共原料，账号模型产出的变化也留在账号内。共享预告由账号副本续接。
+        do { shiftId = `${day}-s${++seq}-${owner ?? 'public'}`; } while (db.get('SELECT id FROM shifts WHERE id=?', shiftId));
+        // 账号从共享预告另建副本，平台从旧单机预告另建共享变化。
         db.run(`INSERT INTO shifts (day,title,shift,who,kind,item_count,stage,recipe_json,missing_evidence,created_at,id,owner_user_id,sift_scope,days_seen)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,$user,?,?)`, ...data, nowIso(), shiftId, scope, resume ? prior.days_seen + daysBetween(prior.day, day) : 1);
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ...data, nowIso(), shiftId, owner, scope, resume ? prior.days_seen + daysBetween(prior.day, day) : 1);
         if (resume) {
-          for (const it of oldItems) saveItemState(db, it.id, 'shift', '', shiftId);
+          for (const it of oldItems) writeFate(it.id, 'shift', '', shiftId);
         }
       }
       for (const it of picked) {
         used.add(it.id);
-        saveItemState(db, it.id, 'shift', '', shiftId);
+        writeFate(it.id, 'shift', '', shiftId);
       }
       stats.shifts += 1;
       stats.inShifts += picked.length;
@@ -464,7 +496,7 @@ export async function siftDay({ db, llm, config, day, scope = 'public', progress
     const mark = (it, reason) => {
       if (!it || used.has(it.id)) return;
       used.add(it.id);
-      saveItemState(db, it.id, 'offtopic', reason);
+      writeFate(it.id, 'offtopic', reason);
       stats.offtopic += 1;
     };
     for (const g of allIgnored) mark(candidateById.get(g.id), g.reason);

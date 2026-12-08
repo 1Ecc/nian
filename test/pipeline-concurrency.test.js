@@ -155,6 +155,7 @@ test('日批租约被占时返回 locked，调度不计次数或等待间隔', a
   assert.equal(getRun(db, DAY), null);
 
   const logs = [];
+  db.kvSet('settings', { autoDaily: true });
   let now = new Date(`${DAY}T07:00:00Z`);
   const scheduler = startScheduler({ ...context, llm, now: () => now, log: message => logs.push(message) });
   t.after(scheduler.stop);
@@ -205,8 +206,9 @@ test('日批账号并发池默认为 2，其他账号的到期推送不等待日
   const context = fixture(t);
   const { db, config } = context;
   db.kvSet('profile', { ...db.kvGet('profile'), pushTime: '09:00' });
-  addUser(db, 'member-run1');
-  addUser(db, 'member-run2');
+  const runner1 = addUser(db, 'member-run1');
+  const runner2 = addUser(db, 'member-run2');
+  for (const account of [db, runner1, runner2]) account.kvSet('settings', { autoDaily: true, dailyTime: '08:20' });
   const recipient = addUser(db, 'member-push', { confirmed: false });
   const webhook = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fixture';
   writeSecret(path.join(userSecretsRoot(config, recipient.userId), 'push.json'), { wecomWebhook: webhook });
@@ -239,7 +241,7 @@ test('日批账号并发池默认为 2，其他账号的到期推送不等待日
   t.after(scheduler.stop);
   await scheduler.tick();
   now = new Date(`${DAY}T08:20:00Z`);
-  // 先在推送到期前启动日批，第三个跑批账号也已到提前量。
+  // 三个账号到写卡时间，一个账号随后到推送时间。
   recipient.kvSet('settings', { pushTime: '08:21' });
   const daily = scheduler.tick();
   const pushTicks = [];

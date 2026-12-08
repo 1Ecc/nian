@@ -6,7 +6,6 @@ import { createAnthropicLlm } from '../server/llm/anthropic.js';
 import { runDaily } from '../server/pipeline/run.js';
 import { SiftOutput } from '../server/pipeline/schemas.js';
 import { buildMorning, morningPush } from '../server/push.js';
-import { minusMinutes } from '../server/scheduler.js';
 import { buildState } from '../server/state.js';
 import { createServer, cardDraft, item, requestInProcess, seedItems, setup, TEST_USER } from './helpers.js';
 
@@ -92,8 +91,6 @@ test('推送失败会如实记录', async () => {
   const out = await morningPush({ db, config: cfg, day: DAY, fetchImpl: async () => new Response(JSON.stringify({ code: 40001, message: 'bad key' }), { status: 400 }) });
   assert.equal(out.results[0].ok, false);
   assert.equal(out.results[0].error, 'Server酱返回 400');
-  assert.equal(minusMinutes('08:00', 40), '07:20');
-  assert.equal(minusMinutes('00:10', 40), '00:00');
 });
 
 test('Claude 接入：请求带模型、强度和输出结构；拒答和截断会报错', async () => {
@@ -142,7 +139,7 @@ test('Claude 接入：请求带模型、强度和输出结构；拒答和截断�
 
 test('接口：读状态、拍板、挡跨站请求、不许读 web 目录之外的文件', async () => {
   const { db, config, llm } = await withCards();
-  const server = createServer({ config, db, llm, now: () => new Date(`${DAY}T02:00:00Z`) });
+  const server = createServer({ config: { ...config, webWatch: false }, db, llm, now: () => new Date(`${DAY}T02:00:00Z`) });
   const request = (path, init) => requestInProcess(server, path, init);
   const post = (path, body, headers = {}) => request(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 

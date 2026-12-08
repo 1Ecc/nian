@@ -1,4 +1,4 @@
-import { visibleItems, visibleShifts, saveShiftState } from '../visibility.js';
+import { visibleItems, visibleShifts, signalShifts, shiftEvidence, saveShiftState } from '../visibility.js';
 // 译：对照用户档案，把当天的变化写成主卡、叫醒卡和野卡。
 // 卡上的依据（来源、链接、时间）由代码从库里取，不让模型自己写，保证“依据可查”。
 import fs from 'node:fs';
@@ -179,9 +179,10 @@ function failedUsage(err) {
 
 export async function translateDay({ db, llm, config, day }) {
   const stats = { cards: 0, skipped: 0, invalid: 0, waitHits: 0, usage: null, ranked: false, rankUsage: null };
-  const shifts = db.all(`SELECT * FROM ${visibleShifts} WHERE (day = ? OR (prioritized = 1 AND day < ?))
+  const shifts = db.all(`SELECT * FROM ${signalShifts} WHERE (day = ? OR (prioritized = 1 AND day < ?))
     AND stage = 'formed' AND fate = 'pool' ORDER BY prioritized DESC, day DESC, id`, day, day).map((s, i) => ({
     ...s,
+    item_count: s.visible_item_count,
     key: `S${i + 1}`,
   }));
   if (!shifts.length) {
@@ -197,8 +198,9 @@ export async function translateDay({ db, llm, config, day }) {
   const numbered = new Map();
   for (const s of shifts) {
     if (ranked && !ranked.picks.has(s.key)) continue;
-    const items = db.all(`SELECT * FROM ${visibleItems} WHERE shift_id=? OR shared_shift_id=?
-      ORDER BY rescued DESC, (CASE WHEN url LIKE 'http%' THEN 1 ELSE 0 END) DESC, COALESCE(score, 50) DESC LIMIT ${ranked ? 8 : 6}`, s.id, s.id);
+    const items = db.all(`SELECT i.* FROM ${visibleItems} i JOIN ${visibleShifts} s ON s.id=?
+      WHERE ${shiftEvidence} ORDER BY i.rescued DESC, (CASE WHEN i.url LIKE 'http%' THEN 1 ELSE 0 END) DESC,
+      COALESCE(i.score, 50) DESC LIMIT ${ranked ? 8 : 6}`, s.id);
     for (const it of items) {
       if (!numbered.has(it.id)) numbered.set(it.id, numbered.size + 1);
     }

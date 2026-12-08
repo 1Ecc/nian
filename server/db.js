@@ -187,7 +187,8 @@ const additions = {
   items: { source_id: "TEXT NOT NULL DEFAULT ''", url: "TEXT NOT NULL DEFAULT ''",
     title: "TEXT NOT NULL DEFAULT ''", summary: "TEXT NOT NULL DEFAULT ''", author: "TEXT NOT NULL DEFAULT ''",
     published_at: 'TEXT', fetched_at: "TEXT NOT NULL DEFAULT ''", score: 'REAL',
-    fate_reason: "TEXT NOT NULL DEFAULT ''", rescued: 'INTEGER NOT NULL DEFAULT 0' },
+    fate_reason: "TEXT NOT NULL DEFAULT ''", rescued: 'INTEGER NOT NULL DEFAULT 0',
+    public_fate: 'TEXT', public_fate_reason: 'TEXT', public_shift_id: 'TEXT', public_shift_day: 'TEXT' },
   shifts: { stage: "TEXT NOT NULL DEFAULT 'formed'", recipe_json: "TEXT NOT NULL DEFAULT '{}'",
     missing_evidence: "TEXT NOT NULL DEFAULT ''", days_seen: 'INTEGER NOT NULL DEFAULT 1',
     prioritized: 'INTEGER NOT NULL DEFAULT 0', sent_to_wait_id: 'TEXT', created_at: 'TEXT',
@@ -394,6 +395,7 @@ export function openDb(file) {
           if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
         }
       }
+      db.exec('CREATE INDEX IF NOT EXISTS items_public_shift ON items(public_shift_id);');
       migrateUsers(handle);
       migrateLegacySignalOwnership(handle);
       numberWorks(handle);

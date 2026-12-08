@@ -11,6 +11,7 @@ import { DEFAULT_SOURCES, SOURCE_KINDS, sourceContext } from './sources.js';
 import { readLink } from '../readers/index.js';
 import { recordSourceFailure, recordSourceSuccess } from './source-health.js';
 import { addUsage, pendingSiftScopes, siftDay } from './sift.js';
+import { publicSiftConfigured, runPublicDay } from './public-sift.js';
 import { translateDay } from './translate.js';
 
 export function seedSources(db) {
@@ -77,19 +78,19 @@ const supported = sources => sources.filter(s => Object.hasOwn(SOURCE_KINDS, s.k
 const sharedRunning = new WeakMap();
 
 // 公共抓取不执行模型，也不写个人的日批。重试只抓失败或当天新增启用的源。
-export async function fetchSharedSources({ db, day, ctx = {}, backfill = false }) {
+export async function fetchSharedSources({ db, day, ctx = {}, backfill = false, platform = false }) {
   const system = db.systemDb();
   const key = `shared:${day}`;
   const current = sharedRunning.get(db.raw);
   if (current) {
     await current;
-    return fetchSharedSources({ db, day, ctx, backfill });
+    return fetchSharedSources({ db, day, ctx, backfill, platform });
   }
   const work = withLease(system, `${key}:lock`, async () => {
     seedSources(system);
     const sources = supported(system.all(`SELECT s.* FROM sources s WHERE s.owner_user_id IS NULL AND s.builtin=1
-      AND (s.enabled=1 OR EXISTS (SELECT 1 FROM user_source_prefs p JOIN users u ON u.id=p.user_id
-        WHERE p.source_id=s.id AND p.enabled=1 AND u.disabled=0))`));
+      AND (s.enabled=1 ${platform ? '' : `OR EXISTS (SELECT 1 FROM user_source_prefs p JOIN users u ON u.id=p.user_id
+        WHERE p.source_id=s.id AND p.enabled=1 AND u.disabled=0)`})`));
     const saved = system.kvGet(key, {});
     const bySource = saved.bySource ?? {};
     const backfilled = new Set(saved.backfilled ?? []);
@@ -221,7 +222,7 @@ export function releaseHeldLeases() {
   if (errors.length) throw new AggregateError(errors, '释放日批或共享抓取租约失败');
 }
 
-async function withLease(db, key, action) {
+export async function withLease(db, key, action) {
   const owner = randomUUID();
   const update = () => db.kvSet(key, { owner, expiresAt: Date.now() + LEASE_MS });
   const acquired = db.tx(() => {
@@ -250,10 +251,10 @@ function resetDay(db, day) {
   const decided = db.get(`SELECT 1 FROM decisions d JOIN cards c ON c.id=d.card_id AND c.user_id=d.user_id
     WHERE d.user_id=$user AND c.day=? LIMIT 1`, day);
   const referenced = db.get(`SELECT 1 FROM ${visibleShifts} s WHERE
-    (s.day=? AND (s.sent_to_wait_id IS NOT NULL OR s.prioritized=1 OR EXISTS (SELECT 1 FROM shift_history h WHERE h.shift_id=s.id)))
-    OR EXISTS (SELECT 1 FROM shift_history h WHERE h.shift_id=s.id AND h.day=?)
+    (s.day=? AND (s.sent_to_wait_id IS NOT NULL OR s.prioritized=1))
+    OR (s.owner_user_id=$user AND EXISTS (SELECT 1 FROM shift_history h WHERE h.shift_id=s.id AND (s.day=? OR h.day=?)))
     OR EXISTS (SELECT 1 FROM cards c WHERE c.user_id=$user AND c.shift_id=s.id AND c.day<>s.day AND (s.day=? OR c.day=?)) LIMIT 1`,
-  day, day, day, day);
+  day, day, day, day, day);
   if (referenced) throw new Error(`${day} 的变化已有跨日记录或用户标记，不能清空重跑`);
   if (decided) throw new Error(`${day} 已经拍过板，不能重跑`);
   const dayCards = 'SELECT id FROM cards WHERE user_id=$user AND day=?';
@@ -326,7 +327,7 @@ async function siftScope({ db, llm, config, day, run, scope, key, retryIds }) {
   return null;
 }
 
-async function retrySift({ db, llm, config, day, run }) {
+async function retrySift({ db, llm, config, day, run, platform }) {
   delete run.stats.pending;
   const retry = run.stats.siftRetry ?? {};
   const scopes = pendingSiftScopes(db, day, Object.values(retry).flatMap(({ failedIds }) => failedIds));
@@ -336,13 +337,15 @@ async function retrySift({ db, llm, config, day, run }) {
     for (const id of failedIds) {
       // 期间捞回或撤销捞回的条目，按当前范围发给模型。
       const latestScope = scopes.get(id) ?? scope;
-      moved ||= latestScope !== scope;
+      moved ||= latestScope !== scope || (platform && latestScope === 'public');
+      if (platform && latestScope === 'public') continue;
       regrouped[latestScope] ??= { fingerprint: retry[latestScope]?.fingerprint ?? fingerprint, failedIds: [] };
       regrouped[latestScope].failedIds.push(id);
     }
   }
   if (moved) {
     for (const [scope, key] of SIFT_SCOPES) {
+      if (platform && scope === 'public') continue;
       const unsifted = regrouped[scope]?.failedIds.length ?? 0;
       run.stats[key].candidates += unsifted - (retry[scope]?.failedIds.length ?? 0);
       run.stats[key].unsifted = unsifted;
@@ -351,6 +354,7 @@ async function retrySift({ db, llm, config, day, run }) {
     saveRun(db, run);
   }
   for (const [scope, key] of SIFT_SCOPES) {
+    if (platform && scope === 'public') continue;
     const retryIds = run.stats.siftRetry?.[scope]?.failedIds;
     if (!retryIds?.length) continue;
     try {
@@ -374,7 +378,8 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
   const needsBackfill = db.kvGet('needs_backfill') === true;
   let run = getRun(db, day);
   const backfillRequested = backfill || needsBackfill;
-  const retryingSift = run?.stage === 'done' && !force && !backfillRequested;
+  const retryingSift = (run?.stage === 'done' || (run?.stage === 'awaiting-public' && run.stats.translate))
+    && !force && !backfillRequested;
   if (retryingSift && !run.stats.partial) return run;
   llm = withCallLog(llm, db);
   if (!run || force) {
@@ -393,15 +398,38 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
 
   const effectiveCtx = sourceContext(config, ctx);
   try {
-    if (retryingSift) return await retrySift({ db, llm, config, day, run });
-    if (backfillRequested && (!run.stats.backfill || (run.stage === 'done' && run.stats.fetched))) {
+    if (!retryingSift && backfillRequested && (!run.stats.backfill || (run.stage === 'done' && run.stats.fetched))) {
       run.stats = { since: new Date(Date.now() - 7 * 86400000).toISOString(), backfill: true };
       run.finished_at = null;
+    }
+    const platform = publicSiftConfigured(config, ctx);
+    let publicResults;
+    if (platform) {
+      const result = await runPublicDay({ db, config, day, ctx })
+        .catch(err => ({ ready: false, reason: `公共筛选出错（${err.message}），先用私人信号写卡` }));
+      if (!result) {
+        // 公共处理正由别的进程持有，稍后再来。
+        run.stage = 'awaiting-public';
+        run.note = '公共筛选正在运行，稍后继续写卡';
+        saveRun(db, run);
+        return run;
+      }
+      publicResults = result.bySource;
+      // 公共处理这次没完成时不拦住个人写卡：私人信号照常筛和写，没筛完的公共条目次日续筛。
+      const reason = result.reason || (result.ready ? '' : '公共筛选今天没完成，先用私人信号写卡');
+      run.stats.sift = { ...result.stats, shared: true, usage: null,
+        ...(!result.ready && { degraded: true }), ...(reason && { reason }) };
+      delete run.stats.siftProgress?.public;
+      if (!retryingSift && run.stats.siftRetry?.public) delete run.stats.siftRetry.public;
+    }
+    if (retryingSift) {
+      run.stage = 'done';
+      return await retrySift({ db, llm, config, day, run, platform });
     }
     if (!run.stats.fetched) {
       run.stage = 'fetching';
       saveRun(db, run);
-      const publicResults = shared ?? await fetchSharedSources({ db, day, ctx: effectiveCtx, backfill: run.stats.backfill === true });
+      publicResults ??= shared ?? await fetchSharedSources({ db, day, ctx: effectiveCtx, backfill: run.stats.backfill === true });
       if (!publicResults) return run;
       const custom = supported(db.all('SELECT * FROM sources WHERE owner_user_id=$user AND enabled=1'));
       const privateResults = await fetchSources({

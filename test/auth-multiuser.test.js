@@ -767,16 +767,16 @@ test('调度器共享抓取一次，各账号按设置时间运行，未接模�
   const member = await app.member();
   const inactive = await app.member('member-disabled');
   await owner.send('PUT', '/api/admin/users/' + inactive.user.id + '/status', { disabled: true });
-  for (const [session, pushTime] of [[owner, '08:00'], [member, '08:01']]) {
+  for (const [session, pushTime, dailyTime] of [[owner, '08:00', '07:20'], [member, '08:01', '07:21']]) {
     await session.send('PUT', '/api/profile', { confirmed: true, goals: ['做样机'], hours: 4 });
-    await session.send('PUT', '/api/settings', { pushTime });
+    await session.send('PUT', '/api/settings', { pushTime, autoDaily: true, dailyTime });
   }
   // 调度器应抓住由其他用户启用而公共默认关闭的源。
   await member.send('POST', '/api/sources/aihot/toggle', {});
   await useConnection(owner, connection('owner-own-model'));
   seedItems(app.db, DAY, [item(1)]);
   const done = Promise.withResolvers();
-  const scheduler = startScheduler({ db: app.db, config: app.config, llm: app.llm, ctx: { fetchImpl },
+  const scheduler = startScheduler({ db: app.db, config: { ...app.config, scheduler: true }, llm: app.llm, ctx: { fetchImpl },
     now: () => now, log: msg => { if (msg === DAY + '：done') done.resolve(); } });
   t.after(scheduler.stop);
   await done.promise;

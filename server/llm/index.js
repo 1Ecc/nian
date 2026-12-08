@@ -117,6 +117,11 @@ export function createFixtureLlm(handlers) {
   };
 }
 
+export function createPublicLlm({ baseUrl, model, apiKey }, deps) {
+  const llm = createOpenAiLlm({ llm: { baseUrl, apiKey } }, deps);
+  return { ...llm, identity: () => ({ model, provider: 'openai', baseUrl }) };
+}
+
 export function createLlm(config, deps = {}) {
   const { provider, deviceId } = config.llm;
   if (config.user && ['cli', 'codex'].includes(provider)) {

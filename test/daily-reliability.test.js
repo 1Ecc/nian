@@ -221,6 +221,7 @@ test('晨间通道独立重试，测试推送不占名额，错误和日志没�
 test('定时器到点时在启动缺失批次前发出到期提醒，无事项只记一次跳过', async t => {
   const { db, config, llm } = fixture(t, { tz: 'UTC', push: { serverchanKey: '', wecomWebhook: webhook } });
   dueTrial(db, DAY);
+  db.kvSet('settings', { autoDaily: true });
   db.run("UPDATE sources SET enabled = 1 WHERE id = 'aihot'");
   const calls = [];
   const finished = Promise.withResolvers();
@@ -246,6 +247,7 @@ test('定时器到点时在启动缺失批次前发出到期提醒，无事项�
 test('定时器会补筛当天已完成但仍有失败批的日批', { timeout: 3000 }, async t => {
   const { db, config } = fixture(t, { tz: 'UTC', siftBatchSize: 1 });
   seedItems(db, DAY, [item(1), item(2)]);
+  db.kvSet('settings', { autoDaily: true });
   let retrying = false;
   const llm = createFixtureLlm({
     sift: req => {
