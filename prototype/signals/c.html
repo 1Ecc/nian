@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>信号效果图 C · 星图</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+.page { max-width: 1120px; margin: 0 auto; padding: 34px 36px 120px; }
+.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; flex-wrap: wrap; animation: rise .6s var(--ease) both; }
+.head .eyebrow { font-size: 12.5px; color: var(--ink-3); }
+.head h1 { margin-top: 8px; font: 800 32px/1.3 var(--serif); }
+.head p { margin-top: 6px; font: 400 15px/1.7 var(--serif); color: var(--ink-2); }
+.head p b { color: var(--seal-red); font-weight: 700; }
+.head .tools { display: flex; gap: 8px; align-items: center; }
+
+.stage { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 30px; margin-top: 22px; align-items: start; }
+
+/* ---------- 星图 ---------- */
+.chart-wrap { position: sticky; top: 20px; animation: rise .7s .06s var(--ease) both; }
+.chart { position: relative; aspect-ratio: 1; border-radius: 50%; }
+#chart { width: 100%; height: 100%; display: block; overflow: visible; }
+#chart .disc { fill: var(--paper); stroke: var(--line-2); }
+#chart .ring { fill: none; stroke: rgba(40, 32, 16, .1); }
+#chart .ring.r3 { stroke-dasharray: 2 5; stroke: rgba(184, 134, 45, .45); }
+#chart .ring.r1 { fill: rgba(178, 59, 42, .035); stroke: rgba(178, 59, 42, .22); }
+#chart .spoke { stroke: rgba(40, 32, 16, .1); }
+#chart .tick { stroke: rgba(40, 32, 16, .22); }
+#chart .ringlab { font: 500 9px var(--mono); letter-spacing: .14em; fill: var(--ink-4); }
+#chart .sec { fill: transparent; cursor: pointer; transition: fill .3s; }
+#chart .sec:hover { fill: rgba(40, 32, 16, .025); }
+#chart .sec.on { fill: color-mix(in srgb, var(--kc) 7%, transparent); }
+#chart .seclab { font: 700 15px var(--serif); fill: var(--kc); cursor: pointer; }
+#chart .seclab tspan.c { font: 500 11px var(--mono); fill: var(--ink-4); }
+#chart .seclab-g { fill: var(--kc); }
+#chart .dust circle { fill: #8A877E; }
+#chart .dust circle.kept { fill: var(--gold); }
+#chart .dust-hit { fill: transparent; cursor: pointer; }
+#chart .sweep { transform-origin: 0 0; pointer-events: none; }
+#chart .dot { cursor: pointer; }
+#chart .dot .b { fill: var(--kc); fill-opacity: .78; stroke: var(--paper); stroke-width: 1.5; transition: r .3s var(--spring), fill-opacity .3s; }
+#chart .dot.card .b { fill: var(--seal-red); fill-opacity: 1; }
+#chart .dot .halo { fill: none; stroke: var(--kc); stroke-width: 1; opacity: 0; transition: opacity .3s, r .3s var(--ease); }
+#chart .dot.card .halo { stroke: var(--seal-red); }
+#chart .dot.ping .halo { opacity: .5; }
+#chart .dot.prio .halo { opacity: .9; stroke: var(--gold); stroke-width: 1.6; stroke-dasharray: 2 2; }
+#chart .dot:hover .b, #chart .dot.sel .b { fill-opacity: 1; }
+#chart .dot.sel .halo { opacity: 1; stroke: var(--ink); stroke-width: 1.6; }
+#chart .dot text { font: 600 11.5px var(--sans); fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
+#chart .dot.card text { fill: var(--seal-red); }
+#chart .em .b { fill: var(--paper); stroke: var(--gold); stroke-width: 1.4; stroke-dasharray: 2.5 2; }
+#chart .em.watched .b { stroke: var(--seal-wait); stroke-dasharray: none; fill: rgba(63, 85, 119, .12); }
+#chart .em .halo { stroke: var(--gold); animation: emp 2.6s ease-out infinite; opacity: .6; }
+@keyframes emp { from { opacity: .6; r: 6; } to { opacity: 0; r: 16; } }
+#chart.dim .dot:not(.hit), #chart.dim .em:not(.hit) { opacity: .2; }
+#chart .dot, #chart .em { transition: opacity .35s; }
+.me-seal { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; display: grid; place-items: center; border: 2.5px solid var(--seal-red); border-radius: 8px; color: var(--seal-red); font: 800 22px var(--serif); background: var(--paper); transform: rotate(-8deg); box-shadow: 0 0 0 6px var(--paper); pointer-events: none; }
+.me-seal::before { content: ''; position: absolute; inset: 3px; border: 1px solid currentColor; border-radius: 5px; opacity: .55; }
+.legend { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 16px; }
+.legend button { display: grid; gap: 2px; justify-items: start; padding: 10px 12px; border-radius: 12px; text-align: left; transition: background .2s; border: 1px solid transparent; }
+.legend button:hover { background: var(--paper-2); }
+.legend button.on { background: var(--paper); border-color: var(--line-2); box-shadow: var(--shadow); }
+.legend .sym { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--ink-3); }
+.legend .sym i { width: 10px; height: 10px; border-radius: 50%; }
+.legend b { font: 800 22px var(--serif); line-height: 1.2; }
+.legend span.l { font-size: 12.5px; color: var(--ink-2); }
+
+/* ---------- 右侧面板 ---------- */
+.panel { min-height: 560px; border-radius: 22px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow); overflow: hidden; animation: rise .7s .12s var(--ease) both; }
+.pv.swap { animation: pvIn .4s var(--ease) both; }
+@keyframes pvIn { from { opacity: 0; transform: translateX(10px); } }
+.pv-h { padding: 22px 24px 14px; border-bottom: 1px solid var(--line); }
+.pv-h .crumb { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--ink-3); }
+.pv-h .crumb button { color: var(--ink-3); }
+.pv-h .crumb button:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.pv-h h2 { margin-top: 8px; font: 700 21px/1.4 var(--serif); }
+.pv-h p { margin-top: 4px; font-size: 13px; color: var(--ink-3); line-height: 1.65; }
+.pv-h .ctl { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.pv-h .ctl button { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--ink-3); display: inline-flex; gap: 5px; align-items: center; }
+.pv-h .ctl button b { font: 500 11px var(--mono); color: var(--ink-4); }
+.pv-h .ctl button:hover { background: var(--paper-3); color: var(--ink); }
+.pv-h .ctl button.on { background: var(--ink); color: var(--paper); }
+.pv-h .ctl button.on b { color: rgba(255, 255, 255, .5); }
+.pv-h .search { position: relative; margin-top: 10px; }
+.pv-h .search input { width: 100%; height: 34px; padding: 0 12px 0 32px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--paper-2); font-size: 13px; outline: none; }
+.pv-h .search input:focus { border-color: var(--gold); background: var(--paper); }
+.pv-h .search svg { position: absolute; left: 10px; top: 9px; width: 15px; height: 15px; color: var(--ink-3); }
+.pv-l { max-height: 720px; overflow: auto; }
+.li { position: relative; display: grid; grid-template-columns: 14px 1fr auto; gap: 12px; align-items: start; padding: 14px 24px; border-bottom: 1px solid var(--line); cursor: pointer; transition: background .2s; }
+.li:hover, .li.hov { background: var(--paper-2); }
+.li .g { margin-top: 5px; color: var(--kc); }
+.li .g.card { color: var(--seal-red); }
+.li .t { font-size: 14.5px; font-weight: 600; line-height: 1.55; }
+.li .s { margin-top: 3px; font-size: 12.5px; color: var(--ink-3); line-height: 1.6; }
+.li .s.red { color: var(--seal-red); }
+.li .s.gold { color: var(--gold-2); }
+.li .n { font: 500 11.5px var(--mono); color: var(--ink-4); white-space: nowrap; margin-top: 4px; }
+.li.it { grid-template-columns: 1fr auto; }
+.li.it .src { font-size: 11.5px; color: var(--ink-3); }
+.li.it .src .drop { color: var(--gold-2); font-weight: 600; }
+.li.it .t a { text-decoration: none; }
+.li.it .t a:hover { text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
+.li.it .t a::after { content: ' ↗'; color: var(--ink-4); font-weight: 400; }
+.li.it.dim .t { color: var(--ink-2); font-weight: 500; }
+.li.it .r { display: grid; gap: 6px; justify-items: end; }
+.li.it .exc { grid-column: 1 / -1; display: none; padding: 10px 12px; border-left: 2px solid var(--gold); background: var(--paper); border-radius: 0 8px 8px 0; font-size: 13px; line-height: 1.75; color: var(--ink-2); }
+.li.it.open .exc { display: block; animation: fadeIn .3s both; }
+.li.it.rescued { background: linear-gradient(90deg, var(--gold-soft), transparent 70%); }
+.li.cd .t { font: 700 16px/1.5 var(--serif); }
+.li.cd .st { font-size: 12px; font-weight: 600; color: var(--seal-red); white-space: nowrap; }
+.li.cd .st.done { color: var(--ink-2); font-weight: 500; display: inline-flex; gap: 6px; align-items: center; }
+.li.em .miss { margin-top: 6px; font-size: 12.5px; color: var(--ink-2); line-height: 1.6; }
+.li.em .miss b { color: var(--gold-2); }
+/* 面板里的详情 */
+.pv-d .back { display: inline-flex; align-items: center; gap: 4px; margin: 16px 0 0 18px; height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--ink-2); }
+.pv-d .back:hover { background: var(--paper-3); }
+.pv-d .back svg { width: 14px; height: 14px; }
+.pv-d .dt { padding: 12px 26px 22px; }
+.pv-d .dt h2 { font-size: 22px; }
+.pv-d .dt-foot { margin: 22px -26px -22px; padding: 14px 26px 18px; }
+.pv-d .nav2 { display: flex; justify-content: space-between; padding: 0 18px; margin-top: 16px; }
+.pv-d .nav2 span { font-size: 11.5px; color: var(--ink-4); align-self: center; }
+
+@media (max-width: 1023px) {
+  .page { padding: 22px 16px 120px; }
+  .head h1 { font-size: 25px; }
+  .stage { grid-template-columns: 1fr; gap: 18px; }
+  .chart-wrap { position: relative; top: 0; }
+  .chart { max-width: 460px; margin: 0 auto; }
+  .legend { grid-template-columns: repeat(2, 1fr); }
+  .pv-l { max-height: none; }
+  .panel { min-height: 0; }
+  .pv-d .back { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <main class="page">
+    <header class="head">
+      <div>
+        <div class="eyebrow" id="eyebrow"></div>
+        <h1>信号 · 今天的星图</h1>
+        <p>你在正中间。<b>红点</b>是写成你的卡的，离你最近；越往外，离你越远；最外一圈是它刷过的每一条。</p>
+      </div>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="时间范围"><button data-range="today" class="on">今天</button><button data-range="week">近 7 天</button></div>
+        <span id="src"></span>
+      </div>
+    </header>
+    <div class="stage">
+      <div class="chart-wrap">
+        <div class="chart"><svg id="chart" viewBox="-320 -320 640 640" role="img" aria-label="五类杠杆星图"></svg><div class="me-seal" aria-hidden="true">你</div></div>
+        <div class="legend" id="legend" role="tablist" aria-label="四个阶段"></div>
+      </div>
+      <aside class="panel" id="panel" aria-live="polite"></aside>
+    </div>
+  </main>
+</div>
+<script src="data.js"></script>
+<script src="shared.js"></script>
+<script>
+const D = S.data();
+S.chrome('C'); S.bindTips();
+const $ = (s) => document.querySelector(s);
+const NS = 'http://www.w3.org/2000/svg';
+document.getElementById('src').innerHTML = S.sourcesHtml(D.sources);
+const st = { range: 'today', view: 'shifts', lev: null, sel: null, fate: 'all', q: '', open: null };
+const F = () => D.funnel[st.range];
+const shiftsNow = () => (st.range === 'today' ? D.shifts : D.weekShifts);
+const cardsNow = () => (st.range === 'today' ? D.cards : D.weekCards);
+const R1 = 112; const R2 = 205; const R3 = 238; const R4 = 300;
+const secAng = (i) => -90 + i * 72; // 每类 72°，作品在正上方
+const rad = (a) => (a * Math.PI) / 180;
+const P = (r, a) => [r * Math.cos(rad(a)), r * Math.sin(rad(a))];
+const rnd = (seed) => { let x = Math.sin(seed * 9301 + 49297) * 233280; return x - Math.floor(x); };
+
+/* ---------- 布点：卡在内圈，其余按依据多少由内向外，预告在虚线圈上 ---------- */
+function place() {
+  const list = shiftsNow(); const pts = [];
+  S.LEVERS.forEach((lv, i) => {
+    const c = secAng(i);
+    const inSec = list.filter((s) => s.kind === lv.k).sort((a, b) => b.n - a.n);
+    const cards = inSec.filter((s) => s.cardObj); const pool = inSec.filter((s) => !s.cardObj);
+    cards.forEach((s, j) => pts.push({ s, a: c + (j - (cards.length - 1) / 2) * 30, r: 64 + j * 26, size: 6 + s.n * 1.1, card: true }));
+    const span = 60; const k = pool.length;
+    pool.forEach((s, j) => {
+      const a = c - span / 2 + (k === 1 ? span / 2 : (j / (k - 1)) * span) + (rnd(j + i * 7) - 0.5) * 6;
+      const r = Math.max(R1 + 18, Math.min(R2 - 10, R2 - 14 - s.n * 18 + (j % 3) * 22 + rnd(j * 3 + i) * 14));
+      pts.push({ s, a, r, size: 3.6 + s.n * 1.15, card: false });
+    });
+  });
+  // 简单的排斥，避免重叠
+  for (let it = 0; it < 60; it += 1) {
+    for (let a = 0; a < pts.length; a += 1) for (let b = a + 1; b < pts.length; b += 1) {
+      const A = pts[a]; const B = pts[b]; const [ax, ay] = P(A.r, A.a); const [bx, by] = P(B.r, B.a);
+      const dx = bx - ax; const dy = by - ay; const d = Math.hypot(dx, dy) || 1; const min = A.size + B.size + 6;
+      if (d < min) { const push = (min - d) / 2; const ux = dx / d; const uy = dy / d;
+        [[A, -1], [B, 1]].forEach(([p, sg]) => { const [x, y] = P(p.r, p.a); const nx = x + ux * push * sg; const ny = y + uy * push * sg; let nr = Math.hypot(nx, ny); if (p.card) nr = Math.min(R1 - 12, Math.max(48, nr)); else nr = Math.min(R2 - 6, Math.max(R1 + 12, nr)); p.r = nr; p.a = (Math.atan2(ny, nx) * 180) / Math.PI; }); }
+    }
+  }
+  const ems = D.emerging.map((e) => { const i = S.LEVERS.findIndex((l) => l.k === e.kind); const sib = D.emerging.filter((x) => x.kind === e.kind); const j = sib.indexOf(e); return { e, a: secAng(i) + (j - (sib.length - 1) / 2) * 16 + 10, r: R3 }; });
+  return { pts, ems };
+}
+
+let L = null;
+function draw() {
+  const svg = $('#chart'); const f = F(); L = place();
+  const ticks = Array.from({ length: 120 }, (_, i) => { const a = i * 3; const [x1, y1] = P(R4 - (i % 5 ? 4 : 9), a); const [x2, y2] = P(R4, a); return `<line class="tick" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`; }).join('');
+  const sectors = S.LEVERS.map((lv, i) => {
+    const a0 = secAng(i) - 36; const a1 = secAng(i) + 36; const [x0, y0] = P(R4, a0); const [x1, y1] = P(R4, a1);
+    const [lx, ly] = P(R4 + 2, secAng(i)); const anchor = Math.abs(lx) < 30 ? 'middle' : lx > 0 ? 'start' : 'end';
+    const dy = ly < -200 ? -12 : ly > 200 ? 22 : 5;
+    return `<g class="k-${lv.k}" data-lev="${lv.k}"><path class="sec${st.lev === lv.k ? ' on' : ''}" d="M0,0L${x0},${y0}A${R4},${R4} 0 0 1 ${x1},${y1}Z" data-tip="${lv.k} · ${lv.short}|${S.esc(lv.long)}"/>
+      <text class="seclab" x="${lx + (anchor === 'start' ? 12 : anchor === 'end' ? -12 : 0)}" y="${ly + dy}" text-anchor="${anchor}">${lv.k}<tspan class="c" dx="5">${f.byKind[lv.k]}</tspan></text></g>`;
+  }).join('');
+  const spokes = S.LEVERS.map((_, i) => { const [x, y] = P(R4, secAng(i) - 36); return `<line class="spoke" x1="0" y1="0" x2="${x}" y2="${y}"/>`; }).join('');
+  // 星尘：刷过的每一条（今天画全部，近 7 天按比例抽样）
+  const nDust = Math.min(f.scanned, 520); const kept = Math.round(nDust * f.in / f.scanned);
+  const dust = Array.from({ length: nDust }, (_, i) => { const a = rnd(i + 1) * 360; const r = R3 + 12 + rnd(i * 7 + 3) * (R4 - R3 - 24); const [x, y] = P(r, a); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${i < kept ? 1.6 : 1.1}" class="${i < kept ? 'kept' : ''}" opacity="${i < kept ? 0.95 : 0.38 + rnd(i) * 0.3}"/>`; }).join('');
+  const dots = L.pts.map((p) => {
+    const [x, y] = P(p.r, p.a); const s = p.s; const left = x < 0;
+    const lab = p.card ? `<text x="${left ? -p.size - 6 : p.size + 6}" y="4" text-anchor="${left ? 'end' : 'start'}">${S.esc(s.cardObj.title.length > 9 ? `${s.cardObj.title.slice(0, 9)}…` : s.cardObj.title)}</text>` : '';
+    return `<g class="dot k-${s.kind}${p.card ? ' card' : ''}${S.acts.prio.has(s.id) ? ' prio' : ''}${st.sel === s.id ? ' sel' : ''}" data-shift="${s.id}" data-a="${((p.a % 360) + 360) % 360}" transform="translate(${x.toFixed(1)},${y.toFixed(1)})" data-tip="${S.esc(s.title)}|${s.kind} · ${s.n} 条依据 · ${p.card ? '写成了你的卡' : S.esc(s.why)}">
+      <circle class="halo" r="${p.size + 5}"/><circle class="b" r="${p.size}"/>${lab}</g>`;
+  }).join('');
+  const ems = L.ems.map(({ e, a, r }) => { const [x, y] = P(r, a); return `<g class="em dot${S.acts.watched.has(e.id) ? ' watched' : ''}${st.sel === e.id ? ' sel' : ''}" data-em="${e.id}" transform="translate(${x.toFixed(1)},${y.toFixed(1)})" data-tip="预告 · ${S.esc(e.title)}|还差：${S.esc(e.missing)}"><circle class="halo" r="6"/><circle class="b" r="5.5"/></g>`; }).join('');
+  const [rx1, ry1] = P(R1, -63); const [rx2, ry2] = P(R2, -63); const [rx3, ry3] = P(R3, -63);
+  svg.innerHTML = `
+    <defs><linearGradient id="sw" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#B8862D" stop-opacity="0"/><stop offset="1" stop-color="#B8862D" stop-opacity=".16"/></linearGradient>
+      <radialGradient id="vg"><stop offset=".55" stop-color="#FFFEFB"/><stop offset="1" stop-color="#F6F2E9"/></radialGradient></defs>
+    <circle class="disc" r="${R4}" fill="url(#vg)"/>
+    <g class="dust">${dust}</g>
+    <circle class="dust-hit" r="${R4}" data-view="items" style="pointer-events:none"/>
+    ${spokes}${sectors}
+    <circle class="ring r3" r="${R3}"/><circle class="ring r2" r="${R2}"/><circle class="ring r1" r="${R1}"/>
+    ${ticks}
+    <text class="ringlab" x="${rx1 + 4}" y="${ry1 - 4}">写成卡</text><text class="ringlab" x="${rx2 + 4}" y="${ry2 - 4}">变化</text><text class="ringlab" x="${rx3 + 4}" y="${ry3 - 4}">预告</text>
+    <g class="sweep" id="sweep"><path d="M0,0L${R4},0A${R4},${R4} 0 0 0 ${P(R4, -38)[0]},${P(R4, -38)[1]}Z" fill="url(#sw)"/><line x1="0" y1="0" x2="${R4}" y2="0" stroke="#B8862D" stroke-opacity=".35"/></g>
+    ${dots}${ems}`;
+  svg.querySelectorAll('[data-lev]').forEach((g) => g.addEventListener('click', (e) => { if (e.target.closest('.dot')) return; setLev(st.lev === g.dataset.lev ? null : g.dataset.lev); }));
+  applyDim();
+}
+// 雷达扫：扫过的点亮一下
+let sweepA = 0; let lastT = 0;
+function tick(t) {
+  const dt = lastT ? t - lastT : 16; lastT = t; sweepA = (sweepA + dt * 0.03) % 360;
+  const sw = document.getElementById('sweep'); if (sw) sw.setAttribute('transform', `rotate(${sweepA})`);
+  document.querySelectorAll('#chart .dot[data-a]').forEach((d) => { const diff = (sweepA - +d.dataset.a + 360) % 360; d.classList.toggle('ping', diff < 28); });
+  requestAnimationFrame(tick);
+}
+
+function applyDim() {
+  const svg = $('#chart');
+  const hit = (el) => {
+    if (st.view === 'cards') return el.classList.contains('card');
+    if (st.view === 'emerging') return el.classList.contains('em');
+    if (st.view === 'items') return false;
+    if (st.lev) { const s = D.weekShifts.find((x) => x.id === el.dataset.shift); return s && s.kind === st.lev; }
+    return !el.classList.contains('em');
+  };
+  const dimOn = st.view !== 'shifts' || st.lev;
+  svg.classList.toggle('dim', Boolean(dimOn));
+  svg.querySelectorAll('.dot').forEach((d) => d.classList.toggle('hit', hit(d)));
+  svg.querySelectorAll('.sec').forEach((p) => p.classList.toggle('on', p.parentNode.dataset.lev === st.lev));
+  svg.querySelector('.dust').style.opacity = st.view === 'items' ? 1 : 0.7;
+}
+
+function renderLegend() {
+  const f = F();
+  $('#legend').innerHTML = [
+    ['cards', f.cards, '写成卡交给你', '<i style="background:var(--seal-red)"></i>内圈'],
+    ['shifts', f.shifts, '筛出的变化', '<i style="background:var(--k-cap);opacity:.75"></i>中圈'],
+    ['emerging', f.emerging, '预告', '<i style="border:1.4px dashed var(--gold)"></i>虚线圈'],
+    ['items', S.num(f.scanned), st.range === 'today' ? '今天它刷了' : '近 7 天它刷了', '<i style="background:radial-gradient(circle,#8A877E 1px,transparent 1.5px) 0 0/4px 4px"></i>星尘'],
+  ].map(([v, n, l, sym]) => `<button role="tab" aria-selected="${st.view === v}" class="${st.view === v ? 'on' : ''}" data-view="${v}"><span class="sym">${sym}</span><b>${n}</b><span class="l">${l}</span></button>`).join('');
+  const day = st.range === 'today' ? S.DAY.label : '12-04 — 12-10';
+  $('#eyebrow').textContent = `${day} · 06:00 筛完 · 刷了 ${S.num(f.scanned)} 条，留下 ${f.shifts} 个变化`;
+}
+
+/* ---------- 面板 ---------- */
+function panelList() {
+  const f = F(); let h = ''; let rows = '';
+  if (st.view === 'shifts') {
+    const list = shiftsNow().filter((s) => !st.lev || s.kind === st.lev).sort((a, b) => (b.cardObj ? 1 : 0) - (a.cardObj ? 1 : 0) || b.n - a.n);
+    h = `<div class="crumb">星图 › ${st.lev ? `<button data-lev-clear>全部变化</button> › ${st.lev}` : '全部变化'}</div>
+      <h2>${st.lev ? `${st.lev} · ${list.length} 个变化` : `筛出的 ${f.shifts} 个变化`}</h2>
+      <p>${st.lev ? S.esc(S.LEV[st.lev].long) : '点图上的扇区按类别看，点一个点看它的配方和依据。'}</p>
+      <div class="ctl"><button class="${!st.lev ? 'on' : ''}" data-lev-clear>全部 <b>${shiftsNow().length}</b></button>${S.LEVERS.map((l) => `<button class="k-${l.k}${st.lev === l.k ? ' on' : ''}" data-lev-btn="${l.k}">${S.lev(l.k)}<b>${shiftsNow().filter((s) => s.kind === l.k).length}</b></button>`).join('')}</div>`;
+    rows = list.map((s) => `<div class="li k-${s.kind}" data-shift="${s.id}"><span class="g${s.cardObj ? ' card' : ''}">${s.cardObj ? '<svg width="11" height="11" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>' : S.glyph(s.kind)}</span>
+      <div><div class="t">${S.esc(s.title)}</div>${s.cardObj ? `<div class="s red">→ 写成了《${S.esc(s.cardObj.title)}》</div>` : S.acts.prio.has(s.id) ? '<div class="s gold">★ 明天先看</div>' : `<div class="s">没成卡：${S.esc(s.why)}</div>`}</div><span class="n">${s.n} 条</span></div>`).join('');
+  } else if (st.view === 'items') {
+    const n = { all: f.scanned, shift: f.in, off: f.off, weak: f.weak, dup: f.dup };
+    const q = st.q.trim().toLowerCase();
+    const list = D.items.filter((it) => (st.fate === 'all' || it.fk === st.fate) && (!q || `${it.t}${it.src}${it.by}`.toLowerCase().includes(q)));
+    h = `<div class="crumb">星图 › 星尘</div><h2>${st.range === 'today' ? '今天' : '近 7 天'}它刷了 ${S.num(f.scanned)} 条</h2><p>最外圈每一粒都是一条。金色的留了下来，灰色的略过了——每条都写了为什么。</p>
+      <div class="ctl">${[['all', '全部'], ['shift', '归进变化'], ['off', '和你无关'], ['weak', '分量不够'], ['dup', '别处说过']].map(([k, l]) => `<button class="${st.fate === k ? 'on' : ''}" data-fate="${k}">${l} <b>${S.num(n[k])}</b></button>`).join('')}</div>
+      <label class="search">${S.svg('search')}<input id="q" placeholder="搜标题或来源…" value="${S.esc(st.q)}"></label>`;
+    rows = list.map((it) => { const fa = S.FATES[it.fk]; const r = S.acts.rescued.has(it.id); return `<div class="li it${it.fk !== 'shift' ? ' dim' : ''}${st.open === it.id ? ' open' : ''}${r ? ' rescued' : ''}" data-item="${it.id}">
+      <div><div class="src">${it.drop ? '<span class="drop">你丢的</span>' : S.esc(it.src)} ${S.esc(it.by)} · ${S.esc(it.at)}</div><div class="t"><a href="${S.esc(it.url)}" target="_blank" rel="noopener">${S.esc(it.t)}</a></div>
+        <div class="s">${it.fk === 'shift' ? `↳ 归进 <button data-goshift="${it.shift}" style="color:var(--gold-2)">《${S.esc(it.shiftObj?.title || '')}》</button>` : `↳ ${S.esc(it.why)}`}</div></div>
+      <div class="r"><span class="fate ${fa.cls}" data-tip="${fa.label}|${fa.tip}"><i>${fa.seal}</i>${fa.label}</span>${it.fk === 'shift' ? '' : `<button class="rescue${r ? ' on' : ''}" data-act="rescue" data-item="${it.id}">${r ? '已捞回' : '捞回来'}</button>`}</div>
+      <p class="exc">${S.esc(it.sum)}</p></div>`; }).join('');
+  } else if (st.view === 'cards') {
+    h = `<div class="crumb">星图 › 内圈</div><h2>写成卡交给你的 ${f.cards} 张</h2><p>同一个变化，碰过你的目标、时间和预算，才落到内圈。点一张去「今日」看它。</p>`;
+    rows = cardsNow().map((c) => `<div class="li cd k-${c.shiftObj.kind}" data-card="${c.id}" data-hl="${c.shiftObj.id}"><span class="g card"><svg width="11" height="11" viewBox="0 0 12 12"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg></span>
+      <div><div class="s" style="margin:0 0 3px">${S.esc(c.goal)}${c.slot === 'wild' ? ' · <span style="color:var(--k-chan);font-weight:600">野卡</span>' : ''}${c.day ? ` · ${c.day}` : ''}</div><div class="t">${S.esc(c.title)}</div><div class="s">↳ 译自「${S.esc(c.shiftObj.title)}」· ${c.shiftObj.n} 条依据</div><div class="s">小念建议：试一下 · ${S.esc(c.cost)}</div></div>
+      <span class="st${c.state.s === 'todo' ? '' : ' done'}">${c.state.s === 'todo' ? '待你拍板 →' : `<span class="mini-seal${c.state.s === 'pass' ? ' v-pass' : ''}">${c.state.s === 'pass' ? '放' : '试'}</span>→`}</span></div>`).join('');
+  } else {
+    h = `<div class="crumb">星图 › 虚线圈</div><h2>${f.emerging} 条还在攒证据的苗头</h2><p>在虚线圈上闪的那几颗。补齐证据会自己落进中圈；也可以让「跟进」替你盯着。</p>`;
+    rows = D.emerging.map((e) => `<div class="li em k-${e.kind}" data-em="${e.id}"><span class="g"><span class="radar" style="width:11px;height:11px"></span></span>
+      <div><div class="s" style="margin:0 0 3px">观察第 ${e.days} 天 · 攒了 ${e.clues.length} 条 · ${e.kind}${S.acts.watched.has(e.id) ? ' · <b style="color:var(--seal-wait)">在等里了</b>' : ''}</div><div class="t">${S.esc(e.title)}</div><div class="miss"><b>还差</b> ${S.esc(e.missing)}</div></div><span class="n">›</span></div>`).join('');
+  }
+  return `<div class="pv swap"><div class="pv-h">${h}</div><div class="pv-l">${rows || '<p class="empty-note"><b>这里是空的</b>换一类看看。</p>'}</div></div>`;
+}
+function panelDetail() {
+  const isEm = st.sel.startsWith('e');
+  const obj = isEm ? D.emerging.find((x) => x.id === st.sel) : D.weekShifts.find((x) => x.id === st.sel);
+  return `<div class="pv pv-d swap"><button class="back" data-back>‹ 回到${st.view === 'items' ? '星尘' : st.lev ? st.lev : '列表'}</button>${isEm ? S.emergingDetail(obj) : S.shiftDetail(obj)}</div>`;
+}
+function renderPanel() {
+  const narrow = matchMedia('(max-width: 1023px)').matches;
+  if (st.sel && narrow) {
+    const isEm = st.sel.startsWith('e');
+    S.openSheet(isEm ? S.emergingDetail(D.emerging.find((x) => x.id === st.sel)) : S.shiftDetail(D.weekShifts.find((x) => x.id === st.sel)), { mode: 'center' });
+    st.sel = null; $('#panel').innerHTML = panelList(); return;
+  }
+  $('#panel').innerHTML = st.sel ? panelDetail() : panelList();
+}
+function setLev(k) { st.lev = k; st.view = 'shifts'; st.sel = null; renderLegend(); applyDim(); renderPanel(); }
+function setSel(id) {
+  st.sel = id;
+  document.querySelectorAll('#chart .dot').forEach((d) => d.classList.toggle('sel', (d.dataset.shift || d.dataset.em) === id));
+  renderPanel();
+}
+function render() { renderLegend(); draw(); renderPanel(); }
+render();
+if (!S.reduced()) requestAnimationFrame(tick);
+
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  if (t.closest('.sheet')) return;
+  if (t.closest('[data-act]')) return;
+  const rg = t.closest('[data-range]'); if (rg) { st.range = rg.dataset.range; st.sel = null; document.querySelectorAll('[data-range]').forEach((b) => b.classList.toggle('on', b === rg)); render(); return; }
+  const v = t.closest('[data-view]'); if (v) { st.view = v.dataset.view; st.sel = null; st.lev = null; renderLegend(); applyDim(); renderPanel(); return; }
+  if (t.closest('[data-lev-clear]')) { setLev(null); return; }
+  const lb = t.closest('[data-lev-btn]'); if (lb) { setLev(lb.dataset.levBtn); return; }
+  const fa = t.closest('[data-fate]'); if (fa) { st.fate = fa.dataset.fate; renderPanel(); return; }
+  if (t.closest('[data-back]')) { st.sel = null; document.querySelectorAll('#chart .dot.sel').forEach((d) => d.classList.remove('sel')); renderPanel(); return; }
+  const gs = t.closest('[data-goshift]'); if (gs) { const s = D.weekShifts.find((x) => x.id === gs.dataset.goshift); st.view = 'shifts'; st.lev = s.kind; renderLegend(); applyDim(); setSel(s.id); return; }
+  if (t.closest('a')) return;
+  if (t.closest('.pv-d')) return;
+  const cd = t.closest('[data-card]'); if (cd) { S.jumpToday(cd.dataset.card); return; }
+  const sh = t.closest('[data-shift]'); if (sh) { setSel(sh.dataset.shift); return; }
+  const em = t.closest('[data-em]'); if (em && !t.closest('.dt')) { setSel(em.dataset.em); return; }
+  const it = t.closest('[data-item]'); if (it) { st.open = st.open === it.dataset.item ? null : it.dataset.item; document.querySelectorAll('.li.it').forEach((x) => x.classList.toggle('open', x.dataset.item === st.open)); }
+});
+// 清单行 ⇄ 图上的点 互相点亮
+document.addEventListener('pointerover', (e) => {
+  const li = e.target.closest?.('.li[data-shift], .li[data-em], .li[data-hl]');
+  document.querySelectorAll('#chart .dot.hov-on').forEach((d) => d.classList.remove('hov-on', 'ping'));
+  if (li) { const id = li.dataset.shift || li.dataset.em || li.dataset.hl; const d = document.querySelector(`#chart [data-shift="${id}"], #chart [data-em="${id}"]`); if (d) { d.classList.add('hov-on'); d.querySelector('.halo').style.opacity = 1; d.addEventListener('pointerleave', () => {}, { once: true }); } }
+  document.querySelectorAll('#chart .dot').forEach((d) => { if (!d.classList.contains('hov-on')) d.querySelector('.halo').style.opacity = ''; });
+  const dot = e.target.closest?.('#chart .dot');
+  document.querySelectorAll('.li.hov').forEach((x) => x.classList.remove('hov'));
+  if (dot) { const id = dot.dataset.shift || dot.dataset.em; document.querySelector(`.li[data-shift="${id}"], .li[data-em="${id}"], .li[data-hl="${id}"]`)?.classList.add('hov'); }
+});
+document.addEventListener('input', (e) => { if (e.target.id === 'q') { st.q = e.target.value; const pos = e.target.selectionStart; renderPanel(); const q = $('#q'); q.focus(); q.setSelectionRange(pos, pos); } });
+S.bindActions((kind) => { draw(); if (kind === 'rescue') document.querySelectorAll('.li.it').forEach((x) => { x.classList.toggle('rescued', S.acts.rescued.has(x.dataset.item)); const b = x.querySelector('.rescue'); if (b) b.textContent = S.acts.rescued.has(x.dataset.item) ? '已捞回' : '捞回来'; }); });
+</script>
+</body>
+</html>

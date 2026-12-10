@@ -120,18 +120,20 @@ export const COPY = {
     { key: 'limits', label: '限制的', hint: '现实节奏与客观环境约束' },
   ],
   dropGuide: '刷到一条线索，或心里刚冒出个念头？丢给我。可以选择明天早上自动筛选时优先评估，或直接放进「在等」替你守着。',
+  /** 五类行动杠杆：一个小几何符号 + 一句人话（悬停时显示）。 */
   signalKinds: [
-    { id: '作品', label: '作品', tooltip: '有人已经打样跑通，可直接看配方借鉴', sub: '有人打样跑通' },
-    { id: '能力', label: '能力', tooltip: '模型新解锁了以前做不到的本事', sub: '模型新解锁的本事' },
-    { id: '工具', label: '工具', tooltip: '多了趁手新积木，或关键环节降价提速', sub: '新积木或降价提速' },
-    { id: '渠道', label: '渠道', tooltip: '多了新的分发、流量或变现入口', sub: '新的分发与变现口子' },
-    { id: '规则', label: '规则', tooltip: '平台或厂商改了规则，一扇门开了或正在关上', sub: '规则打开或收窄一扇门' },
+    { id: '作品', label: '作品', en: 'WORKS', tooltip: '别人已经拼出来、跑通了，配方可以直接照着抄。', sub: '有人已经做出来了', glyph: '<rect x="1.5" y="1.5" width="9" height="9" rx="1.6"/>' },
+    { id: '能力', label: '能力', en: 'ABILITY', tooltip: '模型解锁了以前做不到的事，一堵墙变薄了。', sub: '模型会了新本事', glyph: '<circle cx="6" cy="6" r="4.8"/>' },
+    { id: '工具', label: '工具', en: 'TOOLS', tooltip: '多了趁手的新积木，或者关键一环变便宜、变快了。', sub: '多了顺手的积木', glyph: '<path d="M6 1 11 10.5H1z"/>' },
+    { id: '渠道', label: '渠道', en: 'CHANNEL', tooltip: '多了一个能被人看见、能收到钱的新入口。', sub: '多了被看见的地方', glyph: '<path d="M6 .8 11.2 6 6 11.2.8 6z"/>' },
+    { id: '规则', label: '规则', en: 'RULES', tooltip: '平台或厂商改了规矩：一扇门开了，或者正在关上。', sub: '规矩变了', glyph: '<path d="M1.5 11V5.5a4.5 4.5 0 0 1 9 0V11z"/>' },
   ],
+  /** 条目去向：一枚小方印 + 名字 + 悬停解释。 */
   fateMeta: {
-    shift: { label: '已入变化', short: '入了变化' },
-    offtopic: { label: '无关 · 略过', short: '无关' },
-    weak: { label: '低分 · 略过', short: '低分' },
-    dup: { label: '重复 · 略过', short: '重复' },
+    shift: { label: '归进变化', short: '归进变化', seal: '入', tip: '和别的几条说的是同一件“以前不行、现在行了”的事，合并成了一个变化' },
+    offtopic: { label: '和你无关', short: '和你无关', seal: '略', tip: '看过了，判断它不会改变你能做的事' },
+    weak: { label: '分量不够', short: '分量不够', seal: '浅', tip: '分数没过线，或今天没轮上细看。可以捞回来' },
+    dup: { label: '别处说过', short: '别处说过', seal: '重', tip: '同一件事已经有更完整的一条，这条就不重复算了' },
   },
   closingBanner: (count, durationText) => `今天的 ${count} 件事拍完了，用时 ${durationText}。`,
 };
