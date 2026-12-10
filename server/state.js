@@ -141,7 +141,7 @@ export function buildState({ db, config, llm, day }) {
       backlogCards: backlog,
       awakenedWaits: [],
     },
-    follow: buildFollow(db, { day, profile, trialRows, waitRows, drops: followDrops }),
+    follow: buildFollow(db, { day, tz: config.tz, profile, trialRows, waitRows, drops: followDrops }),
     trying,
     waiting,
     ledger: {

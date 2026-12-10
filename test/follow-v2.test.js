@@ -252,12 +252,12 @@ test('state.follow 字段完整、读取真实统计，并完整保留旧版顶�
     'finishedAt', 'today', 'trying', 'waiting', 'ledger', 'sources', 'funnel', 'drops', 'signals', 'me', 'push'];
   const keys = (object) => Object.keys(object).sort();
   assert.deepEqual(keys(state), [...legacy, 'follow', 'brand', 'settings'].sort());
-  assert.deepEqual(keys(state.follow), ['achievements', 'drops', 'records', 'slots', 'stats', 'trials', 'waits', 'works']);
+  assert.deepEqual(keys(state.follow), ['achievements', 'drops', 'history', 'records', 'seals', 'slots', 'stats', 'trials', 'waits', 'works']);
   assert.deepEqual(state.follow.slots, {
     maxSlots: 1, usedSlots: 1, weeklyBudgetHours: 6, usedWeeklyHours: 4, remainingWeeklyHours: 2,
   });
   assert.deepEqual(keys(state.follow.trials[0]),
-    ['cardId', 'day', 'due', 'goal', 'id', 'notes', 'pass', 'serial', 'steps', 'stop', 'tier', 'title', 'total', 'weeklyHours'].sort());
+    ['cardId', 'day', 'due', 'goal', 'id', 'notes', 'pass', 'serial', 'startDay', 'steps', 'stop', 'tier', 'title', 'total', 'weeklyHours'].sort());
   assert.deepEqual(keys(state.trying[0]), ['id', 'goal', 'title', 'day', 'total', 'steps', 'pass', 'stop', 'result', 'fromToday', 'due'].sort());
   assert.deepEqual(state.follow.drops, [{ ...state.drops[0], createdAt: AT }]);
   assert.deepEqual(state.drops[0], { id: 'sample', text: '一条线索', status: '收到。读完后，下一次的卡里给你结论。' });
@@ -294,6 +294,11 @@ test('结算编号递增、重试稳定，停掉计入省时，捡回更新勋�
   let state = await write('/api/trials/t-c1/result', { r: 'go' });
   assert.equal(state.follow.works[0].serial, '#01');
   assert.equal(state.follow.works[0].impact, '完成首篇复盘');
+  // 周历要翻回去看的已结算试做，按拍板当天（上海时区）算日子
+  assert.deepEqual(state.follow.history, [{ id: 't-c1', title: state.follow.history[0].title, startDay: DAY, endDay: shiftDay(DAY, 1), result: 'go' }]);
+  assert.equal(state.follow.trials.find((x) => x.id === 't-c2').startDay, DAY);
+  assert.deepEqual(state.follow.seals.flatMap((x) => x.verdicts).sort(), ['pass', 'try', 'try', 'try'], '印谱：四次拍板');
+  assert.ok(state.follow.seals.every((x) => x.day <= shiftDay(DAY, 1)));
   assert.equal(badge(state, 'first-win').unlocked, true);
   assert.equal(badge(state, 'first-win').unlockedAt, shiftDay(DAY, 1));
   assert.equal(badge(state, 'one-night').unlocked, true);

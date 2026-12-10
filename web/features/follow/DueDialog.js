@@ -38,7 +38,10 @@ function DueForm({ due }) {
 export function DueDialog() {
   const server = slices.server.value;
   const { dueId } = slices.follow.value;
-  const due = dueId ? getDueTrials(server).find((d) => d.id === dueId) : null;
+  // 到期的从今日与在试里找；在试页上提前点「成了」的，也从在试里找
+  const due = dueId
+    ? getDueTrials(server).find((d) => d.id === dueId) || (server.follow?.trials || []).find((t) => t.id === dueId && !t.result) || null
+    : null;
   return html`
     <${Dialog} open=${Boolean(due)} onClose=${closeDue} title=${due ? `试了 ${due.day} 天，结果怎样？` : ''} titleId="due-title" class="is-narrow">
       ${due ? html`<${DueForm} key=${due.id} due=${due} />` : null}

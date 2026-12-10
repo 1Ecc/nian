@@ -1,6 +1,6 @@
 import { visibleItems, visibleShifts } from './visibility.js';
 import { followWaitView, isWork, ledgerView, trialView } from './follow-views.js';
-import { daysBetween } from './util.js';
+import { dayOf, daysBetween, shiftDay } from './util.js';
 
 const byDate = (a, b) => a.date.localeCompare(b.date);
 const mark = (date, title) => ({ date, title });
@@ -101,7 +101,35 @@ export function trialSlots(db, profile, openTrials) {
   };
 }
 
-export function buildFollow(db, { day, profile, trialRows, waitRows, drops }) {
+/** 周历要翻回去看的：最近 12 周里已经结算（成了 / 停掉）的试做，按开始日排。 */
+function trialHistory(trialRows, day, tz) {
+  const from = shiftDay(day, -84);
+  return trialRows
+    .filter((t) => (t.result === 'go' || t.result === 'stop') && t.result_at)
+    .map((t) => {
+      const ended = dayOf(new Date(t.result_at), tz);
+      return { id: t.id, title: t.title, startDay: t.start_day, endDay: ended > day ? day : ended, result: t.result };
+    })
+    .filter((t) => t.endDay >= from)
+    .sort((a, b) => a.startDay.localeCompare(b.startDay));
+}
+
+/** 印谱：最近 35 天每天拍了哪几块板（按拍板当天算），没拍的天不出现。 */
+function decisionSeals(db, day, tz) {
+  const from = shiftDay(day, -34);
+  const byDay = new Map();
+  for (const row of db.all('SELECT verdict, decided_at FROM decisions WHERE user_id = $user ORDER BY decided_at')) {
+    // 拍板时间取的是真实时钟；晚于「今天」（测试或时钟漂移）就算在今天
+    const at = dayOf(new Date(row.decided_at), tz);
+    const d = at > day ? day : at;
+    if (d < from) continue;
+    if (!byDay.has(d)) byDay.set(d, []);
+    byDay.get(d).push(row.verdict);
+  }
+  return [...byDay].map(([d, verdicts]) => ({ day: d, verdicts }));
+}
+
+export function buildFollow(db, { day, tz, profile, trialRows, waitRows, drops }) {
   const openTrials = trialRows.filter((t) => t.result === null);
   const trials = openTrials.map((t) => trialView(t, day));
   const entries = db.all(`SELECT l.*, c.body AS card_body FROM ledger l LEFT JOIN cards c
@@ -117,6 +145,8 @@ export function buildFollow(db, { day, profile, trialRows, waitRows, drops }) {
   return {
     slots: trialSlots(db, profile, openTrials),
     trials,
+    history: trialHistory(trialRows, day, tz),
+    seals: decisionSeals(db, day, tz),
     waits: waitRows.map((w) => followWaitView(w, day)),
     drops,
     stats: {

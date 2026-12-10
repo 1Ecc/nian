@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>跟进页 · 三版效果图</title>
+<style>
+* { box-sizing: border-box; margin: 0; }
+body { font-family: -apple-system, "PingFang SC", sans-serif; background: #EDEBE6; color: #18171A; padding: 40px 32px 80px; -webkit-font-smoothing: antialiased; }
+h1 { font-family: "Songti SC", serif; font-size: 30px; }
+.sub { margin-top: 8px; color: #6E6C66; font-size: 14px; line-height: 1.7; max-width: 860px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 30px; }
+.item { display: grid; gap: 12px; align-content: start; }
+.frame { position: relative; display: block; aspect-ratio: 1280 / 900; border-radius: 16px; overflow: hidden; background: #fff; box-shadow: 0 20px 50px -30px rgba(0, 0, 0, .4); transition: transform .3s cubic-bezier(.22, 1, .36, 1); }
+.frame:hover { transform: translateY(-4px); }
+.frame iframe { position: absolute; left: 0; top: 0; width: 1280px; height: 900px; border: 0; transform-origin: 0 0; pointer-events: none; }
+.item h2 { font-size: 17px; display: flex; gap: 10px; align-items: baseline; }
+.item h2 b { font-family: "SF Mono", monospace; color: #B8862D; }
+.item p { font-size: 13.5px; color: #55534D; line-height: 1.75; }
+.links { display: flex; gap: 14px; font-size: 13px; }
+.links a { color: #18171A; }
+@media (max-width: 1100px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>跟进页 · 三版效果图</h1>
+<p class="sub">三版都沿用今日卡定下的纸墨活页：宋体标题、「英文小字 + 中文」标签、朱印。数据用的是你账号里现在这几件事（补了一件到期、一个有动静的念头和两件作品，方便看效果）。每版都能真点：勾步骤、回车记一笔、拍「成了 / 再试几天 / 停掉」、叫醒念头、种念头、捡回来。右下角黑条随时切换 A / B / C。</p>
+<div class="grid">
+  <div class="item">
+    <a class="frame" href="a.html"><iframe src="a.html" title="A" loading="lazy"></iframe></a>
+    <h2><b>A</b>手帐周历</h2>
+    <p>保留「在试 / 在等 / 战绩」三个页签。在试顶部是能前后翻周的周历：跨周的事用虚线边接上，不重叠的事共用一行，过往周能看到当时收尾的成/止；点日期或横条就是筛选。下面每件事一张带活页孔的纸，分「进展 / 当初为什么 / 开工指令」三面，今日卡上的信息都还在；勾步骤、记一笔只动那一页。在等是夹在书页里的便签，带「扫过」邮戳。战绩是印谱 + 藏书票 + 离点亮最近的勋章。</p>
+    <div class="links"><a href="a.html">在试</a><a href="a.html#wait">在等</a><a href="a.html#rec">战绩</a></div>
+  </div>
+  <div class="item">
+    <a class="frame" href="b.html"><iframe src="b.html" title="B" loading="lazy"></iframe></a>
+    <h2><b>B</b>一页到底</h2>
+    <p>去掉页签，按急不急从上往下排：等你（到期验收、念头有动静）→ 在跑（一件一行，点开是整张卡）→ 在盯（条件圆点、小念扫描记录）→ 攒下（一行摘要，全部战绩从右侧抽屉看）。顶部段落导航跟着滚动。</p>
+    <div class="links"><a href="b.html">打开</a><a href="b.html#s-watch">在盯</a><a href="b.html#s-kept">攒下</a></div>
+  </div>
+  <div class="item">
+    <a class="frame" href="c.html"><iframe src="c.html" title="C" loading="lazy"></iframe></a>
+    <h2><b>C</b>主从工作台</h2>
+    <p>左边清单（在试 / 在等 / 战绩），右边一张大卡，就是今日卡的延续：进展 / 当初为什么 / 开工指令三面，不再弹窗。键盘 ↑ ↓ 切换、1 2 3 换面。手机上是清单，点一条推入全屏卡。</p>
+    <div class="links"><a href="c.html">打开</a></div>
+  </div>
+</div>
+<script>
+  const fit = () => document.querySelectorAll('.frame').forEach((f) => { f.querySelector('iframe').style.transform = `scale(${f.clientWidth / 1280})`; });
+  addEventListener('resize', fit); fit();
+</script>
+</body>
+</html>

@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>跟进效果图 B · 一页到底</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+.page { max-width: 820px; margin: 0 auto; padding: 44px 32px 140px; }
+.head { display: grid; gap: 8px; animation: rise .6s var(--ease) both; }
+.eyebrow { font-size: 12.5px; color: var(--ink-3); letter-spacing: .04em; }
+.lead { font: 700 30px/1.35 var(--serif); letter-spacing: -.01em; }
+.lead em { font-style: italic; color: var(--seal-try); font-size: 1.15em; padding: 0 .04em; }
+.lead em.g { color: var(--gold); }
+.lead em.b { color: var(--seal-wait); }
+.sub { font-size: 14px; color: var(--ink-2); }
+
+/* 吸顶的段落导航 */
+.jump {
+  position: sticky; top: 0; z-index: 10; margin: 22px -12px 6px; padding: 10px 12px;
+  display: flex; gap: 4px; background: rgba(246, 244, 239, .86); backdrop-filter: blur(10px);
+}
+.jump a { position: relative; display: inline-flex; align-items: baseline; white-space: nowrap; padding: 7px 13px; border-radius: 999px; text-decoration: none; font-size: 13.5px; color: var(--ink-2); transition: background .2s, color .2s; }
+.jump a b { margin-left: 5px; font: 600 11.5px var(--mono); color: var(--ink-3); }
+.jump a.is-need b { color: var(--seal-try); }
+.jump a:hover { background: var(--paper); }
+.jump a.on { background: var(--ink); color: var(--paper); }
+.jump a.on b { color: rgba(255, 255, 255, .65); }
+
+.sec { padding-top: 26px; scroll-margin-top: 56px; }
+.sec-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line-2); }
+.sec-h h2 { font: 700 19px var(--serif); display: flex; align-items: baseline; gap: 2px; }
+.sec-h h2 .en { font-size: 11px; }
+.sec-h .k { display: flex; align-items: center; gap: 8px; }
+
+/* ---------- 等你：今天必须你动手的 ---------- */
+.needs { display: grid; gap: 14px; margin-top: 16px; }
+.need {
+  position: relative; padding: 18px 22px 16px 26px; border-radius: 16px; background: var(--paper); border: 1px solid var(--line);
+  box-shadow: var(--shadow); display: grid; gap: 10px; overflow: hidden; animation: rise .5s var(--ease) both;
+  transition: opacity .5s var(--ease), transform .5s var(--ease), max-height .6s var(--ease), padding .6s var(--ease), margin .6s;
+  max-height: 400px;
+}
+.need::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--seal-try); }
+.need.is-hot::before { background: var(--gold); }
+.need.is-gone { opacity: 0; transform: translateX(30px); max-height: 0; padding-top: 0; padding-bottom: 0; margin-bottom: -14px; }
+.need-top { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--ink-3); }
+.need-top .tag { color: var(--seal-try); font-weight: 600; }
+.need.is-hot .need-top .tag { color: var(--gold-2); }
+.need h3 { font: 700 20px/1.4 var(--serif); padding-right: 60px; }
+.need p { font-size: 13.5px; line-height: 1.7; color: var(--ink-2); }
+.need p strong { color: var(--ink); font-weight: 600; }
+.need-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.need-foot .sp { flex: 1; }
+.need .seal { position: absolute; top: 16px; right: 20px; }
+.calm { margin-top: 16px; padding: 22px; border-radius: 16px; border: 1px dashed var(--line-2); text-align: center; color: var(--ink-3); font-size: 14px; animation: rise .5s var(--ease) both; }
+.calm strong { display: block; font: 700 17px var(--serif); color: var(--ink); margin-bottom: 4px; }
+
+/* ---------- 在跑：一件一行，点开是整张卡 ---------- */
+.energy { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--ink-2); }
+.stack { display: flex; width: 150px; height: 8px; border-radius: 4px; background: var(--paper-3); overflow: hidden; gap: 2px; }
+.stack i { height: 100%; background: var(--gold); opacity: var(--o, 1); }
+.rows { margin-top: 4px; }
+.row { border-bottom: 1px solid var(--line); transition: background .25s; }
+.row.is-open { background: var(--paper); border-radius: 16px; border-color: transparent; box-shadow: var(--shadow-lift); margin: 10px -16px; }
+.row-h { display: grid; grid-template-columns: 118px 1fr 58px 24px; gap: 16px; align-items: center; padding: 16px 0; cursor: pointer; }
+.row.is-open .row-h { padding: 18px 16px 10px; }
+.row-days { display: grid; gap: 5px; font-size: 11.5px; color: var(--ink-3); }
+.row-days .days i { width: 11px; height: 14px; }
+.row-t strong { display: block; font: 700 16.5px/1.45 var(--serif); }
+.row-t .goal { font-size: 12px; color: var(--ink-3); }
+.row-next { margin-top: 6px; font-size: 13px; }
+.row-next .chk { grid-template-columns: 18px 1fr; gap: 8px; }
+.row-next .chk .box { width: 16px; height: 16px; border-radius: 5px; }
+.ring { width: 46px; height: 46px; position: relative; display: grid; place-items: center; }
+.ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 3; }
+.ring .bg { stroke: var(--paper-3); }
+.ring .fg { stroke: var(--gold); stroke-linecap: round; transition: stroke-dashoffset .6s var(--ease); }
+.ring span { font: 600 11.5px var(--mono); color: var(--ink-2); }
+.chev { width: 20px; height: 20px; color: var(--ink-3); transition: transform .35s var(--ease); }
+.row.is-open .chev { transform: rotate(90deg); }
+.row-body { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .45s var(--ease); }
+.row.is-open .row-body { grid-template-rows: 1fr; }
+.row-body > div { overflow: hidden; }
+.row-in { padding: 4px 16px 0 150px; display: grid; gap: 16px; }
+.row-in .steps { display: grid; gap: 8px; font-size: 14px; }
+.rules { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+.rules div { padding: 12px 16px 0 0; font-size: 13px; line-height: 1.7; color: var(--ink-2); display: grid; gap: 3px; align-content: start; }
+.rules div + div { padding-left: 16px; border-left: 1px solid var(--line); }
+.rules .pass .k, .rules .pass .en { color: var(--live); }
+.rules .stop .k, .rules .stop .en { color: var(--seal-try); }
+.row-foot { margin: 0 -16px 0 -150px; padding: 12px 16px 14px 150px; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: center; background: linear-gradient(180deg, var(--paper-2), var(--paper)); border-radius: 0 0 16px 16px; }
+.row-foot .sp { flex: 1; }
+
+/* ---------- 在盯 ---------- */
+.wrow { display: grid; grid-template-columns: 1fr auto 20px; gap: 16px; align-items: center; padding: 15px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.wrow strong { font: 700 16px/1.45 var(--serif); }
+.wrow p { font-size: 13px; color: var(--ink-2); margin-top: 3px; }
+.wrow .meta { display: grid; justify-items: end; gap: 5px; font-size: 12px; color: var(--ink-3); }
+.wrow.is-drop strong { font-family: var(--sans); font-size: 14.5px; font-weight: 600; }
+.wrow.is-drop { cursor: default; }
+.wrow .chev { transition: transform .35s var(--ease); }
+.wbody { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .45s var(--ease); }
+.wbody.is-open { grid-template-rows: 1fr; }
+.wbody > div { overflow: hidden; }
+.win { padding: 4px 0 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.conds { display: grid; gap: 6px; font-size: 13px; }
+.conds li { display: grid; grid-template-columns: 14px 1fr; gap: 8px; color: var(--ink-2); line-height: 1.55; }
+.conds li::before { content: ''; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; border: 1.5px solid var(--seal-wait); }
+.conds li.ok { color: var(--ink-3); }
+.conds li.ok::before { background: var(--seal-wait); }
+.scans { display: grid; gap: 0; font-size: 12.5px; color: var(--ink-2); }
+.scans li { position: relative; padding: 0 0 10px 18px; }
+.scans li::before { content: ''; position: absolute; left: 3px; top: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--paper-3); border: 1.5px solid var(--seal-wait); }
+.scans li::after { content: ''; position: absolute; left: 6.5px; top: 15px; bottom: 0; width: 1px; background: var(--line-2); }
+.scans li:last-child::after { display: none; }
+.scans time { display: block; font: 500 11px var(--mono); color: var(--ink-3); }
+.mini-h { font-size: 11.5px; color: var(--ink-3); margin-bottom: 8px; }
+.add-row { display: flex; align-items: center; gap: 8px; padding: 14px 0; font-size: 14px; color: var(--ink-2); }
+.add-row:hover { color: var(--gold-2); }
+.add-row svg { width: 16px; height: 16px; }
+.wish-form { display: grid; gap: 8px; padding: 12px 0 18px; animation: rise .35s var(--ease) both; }
+.wish-form input { height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--paper); font-size: 14px; outline: none; }
+.wish-form input:focus { border-color: var(--gold); }
+
+/* ---------- 攒下 ---------- */
+.kept { margin-top: 18px; display: grid; grid-template-columns: auto 1fr; gap: 10px 30px; align-items: center; }
+.kept-big { font: 700 52px/1 var(--serif); }
+.kept-big small { font-size: 15px; color: var(--ink-3); font-weight: 400; margin-left: 4px; }
+.kept-stats { display: flex; gap: 22px; flex-wrap: wrap; font-size: 13px; color: var(--ink-3); }
+.kept-stats b { display: block; font: 700 17px var(--serif); color: var(--ink); }
+.strip { grid-column: 1 / -1; display: flex; gap: 6px; overflow-x: auto; padding: 14px 2px 6px; scrollbar-width: none; }
+.strip .mini-seal { animation: fadeIn .4s var(--ease) both; }
+.next-badge { grid-column: 1 / -1; display: grid; grid-template-columns: 38px 1fr auto; gap: 14px; align-items: center; padding: 14px 16px; border-radius: 14px; background: var(--paper); border: 1px solid var(--line); }
+.next-badge .ic { width: 38px; height: 38px; padding: 8px; border-radius: 50%; border: 1.5px dashed var(--gold); color: var(--gold-2); }
+.next-badge strong { font: 700 14.5px var(--serif); }
+.next-badge p { font-size: 12.5px; color: var(--ink-3); margin-top: 2px; }
+.pbar { width: 110px; height: 5px; border-radius: 3px; background: var(--paper-3); overflow: hidden; }
+.pbar i { display: block; height: 100%; background: var(--gold); }
+.kept-foot { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 6px; }
+.works-mini { display: flex; gap: 8px; }
+.works-mini span { width: 40px; height: 40px; padding: 9px; border-radius: 10px; background: var(--gold-soft); color: var(--gold-2); }
+
+/* ---------- 全部战绩：侧边抽屉 / 底部抽屉 ---------- */
+.scrim { position: fixed; inset: 0; z-index: 60; background: rgba(26, 25, 22, .28); opacity: 0; pointer-events: none; transition: opacity .3s; }
+.scrim.on { opacity: 1; pointer-events: auto; }
+.drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; width: min(520px, 100vw); background: var(--bg);
+  box-shadow: -30px 0 60px -30px rgba(0, 0, 0, .35); transform: translateX(100%); transition: transform .45s var(--ease);
+  display: flex; flex-direction: column;
+}
+.drawer.on { transform: none; }
+.dr-h { display: flex; justify-content: space-between; align-items: center; padding: 20px 24px 0; }
+.dr-h h3 { font: 700 20px var(--serif); }
+.dr-x { width: 34px; height: 34px; border-radius: 50%; font-size: 20px; color: var(--ink-3); }
+.dr-x:hover { background: var(--paper-2); color: var(--ink); }
+.dr-tabs { display: flex; gap: 20px; padding: 0 24px; margin-top: 14px; border-bottom: 1px solid var(--line); }
+.dr-tabs button { padding: 10px 0; font-size: 14px; color: var(--ink-3); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.dr-tabs button.on { color: var(--ink); font-weight: 600; border-color: var(--gold); }
+.dr-body { flex: 1; overflow: auto; padding: 16px 24px 40px; }
+.hist li { display: grid; grid-template-columns: 24px 1fr auto; gap: 12px; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.hist strong { font-size: 14px; font-weight: 600; }
+.hist p { font-size: 12.5px; color: var(--ink-3); margin-top: 2px; }
+.hist time { font: 500 12px var(--mono); color: var(--ink-3); }
+.bgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.bdg { display: grid; justify-items: center; gap: 6px; padding: 14px 4px; border-radius: 14px; background: var(--paper); border: 1px solid var(--line); font-size: 12px; text-align: center; color: var(--ink-3); }
+.bdg .ic { width: 40px; height: 40px; padding: 9px; border-radius: 50%; border: 1.5px dashed var(--line-2); color: var(--ink-4); }
+.bdg.on { color: var(--ink); }
+.bdg.on .ic { border: 1.5px solid var(--gold); background: var(--gold-soft); color: var(--gold-2); }
+.bdg small { font-size: 10.5px; color: var(--ink-3); }
+.wgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.wk { padding: 16px; border-radius: 14px; background: var(--paper); border: 1px solid var(--line); display: grid; gap: 6px; }
+.wk .ic { width: 40px; height: 40px; color: var(--gold-2); }
+.wk strong { font: 700 15px var(--serif); }
+.wk span { font-size: 12px; color: var(--ink-3); }
+
+@media (max-width: 820px) {
+  .page { padding: 20px 16px 120px; }
+  .lead { font-size: 23px; }
+  .jump { top: 49px; margin: 16px -16px 0; padding: 8px 16px; overflow-x: auto; }
+  .jump a { white-space: nowrap; padding: 6px 11px; }
+  .sec-h { flex-wrap: wrap; }
+  .need { padding: 16px 16px 14px 20px; }
+  .need h3 { font-size: 18px; padding-right: 44px; }
+  .need-top { flex-wrap: wrap; padding-right: 46px; }
+  .need .seal { --s: 40px !important; top: 14px; right: 14px; }
+  .need-foot .btn { flex: 1; padding: 0 6px; }
+  .need-foot .sp { display: none; }
+  .row-h { grid-template-columns: 1fr 46px 18px; gap: 12px; }
+  .row-days { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; gap: 8px; }
+  .row-in { padding: 4px 16px 0; }
+  .row-foot { margin: 0 -16px; padding: 12px 16px 14px; flex-wrap: wrap; }
+  .rules { grid-template-columns: 1fr; }
+  .rules div + div { padding-left: 0; border-left: 0; }
+  .win { grid-template-columns: 1fr; }
+  .kept { grid-template-columns: 1fr; }
+  .drawer { top: auto; height: 86vh; width: 100vw; border-radius: 22px 22px 0 0; transform: translateY(100%); }
+  .drawer.on { transform: none; }
+  .bgrid { grid-template-columns: repeat(3, 1fr); }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <main class="page">
+    <header class="head">
+      <p class="eyebrow">跟进 · 12 月 10 日 · 周四</p>
+      <h1 class="lead" id="lead"></h1>
+      <p class="sub">其余的，小念替你看着；从上往下，越往下越不急。</p>
+    </header>
+    <nav class="jump" id="jump" aria-label="跳到"></nav>
+    <section class="sec" id="s-need"></section>
+    <section class="sec" id="s-run"></section>
+    <section class="sec" id="s-watch"></section>
+    <section class="sec" id="s-kept"></section>
+  </main>
+</div>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="全部战绩"></aside>
+<script src="shared.js"></script>
+<script>
+(function () {
+  F.chrome('B');
+  const S = F.data();
+  const { esc, svg } = F;
+  const ui = { open: null, wopen: null, wishForm: false, dtab: 'rec', spy: 'need' };
+  const $ = (s) => document.querySelector(s);
+  const running = () => S.trials.filter((t) => !t.gone && !t.due);
+  const dueTrials = () => S.trials.filter((t) => !t.gone && t.due);
+  const hotWaits = () => S.waits.filter((w) => w.hot && !w.done);
+  const needCount = () => dueTrials().length + hotWaits().length;
+
+  function renderHead() {
+    const n = needCount();
+    $('#lead').innerHTML = `${n ? `今天有 <em>${n}</em> 件等你，` : '今天没有要你动手的，'}<em class="g">${running().length}</em> 件在跑，<em class="b">${S.waits.length + S.drops.length}</em> 件在盯`;
+    const items = [['need', '等你', n], ['run', '在跑', running().length], ['watch', '在盯', S.waits.length + S.drops.length], ['kept', '攒下', '']];
+    $('#jump').innerHTML = items.map(([k, l, c]) => `<a href="#s-${k}" data-spy="${k}" class="${k === ui.spy ? 'on' : ''}${k === 'need' && n ? ' is-need' : ''}">${l}${c !== '' ? `<b>${c}</b>` : ''}</a>`).join('');
+  }
+
+  /* ---------- 等你 ---------- */
+  function renderNeed() {
+    const due = dueTrials();
+    const hot = hotWaits();
+    const body = due.map((t) => {
+      const p = F.progress(t);
+      return `<article class="need" id="need-${t.id}">
+        ${F.sealHtml('try', { size: 46 })}
+        <div class="need-top"><span class="tag">试满 ${t.total} 天，该验收了</span>${F.daysHtml(t)}<span>${esc(t.goal)}</span></div>
+        <h3>${esc(t.title)}</h3>
+        <p>做完 <strong>${p.done} / ${p.total}</strong> 步，记了 <strong>${t.notes.length}</strong> 笔。最近一笔：「${esc(t.notes[0]?.t || '—')}」</p>
+        <p><em class="en" style="color:var(--live)">Pass</em>当初说好：${esc(t.pass)}</p>
+        <div class="need-foot"><span class="k">对照一下，这件事——</span><span class="sp"></span>
+          <button class="btn gold" data-settle="${t.id}:win">成了</button><button class="btn" data-settle="${t.id}:more">再试几天</button><button class="btn" data-settle="${t.id}:stop">停掉</button></div>
+      </article>`;
+    }).join('') + hot.map((w) => `<article class="need is-hot" id="need-${w.id}">
+        <div class="need-top"><span class="tag">在等的念头有动静了</span><span>${esc(w.hot.at)} 扫到</span></div>
+        <h3>${esc(w.title)}</h3>
+        <p>你一直在等「<strong>${esc(w.missing[0])}</strong>」。${esc(w.hot.t)}。</p>
+        <div class="need-foot"><span class="k">已等 ${w.since} 天 · 其余 ${w.ready.length} 个条件早就齐了</span><span class="sp"></span>
+          <button class="btn gold" data-wake="${w.id}">叫醒回今日</button><button class="btn" data-snooze="${w.id}">还不够，接着等</button></div>
+      </article>`).join('');
+    $('#s-need').innerHTML = `
+      <div class="sec-h"><h2><em class="en">Needs you</em>等你</h2><span class="k">今天要你拍板的</span></div>
+      ${body ? `<div class="needs">${body}</div>` : '<div class="calm"><strong>都处理完了</strong>今天没有要你动手的，下面的事按节奏在走。</div>'}`;
+  }
+
+  /* ---------- 在跑 ---------- */
+  const ring = (p) => {
+    const c = 2 * Math.PI * 20;
+    return `<span class="ring"><svg viewBox="0 0 46 46"><circle class="bg" cx="23" cy="23" r="20"/><circle class="fg" cx="23" cy="23" r="20" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - p.done / p.total)}"/></svg><span>${p.done}/${p.total}</span></span>`;
+  };
+  function rowHtml(t) {
+    const p = F.progress(t);
+    const open = ui.open === t.id;
+    return `<div class="row${open ? ' is-open' : ''}" id="row-${t.id}">
+      <div class="row-h" data-toggle="${t.id}">
+        <div class="row-days">${F.daysHtml(t)}<span>第 ${t.day} / ${t.total} 天 · ${F.daysText(t)}</span></div>
+        <div class="row-t"><span class="goal">${esc(t.goal)}</span><strong>${esc(t.title)}</strong>
+          ${!open && p.next >= 0 ? `<div class="row-next" data-stop>${F.stepsHtml(t, { only: [p.next] })}</div>` : ''}
+          ${!open && p.next < 0 ? '<div class="row-next" style="color:var(--gold-2);font-weight:600">步骤都做完了，可以说「成了」</div>' : ''}</div>
+        ${ring(p)}
+        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${F.ICON.chev}</svg>
+      </div>
+      <div class="row-body"><div>
+        <div class="row-in">
+          <div class="steps">${F.stepsHtml(t)}</div>
+          <div class="rules"><div class="pass"><span class="k"><em class="en">Pass</em>算成立</span>${esc(t.pass)}</div><div class="stop"><span class="k"><em class="en">Stop</em>止损线</span>${esc(t.stop)}</div></div>
+          <div style="display:grid;gap:8px">${t.notes.length ? `<ul class="log">${F.logHtml(t.notes)}</ul>` : ''}<input class="note-in" data-note="${t.id}" placeholder="记一句进展或卡点，回车记下"></div>
+        </div>
+        <div class="row-foot" style="margin-top:16px"><button class="btn ghost sm" data-launch>${svg('rocket')}开工指令</button><span class="sp"></span><button class="btn sm" data-settle="${t.id}:stop">停掉</button><button class="btn sm ${p.next < 0 ? 'gold' : ''}" data-settle="${t.id}:win">成了</button></div>
+      </div></div>
+    </div>`;
+  }
+  function renderRun() {
+    const r = running();
+    const used = r.reduce((n, t) => n + t.hours, 0);
+    $('#s-run').innerHTML = `
+      <div class="sec-h"><h2><em class="en">Running</em>在跑</h2>
+        <span class="energy">这周 <b class="num">${used}h</b> / ${F.BUDGET}h <span class="stack">${r.map((t, i) => `<i title="${esc(t.title)} · ${t.hours}h" style="width:${t.hours / F.BUDGET * 100}%;--o:${1 - i * 0.25}"></i>`).join('')}</span></span></div>
+      <div class="rows">${r.map(rowHtml).join('')}</div>`;
+  }
+
+  /* ---------- 在盯 ---------- */
+  function renderWatch() {
+    const waits = S.waits.filter((w) => !w.done);
+    $('#s-watch').innerHTML = `
+      <div class="sec-h"><h2><em class="en">Watching</em>在盯</h2><span class="k"><span class="radar"></span>小念今天 06:00 扫过一轮 · 332 条</span></div>
+      ${waits.map((w) => `
+        <div class="wrow" data-wtoggle="${w.id}">
+          <div><strong>${esc(w.title)}</strong><p>还差：${esc(w.missing.join('、'))}</p></div>
+          <div class="meta">${F.condDots(w)}<span>${w.kind === 'wish' ? '我种下的' : '小念在盯'} · 等了 ${w.since} 天</span></div>
+          <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="${ui.wopen === w.id ? 'transform:rotate(90deg)' : ''}">${F.ICON.chev}</svg>
+        </div>
+        <div class="wbody${ui.wopen === w.id ? ' is-open' : ''}"><div><div class="win">
+          <div><p class="mini-h">条件</p><ul class="conds">${w.missing.map((m) => `<li>还差：${esc(m)}</li>`).join('')}${w.ready.map((m) => `<li class="ok">${esc(m)}</li>`).join('')}</ul>
+            <div style="display:flex;gap:8px;margin-top:14px"><button class="btn sm" data-addcond>+ 加个条件</button><button class="btn ghost sm" data-letgo="${w.id}">放掉不养了</button></div></div>
+          <div><p class="mini-h">小念最近扫的</p><ul class="scans">${w.scans.map((s) => `<li><time>${s.at}</time>${esc(s.t)}</li>`).join('')}</ul></div>
+        </div></div></div>`).join('')}
+      ${S.drops.map((d) => `<div class="wrow is-drop"><div><strong>${esc(d.text)}</strong><p>${esc(d.status)}</p></div><div class="meta"><span>随手丢的 · ${esc(d.at)}</span></div><span></span></div>`).join('')}
+      ${ui.wishForm
+        ? '<div class="wish-form"><input id="wish-t" placeholder="想做的事，比如：给爸妈做个语音记账小程序"><input id="wish-m" placeholder="还差什么？比如：方言识别够准"><div style="display:flex;gap:8px"><button class="btn gold sm" data-wishok>种下</button><button class="btn ghost sm" data-wishno>算了</button></div></div>'
+        : `<button class="add-row" data-wish>${svg('plus')}种一个念头：写下想做的事和还差什么，小念每天替你盯</button>`}`;
+  }
+
+  /* ---------- 攒下 ---------- */
+  function renderKept() {
+    const flat = F.SEAL_DAYS.flatMap((s, i) => [...s].map((c) => ({ c, md: F.SEAL_DATES[i].md }))).slice(-24);
+    const next = S.badges.filter((b) => !b.on && b.prog).sort((a, b) => b.prog[0] / b.prog[1] - a.prog[0] / a.prog[1])[0];
+    $('#s-kept').innerHTML = `
+      <div class="sec-h"><h2><em class="en">Kept</em>攒下</h2><span class="k">一路走来的</span></div>
+      <div class="kept">
+        <div class="kept-big num">${F.STATS.works}<small>件作品</small></div>
+        <div class="kept-stats"><span><b class="num">${F.STATS.decided}</b>认真拍板</span><span><b class="num">${F.STATS.filtered.toLocaleString('en-US')}</b>替你过滤</span><span><b class="num">约 ${F.STATS.saved}h</b>避坑省下</span></div>
+        <div class="strip" aria-label="最近 24 次拍板">${flat.map((x, i) => `<span class="mini-seal v-${{ t: 'try', w: 'wait', p: 'pass' }[x.c]}" title="${x.md}" style="animation-delay:${i * 25}ms">${{ t: '试', w: '等', p: '放' }[x.c]}</span>`).join('')}</div>
+        <div class="next-badge"><span class="ic">${svg(next.id)}</span><div><strong>下一枚「${next.name}」</strong><p>${next.how} · 还差 ${next.prog[1] - next.prog[0]}</p></div><span class="pbar"><i style="width:${next.prog[0] / next.prog[1] * 100}%"></i></span></div>
+        <div class="kept-foot"><div class="works-mini">${S.works.map((w) => `<span title="${esc(w.title)}"><svg class="svg-ico" viewBox="0 0 24 24">${w.svg}</svg></span>`).join('')}</div><button class="btn" data-drawer>看全部战绩 ›</button></div>
+      </div>`;
+  }
+
+  /* ---------- 抽屉 ---------- */
+  function renderDrawer() {
+    const sealOf = { win: 'win', stop: 'try', pass: 'pass', reopen: 'wait' };
+    const charOf = { win: '成', stop: '止', pass: '放', reopen: '捡' };
+    const tabs = [['rec', `过往 ${S.records.length}`], ['badge', `勋章 ${S.badges.filter((b) => b.on).length}/14`], ['work', `作品 ${S.works.length}`]];
+    let body = '';
+    if (ui.dtab === 'rec') body = `<ul class="hist">${S.records.map((r) => `<li><span class="mini-seal v-${sealOf[r.kind]}">${charOf[r.kind]}</span><div><strong>${esc(r.title)}</strong><p>${esc(r.detail)}</p></div>${r.kind === 'reopen' ? `<button class="btn gold sm" data-reopen="${r.id}">捡回来</button>` : `<time>${r.date}</time>`}</li>`).join('')}</ul>`;
+    if (ui.dtab === 'badge') body = `<div class="bgrid">${S.badges.map((b) => `<div class="bdg${b.on ? ' on' : ''}"><span class="ic">${svg(b.id)}</span>${b.name}<small>${b.on ? `${b.date} 点亮` : b.prog ? `${b.prog[0]} / ${b.prog[1]}` : '未点亮'}</small></div>`).join('')}</div>`;
+    if (ui.dtab === 'work') body = `<div class="wgrid">${S.works.map((w) => `<div class="wk"><span class="ic"><svg class="svg-ico" viewBox="0 0 24 24">${w.svg}</svg></span><span>No.${String(w.no).padStart(2, '0')} · ${w.date}</span><strong>${esc(w.title)}</strong><span>${esc(w.impact)}</span></div>`).join('')}</div>`;
+    $('#drawer').innerHTML = `<div class="dr-h"><h3>全部战绩</h3><button class="dr-x" data-close aria-label="关闭">×</button></div>
+      <div class="dr-tabs">${tabs.map(([k, l]) => `<button class="${ui.dtab === k ? 'on' : ''}" data-dtab="${k}">${l}</button>`).join('')}</div>
+      <div class="dr-body">${body}</div>`;
+  }
+  const drawer = (on) => { $('#drawer').classList.toggle('on', on); $('#scrim').classList.toggle('on', on); if (on) renderDrawer(); };
+
+  function renderAll() { renderHead(); renderNeed(); renderRun(); renderWatch(); renderKept(); }
+
+  /* ---------- 交互 ---------- */
+  F.bindTrialInputs(document.body, S.trials, (t, why) => {
+    renderHead(); renderRun();
+    if (why === 'note') document.querySelector(`[data-note="${t.id}"]`)?.focus();
+  });
+
+  function leave(id, then) {
+    const el = $(`#need-${id}`);
+    el.classList.add('is-gone');
+    setTimeout(then, 600);
+  }
+
+  document.body.addEventListener('click', (e) => {
+    if (e.target.closest('[data-stop]')) { e.stopPropagation(); return; }
+    const el = e.target.closest('[data-toggle],[data-wtoggle],[data-settle],[data-wake],[data-snooze],[data-launch],[data-wish],[data-wishok],[data-wishno],[data-letgo],[data-addcond],[data-drawer],[data-close],[data-dtab],[data-reopen],#scrim,[data-spy]');
+    if (!el) return;
+    const d = el.dataset;
+    if (d.spy) return;
+    if (d.toggle) { ui.open = ui.open === d.toggle ? null : d.toggle; renderRun(); }
+    else if (d.wtoggle) { ui.wopen = ui.wopen === d.wtoggle ? null : d.wtoggle; renderWatch(); }
+    else if (d.settle) {
+      const [id, r] = d.settle.split(':');
+      const t = S.trials.find((x) => x.id === id);
+      if (r === 'more') { leave(id, () => { t.due = false; t.total += 3; F.toast('好，再给它 3 天，12-13 再来问你'); renderAll(); }); return; }
+      const box = $(`#need-${id}`) || $(`#row-${id}`);
+      const seal = box.querySelector('.seal');
+      if (seal) { seal.className = `seal v-${r === 'win' ? 'win' : 'pass'} is-in`; seal.textContent = r === 'win' ? '成' : '止'; }
+      setTimeout(() => {
+        const finish = () => {
+          t.gone = true;
+          S.records.unshift({ id: `r-${id}`, kind: r === 'win' ? 'win' : 'stop', title: t.title, date: '12-10', detail: r === 'win' ? '刚做成，记进战绩' : '按止损线停掉' });
+          if (r === 'win') { S.works.push({ no: S.works.length + 1, title: t.title.slice(0, 8), impact: '刚做成', date: '12-10', svg: F.BADGE_SVG.wild }); F.STATS.works += 1; }
+          F.toast(r === 'win' ? '做成了！已记进「攒下」' : '停得好，已记进「攒下」');
+          renderAll();
+        };
+        if ($(`#need-${id}`)) leave(id, finish); else finish();
+      }, seal ? 650 : 0);
+    } else if (d.wake) { leave(d.wake, () => { S.waits.find((w) => w.id === d.wake).done = true; F.toast('已叫醒，明天的今日卡里会有它'); renderAll(); }); }
+    else if (d.snooze) { leave(d.snooze, () => { S.waits.find((w) => w.id === d.snooze).hot = null; F.toast('好，接着替你等'); renderAll(); }); }
+    else if (d.launch !== undefined) F.toast('（效果图）这里打开开工指令：复制 / 下载 xxx.md');
+    else if (d.wish !== undefined) { ui.wishForm = true; renderWatch(); $('#wish-t').focus(); }
+    else if (d.wishno !== undefined) { ui.wishForm = false; renderWatch(); }
+    else if (d.wishok !== undefined) {
+      const t = $('#wish-t').value.trim();
+      if (!t) { F.toast('先写下想做的事'); return; }
+      S.waits.push({ id: `w${Date.now()}`, kind: 'wish', title: t, since: 0, ready: [], missing: [$('#wish-m').value.trim() || '还没想好差什么'], scans: [{ at: '12-11 06:00', t: '明早开始盯' }] });
+      ui.wishForm = false; F.toast('种下了，明早 06:00 开始替你盯'); renderAll();
+    } else if (d.letgo) { S.waits = S.waits.filter((w) => w.id !== d.letgo); F.toast('放掉了，记进过往'); renderAll(); }
+    else if (d.addcond !== undefined) F.toast('（效果图）这里原地加一个条件');
+    else if (d.drawer !== undefined) drawer(true);
+    else if (d.close !== undefined || el.id === 'scrim') drawer(false);
+    else if (d.dtab) { ui.dtab = d.dtab; renderDrawer(); }
+    else if (d.reopen) {
+      const r = S.records.find((x) => x.id === d.reopen);
+      S.records = S.records.filter((x) => x !== r);
+      S.trials.push({ id: `t${Date.now()}`, no: 9, goal: '职业 · 知识管理', title: r.title, day: 1, total: 3, hours: 2, steps: [{ t: '装上开源方案，导入一周的网页片段。', done: false }, { t: '看图谱能不能连出 3 条你没想到的关联。', done: false }], pass: '一周内用它找回过一次旧资料', stop: '装不起来就停', notes: [] });
+      F.toast('捡回来了，放进「在跑」'); renderDrawer(); renderAll();
+    }
+  });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') drawer(false); });
+
+  // 段落导航跟着滚动
+  const io = new IntersectionObserver((es) => {
+    es.forEach((en) => { if (en.isIntersecting) { ui.spy = en.target.id.slice(2); document.querySelectorAll('#jump a').forEach((a) => a.classList.toggle('on', a.dataset.spy === ui.spy)); } });
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  ['need', 'run', 'watch', 'kept'].forEach((k) => io.observe($(`#s-${k}`)));
+
+  renderAll();
+}());
+</script>
+</body>
+</html>

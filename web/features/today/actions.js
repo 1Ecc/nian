@@ -31,8 +31,8 @@ export function goToSlide(index) {
 
 export const stepSlide = (delta) => goToSlide(cur().todayIndex + delta);
 
-/** 用户自己滑动卡组停下后，同步下标（不清印章动画以外的状态）。 */
-export function syncSlideFromScroll(index) {
+/** 用户自己拖动 / 横滑卡组停下后，同步下标（不清印章动画以外的状态）。 */
+export function settleSlide(index) {
   if (index === cur().todayIndex) return;
   clearAutoAdvance();
   set({ todayIndex: index, freshStampId: null });

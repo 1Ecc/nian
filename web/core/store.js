@@ -15,7 +15,7 @@ export function createEmptyServerState() {
     seenAt: null,
     finishedAt: null,
     today: { day: '', scannedCount: 0, qualifiedCount: 0, status: '', emptyNote: '', seenAt: null, finishedAt: null, cards: [], dueTrials: [], backlogCards: [] },
-    follow: { slots: { maxSlots: 1, usedSlots: 0, weeklyBudgetHours: 6, usedWeeklyHours: 0, remainingWeeklyHours: 6 }, trials: [], waits: [], drops: [], stats: { worksCount: 0, decidedCount: 0, filteredNoise: 0, savedHours: 0 }, achievements: [], works: [], records: [] },
+    follow: { slots: { maxSlots: 1, usedSlots: 0, weeklyBudgetHours: 6, usedWeeklyHours: 0, remainingWeeklyHours: 6 }, trials: [], history: [], seals: [], waits: [], drops: [], stats: { worksCount: 0, decidedCount: 0, filteredNoise: 0, savedHours: 0 }, achievements: [], works: [], records: [] },
     sources: [],
     signals: { funnel: { today: {}, week: {} }, shifts: 0, emerging: 0, sources: [], drops: [] },
     me: { dimensions: [], conditions: { invest: { hoursPerWeek: 6, budgetPerMonth: 300 }, have: [], wont: [], limits: [] }, pendingDiscoveries: [] },
@@ -87,13 +87,19 @@ export function createInitialState() {
     /** 跟进。弹窗状态也在这里，今日页可以直接唤起。 */
     follow: {
       followTab: 'trials',
+      /** 在试周历：看的是哪一周（那周一，YYYY-MM-DD；null = 本周）与点出来的筛选 { type: 'day', day } | { type: 'item', id } */
+      week: null,
+      calFilter: null,
+      /** 每件在试的事正看哪一面：{ [trialId]: 'prog' | 'why' | 'launch' } */
+      faces: {},
+      /** 按需读来的原卡与开工指令：{ [key]: { loading, data } }，key 形如 trial:id / wait:id */
+      snaps: {},
+      exports: {},
       waitFilter: 'all',
       waitQuery: '',
       recordFilter: 'all',
       recordQuery: '',
       recordOnlyReopen: false,
-      albumTab: 'badges',
-      albumPage: 0,
       /** 详情弹窗：{ kind: 'trial' | 'wait' | 'ledger', id, loading, data } */
       detail: null,
       /** 到期验收弹窗：试做 id */

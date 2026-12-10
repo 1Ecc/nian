@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>今日卡 · 三版效果图</title>
+<style>
+* { box-sizing: border-box; margin: 0; }
+body { font-family: -apple-system, "PingFang SC", sans-serif; background: #EDEBE6; color: #18171A; padding: 40px 32px 80px; -webkit-font-smoothing: antialiased; }
+h1 { font-family: "Songti SC", serif; font-size: 30px; }
+.sub { margin-top: 8px; color: #6E6C66; font-size: 14px; line-height: 1.7; max-width: 820px; }
+.grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; margin-top: 30px; }
+.item { display: grid; gap: 12px; text-decoration: none; color: inherit; }
+.frame { position: relative; aspect-ratio: 1280 / 900; border-radius: 16px; overflow: hidden; background: #fff; box-shadow: 0 20px 50px -30px rgba(0, 0, 0, .4); transition: transform .3s cubic-bezier(.22, 1, .36, 1); }
+.item:hover .frame { transform: translateY(-4px); }
+.frame iframe { position: absolute; left: 0; top: 0; width: 1280px; height: 900px; border: 0; transform-origin: 0 0; pointer-events: none; }
+.item h2 { font-size: 17px; display: flex; gap: 10px; align-items: baseline; }
+.item h2 b { font-family: "SF Mono", monospace; color: #B8862D; }
+.item p { font-size: 13.5px; color: #55534D; line-height: 1.7; }
+.links { display: flex; gap: 12px; font-size: 13px; }
+.links a { color: #18171A; }
+@media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>今日卡 · 三版效果图</h1>
+<p class="sub">三版共用同一套滑卡手感：鼠标 / 手指拖动跟手、松手按速度惯性翻页、到头会回弹；触控板横滑、← → 键、点旁边露出来的卡都能翻。区别在卡面气质、邻卡怎么露、扫描态和拍板的动效。每版左下角工具条可以切「扫描 → 出卡」「扫描态」「卡组」。</p>
+<div class="grid">
+  <div class="item">
+    <a class="frame" href="d.html"><iframe src="d.html" title="D" loading="lazy"></iframe></a>
+    <h2><b>D</b>纸墨活页 · 定稿候选</h2>
+    <p>按你的选择合成：卡面和邻卡露法都用 A（左右并排、盖纸色蒙版、朱红印章）；小标签换成 C 那种「COST 要投入 / PASS 怎么算成 / ADVICE 它的建议」的中英写法，怎么做、为什么、已拍板也是同一套。扫描态保留 A 的四步进度、大数字和信源清单，纸后面铺满 C 那样流动的信号标题：抓取时一条条闪过，归并后被划掉，挑选时有几条亮成金色。</p>
+    <div class="links"><a href="d.html">看卡组</a><a href="d.html#scan">看扫描 → 出卡</a><a href="d.html#hold">停在扫描态</a></div>
+  </div>
+  <div class="item">
+    <a class="frame" href="a.html"><iframe src="a.html" title="A" loading="lazy"></iframe></a>
+    <h2><b>A</b>纸墨活页</h2>
+    <p>延续现在的纸墨编辑感，做减法。邻卡并排在左右两侧，盖一层纸色蒙版。拍板时盖一枚朱红印章。扫描态是一张安静的进度纸：四步进度、大数字，再加一张逐行打勾的信源清单。</p>
+    <div class="links"><a href="a.html">看卡组</a><a href="a.html#scan">看扫描 → 出卡</a></div>
+  </div>
+  <div class="item">
+    <a class="frame" href="b.html"><iframe src="b.html" title="B" loading="lazy"></iframe></a>
+    <h2><b>B</b>景深卡廊</h2>
+    <p>现代、动效最多。邻卡带 3D 透视转角、景深模糊，当前卡跟着鼠标微微倾斜、有反光。顶部是故事条式的进度。拍板时弹出徽章并撒彩屑，支持 T / W / N 快捷键拍板。扫描态是一个雷达光环，信源被一个个吸进中心。</p>
+    <div class="links"><a href="b.html">看卡组</a><a href="b.html#scan">看扫描 → 出卡</a></div>
+  </div>
+  <div class="item">
+    <a class="frame" href="c.html"><iframe src="c.html" title="C" loading="lazy"></iframe></a>
+    <h2><b>C</b>夜墨叠卡</h2>
+    <p>最贴近「当前卡底下压着蒙版卡」的说法：邻卡就压在当前卡下面，左右各露一截。翻页时当前卡先甩出去，再沉到底下，下一张从底下升上来。卡面做成一张带撕口的「决定票」，拍板时盖金箔圆印。扫描态是大数字，背后有信号标题在流动。</p>
+    <div class="links"><a href="c.html">看卡组</a><a href="c.html#scan">看扫描 → 出卡</a></div>
+  </div>
+</div>
+<script>
+  const fit = () => document.querySelectorAll('.frame').forEach((f) => { f.querySelector('iframe').style.transform = `scale(${f.clientWidth / 1280})`; });
+  addEventListener('resize', fit); fit();
+</script>
+</body>
+</html>

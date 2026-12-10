@@ -10,6 +10,7 @@ import { openSettings } from '../settings/index.js';
 import { refreshState, runNow } from '../shared/run.js';
 import { consumeJump } from './actions.js';
 import { Deck, clampIndex } from './Deck.js';
+import { ScanStage } from './ScanStage.js';
 import {
   describeTodayHead, formatTodayDate, formatTodayShortDate, getTodayDeck,
 } from './model.js';
@@ -41,9 +42,9 @@ function TodayHead({ head, server }) {
   `;
 }
 
-function Banners({ head }) {
+function Banners({ head, scanning }) {
   return html`
-    ${head.isBusyRun ? html`
+    ${head.isBusyRun && !scanning ? html`
       <div class="state-banner" role="status">
         <span>小念正在扫描并整理今天的信号…</span>
         <${Button} size="sm" onClick=${refreshState}>刷新状态</${Button}>
@@ -120,14 +121,17 @@ function TodayDeckPage({ server }) {
   const flashId = useJumpFlash();
   const deck = getTodayDeck(server, { wildForceOpen: today.wildForceOpen });
   const head = describeTodayHead(server, { runningNow }, deck);
+  // 正在扫描、还没有卡：整块换成扫描进度纸，不再叠一条横幅加一张空卡。
+  const scanning = head.isBusyRun && !deck.slides.length;
+  let body = html`<${EmptyDeck} head=${head} server=${server} />`;
+  if (deck.slides.length) body = html`<${Deck} deck=${deck} index=${clampIndex(deck)} flashId=${flashId} />`;
+  else if (scanning) body = html`<${ScanStage} server=${server} />`;
   return html`
     <div class="today-page">
       <${TodayHead} head=${head} server=${server} />
-      <${Banners} head=${head} />
+      <${Banners} head=${head} scanning=${scanning} />
       <${DueLines} list=${getDueTrials(server)} />
-      ${deck.slides.length
-        ? html`<${Deck} deck=${deck} index=${clampIndex(deck)} flashId=${flashId} />`
-        : html`<${EmptyDeck} head=${head} server=${server} />`}
+      ${body}
     </div>
   `;
 }

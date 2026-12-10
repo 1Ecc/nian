@@ -4,8 +4,9 @@ import { formatAt } from '../../core/format.js';
 export function buildFollowRecords(state) {
   const records = state.follow?.records || [];
   return records.map((r) => {
-    const isStop = String(r.tag || '').includes('停');
-    const isWin = r.kind === 'try' && !isStop && (String(r.tag || '').includes('成') || r.outcome);
+    // 后端给的 kind 已经是 win / stop / pass；老数据里 kind 是 try，再按标签分
+    const isStop = r.kind === 'stop' || (r.kind === 'try' && String(r.tag || '').includes('停'));
+    const isWin = r.kind === 'win' || (r.kind === 'try' && !isStop && (String(r.tag || '').includes('成') || Boolean(r.outcome)));
     const kind = isWin ? 'win' : isStop ? 'stop' : 'pass';
     const statusLabel = isWin
       ? '成了'
@@ -89,9 +90,4 @@ export function trialProgress(trial) {
     due: overdue,
     daysText: overdue ? '到期了，该验收' : `还剩 ${left} 天`,
   };
-}
-
-/** 卡册每页几格：手机 6，桌面 12。 */
-export function pageSizeFor(compact) {
-  return compact ? 6 : 12;
 }

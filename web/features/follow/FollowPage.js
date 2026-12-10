@@ -3,11 +3,14 @@ import { slices } from '../../core/store.js';
 import { TabPanel, Tabs } from '../../ui/Tabs.js';
 import { GuestPreviewGuard } from '../auth/index.js';
 import { FOLLOW_TABS, setFollowTab } from './actions.js';
+import { WEEKDAYS, dateOf, mondayOf, monthOf } from './calendar.js';
+import { useSlidingInk } from './hooks.js';
 import { LedgerTab } from './LedgerTab.js';
 import { TrialsTab } from './TrialsTab.js';
 import { WaitsTab } from './WaitsTab.js';
 
 const PANES = { trials: TrialsTab, waits: WaitsTab, ledger: LedgerTab };
+const EN = { trials: 'TRYING', waits: 'WAITING', ledger: 'RECORD' };
 
 const FOLLOW_GUEST_MODAL = {
   eyebrow: '示例预览',
@@ -17,28 +20,46 @@ const FOLLOW_GUEST_MODAL = {
   prompt: '拍完板的事，登录后小念会替你盯 7 天、守条件、攒战绩',
 };
 
+function eyebrow(day) {
+  if (!day) return '';
+  const dow = Math.round((new Date(`${day}T00:00:00Z`) - new Date(`${mondayOf(day)}T00:00:00Z`)) / 864e5);
+  return `${monthOf(day)} 月 ${dateOf(day)} 日 · 周${WEEKDAYS[dow]}`;
+}
+
+function subline(due, hot) {
+  if (!due && !hot) return '手头的事都在按节奏走，今天没有要你拍板的。';
+  const parts = [due ? `${due} 件试满了该验收` : '', hot ? `${hot} 个在等的念头条件齐了` : ''].filter(Boolean);
+  return html`今天有 <strong class="tabular">${due + hot}</strong> 件要你看一眼：${parts.join('，')}。`;
+}
+
 export function FollowPage() {
   const { authenticated } = slices.session.value;
   const server = slices.server.value;
   const { followTab } = slices.follow.value;
+  const inkRef = useSlidingInk(followTab);
   const f = server.follow || {};
-  const active = (f.trials || []).filter((t) => !t.result).length;
+  const open = (f.trials || []).filter((t) => !t.result);
+  const due = open.filter((t) => t.due).length;
+  const hot = (f.waits || []).filter((w) => w.hit).length;
   const waiting = (f.waits || []).length + (f.drops || server.signals?.drops || []).length;
   const tabs = FOLLOW_TABS.map((t) => ({
     ...t,
-    label: t.id === 'trials' ? `在试 (${active})` : t.id === 'waits' ? `在等 (${waiting})` : t.label,
+    class: t.id === 'trials' && due ? 'fl-tab has-due' : 'fl-tab',
+    label: html`<em class="fl-en" aria-hidden="true">${EN[t.id]}</em>${t.label}${t.id === 'trials' ? html`<b class="tabular">${open.length}</b>` : t.id === 'waits' ? html`<b class="tabular">${waiting}</b>` : null}`,
   }));
   const Pane = PANES[followTab] || TrialsTab;
   const content = html`
     <div class="follow-page">
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">跟进</h1>
-          <p class="page-sub">在试的、在等的，和一路走来的战绩</p>
-        </div>
-        <${Tabs} idBase="follow" label="跟进分类" items=${tabs} value=${followTab} onChange=${setFollowTab} class="is-segmented" />
+      <header class="fl-head">
+        <p class="fl-eyebrow">${eyebrow(server.today?.day || server.day)}</p>
+        <h1 class="fl-lead">拍过的板，小念替你<em>接着盯</em></h1>
+        <p class="fl-sub">${subline(due, hot)}</p>
+      </header>
+      <div ref=${inkRef} class="fl-tabs">
+        <${Tabs} idBase="follow" label="跟进分类" items=${tabs} value=${followTab} onChange=${setFollowTab} class="fl-tablist" />
+        <i class="fl-ink" aria-hidden="true"></i>
       </div>
-      <${TabPanel} idBase="follow" id=${followTab} class="follow-pane">
+      <${TabPanel} key=${followTab} idBase="follow" id=${followTab} class="fl-pane">
         <${Pane} />
       </${TabPanel}>
     </div>

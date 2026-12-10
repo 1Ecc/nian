@@ -7,7 +7,7 @@ export function trialDay(t, day) {
 export function trialView(t, today) {
   const day = trialDay(t, today);
   return {
-    id: t.id, cardId: t.card_id, goal: t.goal, title: t.title, day, total: t.total_days,
+    id: t.id, cardId: t.card_id, goal: t.goal, title: t.title, day, total: t.total_days, startDay: t.start_day,
     weeklyHours: t.weekly_hours, tier: t.tier, serial: t.serial, steps: JSON.parse(t.steps),
     pass: t.pass, stop: t.stop, notes: JSON.parse(t.notes_json), due: !t.result && day >= t.total_days,
   };
