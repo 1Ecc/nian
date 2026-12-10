@@ -3,6 +3,7 @@ import { getDueTrials } from '../../core/cards.js';
 import { html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
+import { GuestPreviewGuard } from '../auth/index.js';
 import { openDue } from '../follow/index.js';
 import { OnboardingPage } from '../onboarding/index.js';
 import { openSettings } from '../settings/index.js';
@@ -131,8 +132,22 @@ function TodayDeckPage({ server }) {
   `;
 }
 
-/** 今日页：没建档先走首次建档，否则是卡组。 */
+const TODAY_GUEST_MODAL = {
+  eyebrow: '示例预览',
+  title: '登录后，每天为你筛出 ≤3 张决定卡',
+  desc: '小念会结合你的方向、每周可用时间与不做的底线，从今天的公共变化里只挑最值得你动手的 1–3 件事，写成可拍板的卡。',
+  ctaLabel: '登录 / 注册，开启我的今日',
+  prompt: '登录后按你的方向与精力边界，每天为你筛出 ≤3 张决定卡',
+  secondaryLabel: '先看今天的公共信号 →',
+  secondaryHref: '#/signals',
+};
+
+/** 今日页：未登录清晰展示示例卡组，点击卡片或动作后弹出示例预览引导卡；已登录没建档先走首次建档。 */
 export function TodayPage() {
+  const { authenticated } = slices.session.value;
   const server = slices.server.value;
+  if (!authenticated) {
+    return html`<${GuestPreviewGuard} modal=${TODAY_GUEST_MODAL}><${TodayDeckPage} server=${server} /></${GuestPreviewGuard}>`;
+  }
   return server.profileReady ? html`<${TodayDeckPage} server=${server} />` : html`<${OnboardingPage} />`;
 }

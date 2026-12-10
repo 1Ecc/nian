@@ -15,6 +15,14 @@ function integer(value, min) {
   return n;
 }
 
+export function signalRange(q, today) {
+  const to = q.day ?? today();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(to) || !Number.isFinite(Date.parse(to)) || shiftDay(to, 0) !== to) throw new UserError('日期无效');
+  const days = q.range === 'week' ? 7 : q.range === 'today' ? 1 : Number(q.range ?? 1);
+  if (!Number.isInteger(days) || days < 1 || days > 30) throw new UserError('请选择 1 到 30 天');
+  return { from: shiftDay(to, 1 - days), to };
+}
+
 // 预告跨日补证后沿用同一 ID。每个时间窗口取其中最后一次观察，历史日仍可核查。
 const evidenceDay = 'COALESCE(CASE WHEN i.public_shift_id=s.id THEN i.public_shift_day END,i.day)';
 const observed = `WITH observations AS (
@@ -30,8 +38,13 @@ const observed = `WITH observations AS (
 /** 筛选漏斗：看了多少、各种去向各多少、归并成几个变化、写成几张卡。 */
 export function funnel(db, from, to) {
   const fates = Object.fromEntries(db.all(`SELECT fate, COUNT(*) AS n FROM ${signalItems} WHERE day >= ? AND day <= ? GROUP BY fate`, from, to).map((r) => [r.fate, r.n]));
-  const scanned = Object.values(fates).reduce((a, b) => a + b, 0);
   const stages = Object.fromEntries(db.all(observed + 'SELECT stage,count(*) AS n FROM ranked WHERE newest=1 GROUP BY stage', from, to, from, to).map(r => [r.stage, r.n]));
+  const cards = db.get('SELECT COUNT(*) AS n FROM cards WHERE user_id = $user AND day >= ? AND day <= ?', from, to).n;
+  return funnelView(from, to, fates, stages, cards);
+}
+
+export function funnelView(from, to, fates, stages, cards) {
+  const scanned = Object.values(fates).reduce((a, b) => a + b, 0);
   return {
     from,
     to,
@@ -43,37 +56,50 @@ export function funnel(db, from, to) {
     relevant: fates.shift || 0,
     shifts: stages.formed || 0, formed: stages.formed || 0, emerging: stages.emerging || 0,
     byFate: { shift: 0, offtopic: 0, weak: 0, dup: 0, new: 0, ...fates },
-    cards: db.get('SELECT COUNT(*) AS n FROM cards WHERE user_id = $user AND day >= ? AND day <= ?', from, to).n,
+    cards,
   };
 }
 
 const FATES = new Set(['dup', 'weak', 'offtopic', 'shift', 'new']);
 
-/** 信号页的明细：某个范围内刷到的条目，按去向、来源、关键词筛。 */
-export function listItems(db, { from, to, fate, source, shift, q, limit = 60, offset = 0 }) {
+export function itemFilters({ from, to, fate, source, shift, q }, { fateColumn = 'i.fate', shiftColumn = 'i.shift_id' } = {}) {
   const where = ['i.day >= ?', 'i.day <= ?'];
   const args = [from, to];
   if (fate && fate !== 'all' && !FATES.has(fate)) throw new UserError('未知的条目去向');
-  if (FATES.has(fate)) { where.push('i.fate = ?'); args.push(fate); }
+  if (FATES.has(fate)) { where.push(`${fateColumn} = ?`); args.push(fate); }
   if (source) { where.push('i.source_id = ?'); args.push(source); }
-  if (shift) { where.push('i.shift_id = ?'); args.push(shift); }
+  if (shift) { where.push(`${shiftColumn} = ?`); args.push(shift); }
   if (q) { where.push('(i.title LIKE ? OR i.summary LIKE ? OR i.author LIKE ? OR src.name LIKE ? OR i.source_id LIKE ?)'); const like = `%${q.replace(/[%_]/g, '')}%`; args.push(like, like, like, like, like); }
-  const sql = `FROM ${signalItems} i LEFT JOIN ${visibleSources} src ON src.id = i.source_id LEFT JOIN ${signalShifts} s ON s.id = i.shift_id WHERE ${where.join(' AND ')}`;
+  return { where: where.join(' AND '), args };
+}
+
+export function itemPage({ limit = 60, offset = 0 }) {
+  return [Math.min(200, integer(limit, 1)), integer(offset, 0)];
+}
+
+export function itemView(r) {
+  return {
+    id: r.id, title: r.title, url: evidenceUrl(r.url), from: r.author, source: r.source_id, at: r.published_at, day: r.day, score: r.score, summary: r.summary,
+    fate: r.fate, reason: r.fate_reason, rescued: Boolean(r.rescued),
+    sourceName: r.source_name || (r.source_id === 'drop' ? '你丢的' : r.source_id), shiftId: r.shift_id, shiftTitle: r.shift_title,
+    shift: r.shift_id ? { id: r.shift_id, stage: r.stage, kind: r.kind, title: r.shift_title, fate: r.shift_fate, reason: r.shift_reason } : null,
+  };
+}
+
+/** 信号页的明细：某个范围内刷到的条目，按去向、来源、关键词筛。 */
+export function listItems(db, query) {
+  const { where, args } = itemFilters(query);
+  const sql = `FROM ${signalItems} i LEFT JOIN ${visibleSources} src ON src.id = i.source_id LEFT JOIN ${signalShifts} s ON s.id = i.shift_id WHERE ${where}`;
   const total = db.get(`SELECT COUNT(*) AS n ${sql}`, ...args).n;
   const rows = db.all(
     `SELECT i.id, i.title, i.url, i.author, i.source_id, i.published_at, i.day, i.score, i.fate, i.fate_reason, i.rescued, i.summary,
             s.id AS shift_id, src.name AS source_name, s.stage, s.kind, s.title AS shift_title, s.fate AS shift_fate, s.fate_reason AS shift_reason
      ${sql} ORDER BY i.day DESC, i.rescued DESC, COALESCE(i.score, 50) DESC, i.id LIMIT ? OFFSET ?`,
-    ...args, Math.min(200, integer(limit, 1)), integer(offset, 0),
+    ...args, ...itemPage(query),
   );
   return {
     total,
-    items: rows.map((r) => ({
-      id: r.id, title: r.title, url: evidenceUrl(r.url), from: r.author, source: r.source_id, at: r.published_at, day: r.day, score: r.score, summary: r.summary,
-      fate: r.fate, reason: r.fate_reason, rescued: Boolean(r.rescued),
-      sourceName: r.source_name || (r.source_id === 'drop' ? '你丢的' : r.source_id), shiftId: r.shift_id, shiftTitle: r.shift_title,
-      shift: r.shift_id ? { id: r.shift_id, stage: r.stage, kind: r.kind, title: r.shift_title, fate: r.shift_fate, reason: r.shift_reason } : null,
-    })),
+    items: rows.map(itemView),
   };
 }
 

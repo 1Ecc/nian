@@ -6,7 +6,7 @@ import { html } from './core/html.js';
 import { onHashChange } from './core/router.js';
 import { slices } from './core/store.js';
 import { startThemeSync } from './core/theme.js';
-import { AuthScreen, bootSession, signOut } from './features/auth/index.js';
+import { AuthDialog, GuestPreviewDialog, bootSession, signOut } from './features/auth/index.js';
 import { DropDialog } from './features/drop/index.js';
 import { FollowDialogs } from './features/follow/index.js';
 import { DeviceAuthDialog, SettingsDialog } from './features/settings/index.js';
@@ -16,15 +16,16 @@ import { startTodaySeenSync } from './features/today/index.js';
 import { Toast } from './ui/Toast.js';
 
 function Screen() {
-  const { checked, authenticated } = slices.session.value;
+  const { checked } = slices.session.value;
   if (!checked) return html`<main class="auth-screen" id="main"><p class="muted">正在打开小念…</p></main>`;
-  if (!authenticated) return html`<${AuthScreen} />`;
   return html`
     <${Shell} />
     <${SettingsDialog} />
     <${FollowDialogs} />
     <${DropDialog} />
     <${DeviceAuthDialog} />
+    <${GuestPreviewDialog} />
+    <${AuthDialog} />
   `;
 }
 
@@ -44,7 +45,9 @@ if (demo) {
 startThemeSync();
 startRunPolling();
 startTodaySeenSync();
-setUnauthorizedHandler((message) => signOut(message || '登录已失效，请重新登录', true));
+setUnauthorizedHandler((message) => {
+  if (slices.session.peek().authenticated) signOut(message || '登录已失效，请重新登录', true);
+});
 onHashChange(syncRouteFromHash);
 render(html`<${App} demo=${demo} />`, document.getElementById('app'));
 await bootSession();

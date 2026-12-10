@@ -4,6 +4,7 @@ import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { Svg } from '../../ui/Svg.js';
+import { GuestPreviewGuard } from '../auth/index.js';
 import { ConditionDialog } from './ConditionDialog.js';
 import { DimensionDialog } from './DimensionDialog.js';
 import {
@@ -86,14 +87,23 @@ function DiscoveryBar({ pending }) {
   `;
 }
 
+const ME_GUEST_MODAL = {
+  eyebrow: '示例预览',
+  title: '登录后建立你的 7 维度档案与边界',
+  desc: '只聊你在意的方向、每周能投入的时间与不碰的底线；你的档案与反馈按账号独立保存。',
+  ctaLabel: '登录并建立我的档案',
+  prompt: '登录后告诉小念你在意什么、每周有多少时间，明天给你的卡就会按你来写',
+};
+
 export function MePage() {
+  const { authenticated } = slices.session.value;
   const me = slices.server.value.me || {};
   const { meChat: chat, busySummarize, justLitDimId } = slices.me.value;
-  const pending = (me.pendingDiscoveries || []).filter((p) => p.status === 'pending');
+  const pending = authenticated ? (me.pendingDiscoveries || []).filter((p) => p.status === 'pending') : [];
   const { lit, unlit } = sortDimensions(me);
-  const row = (r) => html`<${DimensionRow} key=${r.meta.id} meta=${r.meta} data=${r.data} chat=${chat} justLit=${justLitDimId === r.meta.id} />`;
+  const row = (r) => html`<${DimensionRow} key=${r.meta.id} meta=${r.meta} data=${r.data} chat=${authenticated ? chat : null} justLit=${justLitDimId === r.meta.id} />`;
 
-  return html`
+  const content = html`
     <div class="me-page">
       <header class="me-head">
         <h1 class="me-lead">让它更懂你。</h1>
@@ -119,7 +129,7 @@ export function MePage() {
       <section class="me-section" aria-label="我的条件">
         <div class="me-sec-head">
           <h2 class="me-sec-title">我的条件</h2>
-          <button type="button" class=${cx('me-text-btn', chat?.mode === 'conditions' && 'is-active')} onClick=${startConditionsChat}>聊聊更新</button>
+          <button type="button" class=${cx('me-text-btn', authenticated && chat?.mode === 'conditions' && 'is-active')} onClick=${startConditionsChat}>聊聊更新</button>
         </div>
         <div class="me-cond-list">
           ${conditionRows(me.conditions || EMPTY_COND).map((r) => html`
@@ -132,8 +142,9 @@ export function MePage() {
         </div>
       </section>
 
-      <${DimensionDialog} />
-      <${ConditionDialog} />
+      ${authenticated ? html`<${DimensionDialog} /><${ConditionDialog} />` : null}
     </div>
   `;
+  if (!authenticated) return html`<${GuestPreviewGuard} modal=${ME_GUEST_MODAL}>${content}</${GuestPreviewGuard}>`;
+  return content;
 }

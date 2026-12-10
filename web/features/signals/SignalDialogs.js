@@ -23,8 +23,9 @@ function Evidence({ list, empty }) {
 }
 
 function ShiftBody({ shift, loading }) {
+  const { authenticated } = slices.session.value;
   const kindMeta = COPY.signalKinds.find((k) => k.id === shift.kind);
-  const isCard = shift.fate === 'card' && shift.cardId;
+  const isCard = authenticated && shift.fate === 'card' && shift.cardId;
   const server = slices.server.value;
   const todayDay = server.today?.day || server.day;
   const isTodayCard = isCard && ((server.today?.cards || []).some((c) => c.id === shift.cardId) || shift.day === todayDay);
@@ -55,7 +56,10 @@ function ShiftBody({ shift, loading }) {
       </section>
     </div>
     <div class="ui-dialog-foot">
-      ${isCard ? html`
+      ${!authenticated ? html`
+        <p class="sig-modal-fate faint">登录后可结合你的方向，将这条变化写成今日卡</p>
+        <${Button} size="sm" variant="primary" onClick=${() => prioritizeShift(shift.id)}>登录并标记优先</${Button}>
+      ` : isCard ? html`
         <p class="sig-modal-fate">已写成推荐卡：<strong>${shift.cardTitle || '已推卡'}</strong></p>
         <${Button} size="sm" variant="primary" onClick=${() => openCardFromSignal(shift.cardId, isTodayCard)}>去看这张卡 →</${Button}>
       ` : html`

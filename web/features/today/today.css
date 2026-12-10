@@ -258,29 +258,80 @@
 }
 .wild-skip-btn:hover { color: var(--ink); }
 
-/* 今日单卡 */
+/* 今日单卡（方案 A · 黑胶信笺三面翻转活页卡） */
+.today-card-stack {
+  position: relative;
+  padding-bottom: 14px;
+}
+.today-stack-layer {
+  position: absolute;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  pointer-events: none;
+}
+.today-stack-layer.is-mid {
+  inset: 12px 14px 4px;
+  background: var(--surface-2);
+  z-index: 0;
+}
+.today-stack-layer.is-back {
+  inset: 22px 28px 0;
+  background: var(--surface-hover);
+  opacity: 0.72;
+  z-index: 0;
+}
 .today-card {
   position: relative;
-  border-radius: 18px;
-  border: 1px solid var(--line);
+  z-index: 2;
+  border-radius: 22px;
+  border: 1px solid var(--line-strong);
   background: var(--surface);
-  padding: 24px 28px;
-  box-shadow: var(--shadow-card);
-  transition: border-color 180ms var(--ease);
+  box-shadow: 0 22px 48px -18px rgba(20, 18, 14, 0.14), var(--shadow-card);
+  overflow: hidden;
+  transition: border-color 180ms var(--ease), box-shadow 180ms var(--ease);
+}
+html[data-theme="dark"] .today-card {
+  box-shadow: 0 26px 56px -18px rgba(0, 0, 0, 0.65), var(--shadow-card);
+}
+.today-card::before {
+  content: "";
+  display: block;
+  height: 3px;
+  background: linear-gradient(90deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 26%, transparent) 100%);
 }
 .today-card.is-fixed {
   border-color: var(--bp-border);
+  box-shadow: var(--shadow-bp);
 }
 .today-card.is-refining {
   border-color: var(--accent);
+}
+.today-card-topbar {
+  padding: 16px 24px 13px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
 }
 .today-card-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: var(--fs-sm);
   color: var(--ink-3);
+}
+.today-serial {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 8px;
+  border-radius: 6px;
+  letter-spacing: 0.03em;
 }
 .meta-sep { opacity: 0.55; }
 .meta-fixed {
@@ -288,104 +339,273 @@
   font-weight: 600;
 }
 
+/* 顶栏三面切换胶囊：概览 / 怎么做 / 为什么 */
+.today-face-nav {
+  display: inline-flex;
+  background: var(--surface-2);
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+.today-face-btn {
+  padding: 5px 13px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--ink-2);
+  transition: background 180ms var(--ease), color 180ms var(--ease);
+}
+.today-face-btn:hover { color: var(--ink); }
+.today-face-btn.is-active {
+  background: var(--ink);
+  color: var(--surface);
+  font-weight: 600;
+}
+
+/* 三面统一主体区（固定最小高度，翻面不跳动） */
+.today-face-body {
+  padding: 24px 26px 22px;
+  min-height: 330px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  animation: todayFaceSwap 240ms var(--ease);
+}
+@keyframes todayFaceSwap {
+  from { opacity: 0; transform: translateX(8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
 .today-card-title {
   font-family: var(--font-serif);
-  font-size: var(--fs-2xl);
+  font-size: 26px;
   font-weight: 700;
-  line-height: 1.33;
-  letter-spacing: -0.01em;
+  line-height: 1.3;
+  letter-spacing: -0.018em;
   color: var(--ink);
-  margin-top: 8px;
 }
 .today-card-hook {
-  margin-top: 8px;
+  padding: 12px 16px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 12px 12px 0;
+  background: var(--surface-2);
   font-size: var(--fs-base);
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--ink-2);
 }
 .today-hook-pre {
-  color: var(--ink-3);
-  margin-right: 2px;
+  color: var(--ink);
+  font-weight: 600;
+  margin-right: 4px;
 }
 
-.today-facts {
-  margin: 16px 0 0;
-  padding: 14px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+/* 三联决断仪表盘 */
+.today-metrics {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.today-metric {
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+.today-metric.is-verdict {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.today-metric-k {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+}
+.today-metric.is-verdict .today-metric-k {
+  color: var(--accent);
+}
+.today-metric-v {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.38;
+}
+.today-metric-sub {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.today-capacity-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  width: fit-content;
+}
+
+/* 背面·怎么做 */
+.today-face-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.today-subhead {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--ink-3);
+  letter-spacing: 0.03em;
+}
+.today-lite-toggle {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--ink-2);
+  transition: all 160ms var(--ease);
+}
+.today-lite-toggle:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.today-lite-toggle.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.today-plan-lead {
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  font-size: var(--fs-base);
+  line-height: 1.65;
+  color: var(--ink);
+}
+.today-plan-lead.is-lite {
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  display: grid;
+  gap: 4px;
+}
+.today-lite-label {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--accent);
+}
+.today-detail-sec {
   display: grid;
   gap: 8px;
 }
-.today-fact-row {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  gap: 10px;
-  align-items: baseline;
-  font-size: var(--fs-base);
-  line-height: 1.55;
-}
-.today-fact-row dt {
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  color: var(--ink-3);
-}
-.today-fact-row dd {
-  margin: 0;
-  color: var(--ink);
-}
-
-.today-layer-toggles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px;
-  margin-top: 14px;
-}
-.layer-toggle {
-  border: 0;
-  background: transparent;
-  padding: 3px 0;
-  font-size: var(--fs-base);
-  font-weight: 500;
-  color: var(--ink-2);
-  transition: color 140ms var(--ease);
-}
-.layer-toggle:hover,
-.layer-toggle.active {
-  color: var(--accent);
-}
-
-.today-detail {
-  margin-top: 14px;
-  padding-top: 16px;
-  border-top: 1px dashed var(--line-strong);
-  display: grid;
-  gap: 16px;
-  font-size: var(--fs-base);
-  line-height: 1.65;
-}
 .today-detail-sec h4 {
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--ink-3);
-  margin-bottom: 6px;
 }
-.today-steps,
-.today-bullets {
-  margin: 0;
-  padding-left: 19px;
-  color: var(--ink-2);
+.today-step-list {
   display: grid;
-  gap: 5px;
+  gap: 7px;
 }
-.today-lines {
-  margin-top: 10px;
+.today-step-btn {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+  font-size: var(--fs-base);
+  line-height: 1.5;
+  color: var(--ink);
+  transition: border-color 160ms var(--ease), background 160ms var(--ease), opacity 160ms var(--ease);
+}
+.today-step-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--surface-2);
+}
+.today-step-btn.is-done {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+.today-step-num {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+  margin-top: 1px;
+}
+.today-step-btn.is-done .today-step-num {
+  background: var(--live);
+  border-color: var(--live);
+  color: #fff;
+}
+.today-guards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.today-guard {
+  padding: 12px 14px;
+  border-radius: 13px;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  color: var(--ink);
   display: grid;
   gap: 4px;
+}
+.today-guard.is-pass {
+  background: var(--live-soft);
+  border: 1px solid color-mix(in srgb, var(--live) 28%, transparent);
+}
+.today-guard.is-stop {
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+}
+.today-guard-k {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+.today-guard.is-pass .today-guard-k { color: var(--live); }
+.today-guard.is-stop .today-guard-k { color: var(--danger); }
+.today-cheaper-box,
+.today-recipe-box {
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
   font-size: var(--fs-sm);
+  color: var(--ink-2);
+  line-height: 1.55;
 }
 .today-recipe {
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 .today-recipe-tools {
   margin: 0;
@@ -400,24 +620,45 @@
   font-size: var(--fs-sm);
   color: var(--ink-2);
 }
+
+/* 背面·为什么（正反辩论双栏） */
+.today-shift-box {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+.today-shift-text {
+  font-size: var(--fs-base);
+  line-height: 1.6;
+  color: var(--ink);
+}
+.today-shift-sources {
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-strong);
+  display: grid;
+  gap: 6px;
+}
 .today-signals {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 7px;
+  gap: 6px;
 }
 .today-signals li {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
-  font-size: var(--fs-base);
+  font-size: var(--fs-sm);
 }
 .today-sig-src {
   font-size: var(--fs-xs);
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--accent);
 }
 .today-sig-link {
   color: var(--ink);
@@ -429,30 +670,108 @@
   color: var(--accent);
   text-decoration-color: var(--accent);
 }
+.today-debate {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.today-debate-col {
+  padding: 14px 16px;
+  border-radius: 14px;
+  display: grid;
+  gap: 9px;
+  align-content: start;
+}
+.today-debate-col.is-pro {
+  background: var(--live-soft);
+  border: 1px solid color-mix(in srgb, var(--live) 26%, transparent);
+}
+.today-debate-col.is-con {
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+}
+.today-debate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+.today-debate-head h4 {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+.today-debate-col.is-pro .today-debate-head { color: var(--live); }
+.today-debate-col.is-con .today-debate-head { color: var(--danger); }
+.today-debate-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 7px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--ink);
+}
+.today-debate-list li {
+  padding-left: 12px;
+  position: relative;
+}
+.today-debate-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+}
 
+/* 底栏拍板条 */
 .today-card-foot {
-  margin-top: 18px;
-  padding-top: 16px;
+  padding: 15px 24px 18px;
   border-top: 1px solid var(--line);
+  background: var(--surface-2);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 .today-verdicts {
-  display: flex;
-  flex-wrap: wrap;
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1fr;
   gap: 8px;
+  min-width: 240px;
 }
-/* 「先聊两句」：拍板前的次级动作，幽灵按钮，不和三个拍板按钮抢 */
+.today-verdict-btn {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  font-weight: 600;
+  transition: transform 140ms var(--ease), box-shadow 180ms var(--ease);
+}
+.today-verdict-btn:hover {
+  transform: translateY(-1px);
+}
+.today-verdict-btn:active {
+  transform: translateY(1px);
+}
+.today-verdict-btn.is-suggested {
+  box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--accent) 68%, transparent);
+}
 .today-refine-btn {
   gap: 6px;
-  padding-left: 10px;
-  padding-right: 12px;
+  padding: 9px 13px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  white-space: nowrap;
 }
 .today-refine-btn.is-active {
   color: var(--accent);
+  border-color: var(--accent);
   background: var(--accent-soft);
 }
 .today-refine-ico {
@@ -481,6 +800,9 @@
 }
 
 /* 拍板印章态 */
+.today-decided-body {
+  padding: 20px 24px 18px;
+}
 .today-card.is-decided .today-card-meta,
 .today-card.is-decided .today-card-title {
   padding-right: 72px;
@@ -489,6 +811,7 @@
   position: absolute;
   top: 22px;
   right: 24px;
+  z-index: 4;
   display: grid;
   place-items: center;
   width: 56px;
@@ -496,6 +819,7 @@
   border: 3px solid var(--accent);
   border-radius: 12px;
   color: var(--accent);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   font: 900 var(--fs-2xl)/1 var(--font-serif);
   transform: rotate(-8deg);
   pointer-events: none;
@@ -544,9 +868,13 @@
   color: var(--accent);
 }
 .today-decided-foot {
-  margin-top: 16px;
-  padding-top: 12px;
+  padding: 14px 24px 16px;
   border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 /* 收尾页与前几天没拍的 */
@@ -693,6 +1021,8 @@
 @media (max-width: 1023px) {
   .today-deck.has-dock .deck-track { margin-bottom: 0; }
   .today-deck.has-dock .deck-slide { padding-bottom: 0; }
+  .today-deck.has-dock .today-card-stack { padding-bottom: 0; }
+  .today-deck.has-dock .today-stack-layer { display: none; }
   .today-deck.has-dock .deck-slide.is-current .today-card {
     border-bottom: 0;
     border-bottom-left-radius: 0;
@@ -704,24 +1034,22 @@
     position: sticky;
     bottom: calc(var(--today-dock-offset, 0px) + env(safe-area-inset-bottom));
     z-index: var(--z-raise);
-    background: var(--surface);
-    border: 1px solid var(--line);
+    background: var(--surface-2);
+    border: 1px solid var(--line-strong);
     border-top: 0;
-    border-radius: 0 0 18px 18px;
+    border-radius: 0 0 22px 22px;
   }
   .deck-dock .today-card-foot {
     margin: 0;
-    padding: 12px 28px 14px;
+    padding: 12px 24px 14px;
     flex-wrap: nowrap;
     gap: 8px;
   }
   .today-verdicts {
     flex: 1;
-    flex-wrap: nowrap;
     min-width: 0;
   }
   .today-verdicts .btn {
-    flex: 1 1 0;
     min-width: 0;
     padding: 10px 6px;
     font-size: var(--fs-base);
@@ -737,16 +1065,20 @@
   .deck-stage { grid-template-columns: 1fr; }
   .deck-nav { display: none; }
   .mobile-swipe-hint { display: block; }
-  .today-card { padding: 18px 16px; border-radius: 16px; }
-  .deck-dock { border-radius: 0 0 16px 16px; }
+  .today-card { border-radius: 18px; }
+  .today-card-topbar { padding: 13px 16px 11px; }
+  .today-face-body { padding: 18px 16px 16px; min-height: 260px; gap: 14px; }
+  .today-decided-body { padding: 16px; }
+  .today-decided-foot { padding: 12px 16px; }
+  .today-metrics, .today-guards, .today-debate { grid-template-columns: 1fr; }
+  .deck-dock { border-radius: 0 0 18px 18px; }
   .deck-dock .today-card-foot {
     padding: 10px 12px 12px;
     gap: 6px;
   }
   .today-verdicts { gap: 6px; }
-  .today-refine-btn { order: -1; padding: 10px 8px; }
+  .today-refine-btn { padding: 9px 10px; }
   .today-card-title { font-size: var(--fs-xl); }
-  .today-fact-row { grid-template-columns: 64px minmax(0, 1fr); gap: 8px; font-size: var(--fs-sm); }
   .today-card.is-decided .today-card-meta,
   .today-card.is-decided .today-card-title { padding-right: 58px; }
   .stamp { width: 46px; height: 46px; font-size: var(--fs-xl); top: 16px; right: 16px; }

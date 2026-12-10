@@ -130,7 +130,7 @@ export function Deck({ deck, index, flashId }) {
                   ? html`<${ClosingSlide} coreCount=${deck.coreCards.length} />`
                   : html`
                     ${s.card.slot === 'wild' ? html`<${WildIntro} coreAllDecided=${deck.coreAllDecided} />` : null}
-                    <${DeckCard} card=${s.card} docked=${docking} flash=${flashId === s.card.id} />
+                    <${DeckCard} card=${s.card} cardIndex=${i} cardTotal=${slides.filter((x) => x.type === 'card').length} docked=${docking} flash=${flashId === s.card.id} />
                   `}
               </div>
             `)}

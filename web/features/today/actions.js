@@ -87,6 +87,11 @@ export function toggleSection(id, section) {
   set({ openSections: { ...open, [id]: open[id] === section ? null : section } });
 }
 
+export function setCardFace(id, face) {
+  const open = cur().openSections;
+  set({ openSections: { ...open, [id]: face === 'overview' ? null : face } });
+}
+
 /* ---------- 拍板 ---------- */
 
 const DECIDE_TOAST = {
@@ -187,9 +192,9 @@ export function startTodaySeenSync() {
   let marked = '';
   return effect(() => {
     const server = slices.server.value;
-    const user = slices.session.value.user;
+    const { authenticated, user } = slices.session.value;
     const key = `${user?.id || ''}:${server.day}`;
-    if (!server.bootstrapped || !server.profileReady || server.seenAt || marked === key || !hasTodayActivity(server)) return;
+    if (!authenticated || !server.bootstrapped || !server.profileReady || server.seenAt || marked === key || !hasTodayActivity(server)) return;
     marked = key;
     client.markTodaySeen().then(() => {
       const now = slices.server.peek();

@@ -87,3 +87,78 @@
     border-radius: 18px;
   }
 }
+
+.auth-card.is-embedded {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.auth-dialog-body {
+  padding-top: 8px;
+}
+
+/* ---------- 无账号模式：示例预览弹窗与轻提示 ---------- */
+.guest-preview-dialog-body {
+  display: grid;
+  gap: 10px;
+  text-align: center;
+  padding-top: 8px;
+}
+.guest-eyebrow {
+  justify-self: center;
+  font-size: var(--fs-xs);
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.guest-title {
+  font-family: var(--font-serif);
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.guest-desc {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+.guest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.guest-inline-card {
+  margin: 18px 0;
+  padding: 28px 24px;
+  border-radius: 18px;
+  border: 1px dashed var(--line);
+  background: var(--surface);
+  display: grid;
+  gap: 10px;
+  text-align: center;
+}
+.guest-account-pane {
+  display: grid;
+  gap: 14px;
+  padding: 6px 0;
+}
+.guest-account-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+  line-height: 1.55;
+}

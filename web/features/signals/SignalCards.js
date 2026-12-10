@@ -4,6 +4,7 @@ import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { EmptyState } from '../../ui/EmptyState.js';
 import { FilterBar } from '../../ui/FilterBar.js';
+import { GuestInlineCard } from '../auth/index.js';
 import { RunEmptyState } from '../shared/RunEmptyState.js';
 import {
   openCardFromSignal, openEmergingDetail, openShiftDetail, setShiftFilter, setSignalTab,
@@ -19,10 +20,12 @@ function OpenCard({ title, onOpen, children, className }) {
   `;
 }
 
-function ShiftCard({ shift: s }) {
+function ShiftCard({ shift: s, authenticated }) {
   const toolsLine = (s.recipe?.tools || []).map((t) => t.name).join(' + ');
-  const isCard = s.fate === 'card';
-  const status = isCard ? '已写进今日卡 ›' : (s.prioritized ? '已标明日优先 ›' : '未成卡 ›');
+  const isCard = authenticated && s.fate === 'card';
+  const status = !authenticated
+    ? '查看配方 ›'
+    : (isCard ? '已写进今日卡 ›' : (s.prioritized ? '已标明日优先 ›' : '未成卡 ›'));
   const desc = isCard ? (s.contrast || s.shift) : (s.reason || s.contrast || s.shift || '暂未排进本次推卡');
   return html`
     <article class="sig-card">
@@ -41,13 +44,15 @@ function ShiftCard({ shift: s }) {
 }
 
 export function ShiftsTab() {
+  const { authenticated } = slices.session.value;
   const { shiftFilter, signalsData: sd } = slices.signals.value;
   const kinds = [{ id: 'all', label: '全部' }, ...COPY.signalKinds.map((k) => ({ id: k.id, label: k.label, title: k.tooltip }))];
   const active = COPY.signalKinds.find((k) => k.id === shiftFilter);
   let body;
-  if (sd.shifts.length) body = sd.shifts.map((s) => html`<${ShiftCard} key=${s.id} shift=${s} />`);
+  if (sd.shifts.length) body = sd.shifts.map((s) => html`<${ShiftCard} key=${s.id} shift=${s} authenticated=${authenticated} />`);
   else if (sd.loading) body = html`<${EmptyState} kind="loading" title="正在读取变化列表…" />`;
   else if (shiftFilter !== 'all') body = html`<${EmptyState} kind="filtered" title="该分类下暂时没有归并出的变化，换个分类看看。" />`;
+  else if (!authenticated) body = html`<${EmptyState} kind="nothing" title="暂时还没有公开筛出的变化。" body="平台每天会统一抓取并归并公共信源，稍后再来看看。" />`;
   else body = html`<${RunEmptyState} scope="signals" onSignalTab=${setSignalTab} />`;
   return html`
     <div class="sig-filter-bar">
@@ -80,6 +85,14 @@ function CardRow({ card: c, todayDay }) {
 }
 
 export function CardsTab() {
+  const { authenticated } = slices.session.value;
+  if (!authenticated) {
+    return html`<${GuestInlineCard}
+      title="登录后查看写成给你的卡"
+      desc="小念会把公共变化碰撞你的 7 维度档案与精力边界，译成只属于你的行动卡。"
+      ctaLabel="登录开启专属写卡"
+    />`;
+  }
   const server = slices.server.value;
   const { signalsData: sd } = slices.signals.value;
   const todayDay = server.today?.day || server.day || '';
@@ -94,6 +107,14 @@ export function CardsTab() {
 }
 
 export function EmergingTab() {
+  const { authenticated } = slices.session.value;
+  if (!authenticated) {
+    return html`<${GuestInlineCard}
+      title="登录后查看早期预告"
+      desc="只有零星线索但还不够成形的方向会先出现在这里，登录后可让小念替你长期盯守。"
+      ctaLabel="登录查看预告"
+    />`;
+  }
   const { signalsData: sd } = slices.signals.value;
   return html`
     <div class=${cx('sig-list', sd.loading && 'is-busy')}>

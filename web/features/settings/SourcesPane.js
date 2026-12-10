@@ -3,12 +3,13 @@ import { html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { safeUrl } from '../../core/format.js';
 import { Button } from '../../ui/Button.js';
+import { openAuthDialog } from '../auth/index.js';
 import {
-  addSource, deleteSource, dismissSourceImport, exportOpml, importOpmlFile, testSource, toggleSource,
+  addSource, closeSettings, deleteSource, dismissSourceImport, exportOpml, importOpmlFile, testSource, toggleSource,
 } from './actions.js';
 import { importSummary, sourceHealth } from './source-health.js';
 
-function SourceRow({ src, testing }) {
+function SourceRow({ src, testing, readOnly = false }) {
   const health = sourceHealth(src);
   const website = safeUrl(src.websiteUrl);
   return html`
@@ -21,17 +22,23 @@ function SourceRow({ src, testing }) {
           </strong>
         </div>
         <div class=${`source-row-health ${health.tone}`}>${health.text}</div>
-        <div class="muted source-row-stats">近 7 天：看了 ${src.scanned || 0} 条，用上 ${src.picked || 0} 条${src.ratio != null ? `（${src.ratio}%）` : ''}</div>
+        <div class="muted source-row-stats">
+          ${readOnly
+            ? `近 7 天：看了 ${src.scanned || 0} 条`
+            : `近 7 天：看了 ${src.scanned || 0} 条，用上 ${src.picked || 0} 条${src.ratio != null ? `（${src.ratio}%）` : ''}`}
+        </div>
         ${src.desc ? html`<div class="faint source-row-desc">${src.desc}</div>` : null}
       </div>
-      <div class="source-row-actions">
-        ${src.runnable !== false ? html`
-          <${Button} size="sm" variant=${health.failing ? 'primary' : undefined} busy=${testing} busyLabel=${health.failing ? '重试中…' : '测试中…'}
-            onClick=${() => testSource(src.id)}>${health.failing ? '重试' : '测试'}</${Button}>
-        ` : null}
-        <${Button} size="sm" onClick=${() => toggleSource(src.id)}>${src.on ? '停用' : '启用'}</${Button}>
-        ${!src.builtin ? html`<${Button} size="sm" variant="ghost" onClick=${() => deleteSource(src.id)}>删除</${Button}>` : null}
-      </div>
+      ${!readOnly ? html`
+        <div class="source-row-actions">
+          ${src.runnable !== false ? html`
+            <${Button} size="sm" variant=${health.failing ? 'primary' : undefined} busy=${testing} busyLabel=${health.failing ? '重试中…' : '测试中…'}
+              onClick=${() => testSource(src.id)}>${health.failing ? '重试' : '测试'}</${Button}>
+          ` : null}
+          <${Button} size="sm" onClick=${() => toggleSource(src.id)}>${src.on ? '停用' : '启用'}</${Button}>
+          ${!src.builtin ? html`<${Button} size="sm" variant="ghost" onClick=${() => deleteSource(src.id)}>删除</${Button}>` : null}
+        </div>
+      ` : null}
     </li>
   `;
 }
@@ -55,10 +62,31 @@ function ImportResult({ result }) {
 
 export function SourcesPane() {
   const server = slices.server.value;
+  const { authenticated } = slices.session.value;
   const { testingSourceId, sourceImport, importingSources } = slices.settings.value;
   const sources = server.sources || server.signals?.sources || [];
   const [text, setText] = useState('');
   const picker = useRef(null);
+  if (!authenticated) {
+    const loginForSources = () => {
+      closeSettings();
+      openAuthDialog({ prompt: '登录后可添加自定义 RSS、X 账号、公众号或导入 OPML' });
+    };
+    return html`
+      <section class="settings-section">
+        <div class="settings-section-head">
+          <h3 class="settings-h">公共信号源</h3>
+          <span class="settings-note">全站每天自动抓取并筛选；登录后可添加个人订阅与启停开关</span>
+        </div>
+        <div class="settings-inline">
+          <${Button} size="sm" variant="primary" onClick=${loginForSources}>登录管理自定义源</${Button}>
+        </div>
+        <ul class="settings-list" aria-label="公共信号源">
+          ${sources.map((src) => html`<${SourceRow} key=${src.id} src=${src} readOnly />`)}
+        </ul>
+      </section>
+    `;
+  }
   const onSubmit = async (e) => {
     e.preventDefault();
     if (await addSource(text.trim())) setText('');

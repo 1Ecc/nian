@@ -11,6 +11,7 @@ import { openDb } from './db.js';
 import { UserError } from './follow.js';
 import { createSwitchableLlm } from './llm/index.js';
 import { releaseHeldLeases, seedSources } from './pipeline/run.js';
+import { readPublicSignals } from './public-signals.js';
 import { startScheduler } from './scheduler.js';
 import { createWebAssets } from './web-assets.js';
 
@@ -73,7 +74,7 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
     const send = (status, data) => {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
         ...(cookies && { 'Set-Cookie': cookies }) });
-      res.end(JSON.stringify(data));
+      res.end(req.method === 'HEAD' ? undefined : JSON.stringify(data));
     };
     try {
       if (!url.pathname.startsWith('/api/')) {
@@ -88,6 +89,8 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
       }
       const method = req.method === 'HEAD' ? 'GET' : req.method;
       const readOnly = method === 'GET';
+      const publicSignal = readOnly && url.pathname.match(/^\/api\/public\/signals\/(summary|items|shifts(?:\/([\w-]+))?)$/);
+      if (publicSignal) return send(200, readPublicSignals({ db, config, now }, publicSignal, Object.fromEntries(url.searchParams)));
       const deviceAction = method === 'POST' && url.pathname.match(/^\/api\/model-device\/(authorize|token|poll|result)$/)?.[1];
       const publicRoute = deviceAction || isPublicAuth(req.method, url.pathname);
       const adminRoute = url.pathname.startsWith('/api/admin/');

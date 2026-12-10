@@ -2,17 +2,19 @@
 import { client } from '../../core/api.js';
 import { applyServerState, patch, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
+import { openAuthDialog } from '../auth/index.js';
 
 const PAGE_SIZE = 40;
 
 const cur = () => slices.signals.peek();
+const authed = () => Boolean(slices.session.peek().authenticated);
 const set = (partial) => patch('signals', partial);
 const setData = (partial) => set({ signalsData: { ...cur().signalsData, ...partial } });
 const report = (err) => toast(err.message);
 
 function queryKey() {
   const s = cur();
-  return [s.signalTab, s.funnelRange, s.shiftFilter, s.fateFilter, s.itemQuery].join('|');
+  return [authed() ? 'u' : 'g', s.signalTab, s.funnelRange, s.shiftFilter, s.fateFilter, s.itemQuery].join('|');
 }
 
 function itemParams(offset) {
@@ -35,13 +37,23 @@ export async function ensureSignalsLoaded(force = false) {
   const { signalTab: tab, funnelRange, shiftFilter } = cur();
   const range = funnelRange || 'today';
   const fresh = () => cur().signalsData.key === key;
+  const isAuthed = authed();
+  if (!isAuthed && (tab === 'cards' || tab === 'emerging')) {
+    setData({ key, loading: false });
+    return;
+  }
   setData({ key, loading: true });
   try {
     if (tab === 'items') {
-      const res = await client.getSignalItems(itemParams(0));
+      const res = isAuthed
+        ? await client.getSignalItems(itemParams(0))
+        : await client.getPublicSignalItems(itemParams(0));
       if (fresh()) setData({ items: res.items || [], itemsTotal: Number(res.total || (res.items || []).length) });
     } else if (tab === 'shifts') {
-      const res = await client.getSignalShifts({ range, stage: 'formed', ...(shiftFilter && shiftFilter !== 'all' ? { kind: shiftFilter } : {}) });
+      const params = { range, ...(isAuthed ? { stage: 'formed' } : {}), ...(shiftFilter && shiftFilter !== 'all' ? { kind: shiftFilter } : {}) };
+      const res = isAuthed
+        ? await client.getSignalShifts(params)
+        : await client.getPublicSignalShifts(params);
       const shifts = res.shifts || [];
       if (fresh()) setData({ shifts, shiftCache: { ...cur().signalsData.shiftCache, ...Object.fromEntries(shifts.map((sh) => [sh.id, sh])) } });
     } else if (tab === 'emerging') {
@@ -71,7 +83,9 @@ export async function loadMoreItems() {
   if (sd.loadingMore) return;
   setData({ loadingMore: true });
   try {
-    const res = await client.getSignalItems(itemParams(sd.items.length));
+    const res = authed()
+      ? await client.getSignalItems(itemParams(sd.items.length))
+      : await client.getPublicSignalItems(itemParams(sd.items.length));
     const items = [...cur().signalsData.items, ...(res.items || [])];
     setData({ items, itemsTotal: Number(res.total || items.length) });
   } catch (err) {
@@ -105,7 +119,7 @@ export function closeSignalDialogs() {
 export async function openShiftDetail(id) {
   set({ shiftDialogId: id, emergingDialogId: null, cardPreviewId: null, shiftLoading: true });
   try {
-    const res = await client.getSignalShift(id);
+    const res = authed() ? await client.getSignalShift(id) : await client.getPublicSignalShift(id);
     if (res.shift) setData({ shiftCache: { ...cur().signalsData.shiftCache, [id]: res.shift } });
   } catch (err) {
     report(err);
@@ -148,6 +162,10 @@ export function goFollow(tab) {
 /* ---------- 操作 ---------- */
 
 export async function prioritizeShift(id) {
+  if (!authed()) {
+    openAuthDialog({ prompt: '登录后可标记这条变化，明天优先为你评估写卡' });
+    return;
+  }
   const { signalsData } = cur();
   const prev = signalsData.shiftCache[id] || signalsData.shifts.find((x) => x.id === id);
   try {
@@ -165,6 +183,10 @@ export async function prioritizeShift(id) {
 }
 
 export async function promoteEmerging(id) {
+  if (!authed()) {
+    openAuthDialog({ prompt: '登录后可让小念替你盯着这个苗头' });
+    return;
+  }
   try {
     const res = await client.promoteEmerging(id);
     applyServerState(res);
@@ -175,6 +197,10 @@ export async function promoteEmerging(id) {
 }
 
 export async function rescueItem(id) {
+  if (!authed()) {
+    openAuthDialog({ prompt: '登录后可捞回略过的条目，下次为你优先考虑' });
+    return;
+  }
   const item = cur().signalsData.items.find((x) => x.id === id);
   try {
     const next = await client.rescueSignalItem(id, true);

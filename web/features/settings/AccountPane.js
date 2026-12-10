@@ -4,8 +4,9 @@ import { formatAt, summarizeUserAgent } from '../../core/format.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { Field } from '../../ui/Field.js';
+import { openAuthDialog } from '../auth/index.js';
 import {
-  changePassword, logout, revokeSession, setUserDisabled, updateDisplayName,
+  changePassword, closeSettings, logout, revokeSession, setUserDisabled, updateDisplayName,
 } from './actions.js';
 
 const roleLabel = (role) => (role === 'owner' ? '管理员' : '用户');
@@ -105,8 +106,34 @@ function UserList({ users, me }) {
   `;
 }
 
+function GuestAccountPane() {
+  const open = (mode) => {
+    closeSettings();
+    openAuthDialog({ mode });
+  };
+  return html`
+    <section class="account-section guest-account-pane">
+      <div>
+        <h3 class="settings-h">登录或注册账号</h3>
+        <p class="settings-note">当前处于无账号浏览模式，仅可查看公共信号与调整本机外观。</p>
+      </div>
+      <ul class="guest-account-list">
+        <li>建立你的 7 维度档案与精力边界，每天收到 ≤3 张专属决定卡</li>
+        <li>开启 7 天试做跟进、长期念头守候与战绩记录</li>
+        <li>随手「丢给小念」评估链接，配置自己的模型连接与自定义信源</li>
+      </ul>
+      <div class="settings-inline">
+        <${Button} size="sm" variant="primary" onClick=${() => open('login')}>登录账号</${Button}>
+        <${Button} size="sm" onClick=${() => open('register')}>注册新账号</${Button}>
+      </div>
+    </section>
+  `;
+}
+
 export function AccountPane() {
-  const user = slices.session.value.user || {};
+  const { authenticated, user: sessionUser } = slices.session.value;
+  if (!authenticated || !sessionUser) return html`<${GuestAccountPane} />`;
+  const user = sessionUser;
   const { account } = slices.settings.value;
   const isOwner = user.role === 'owner';
   const sessions = account.sessions || [];

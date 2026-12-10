@@ -33,9 +33,10 @@ export async function runNow() {
 export function startRunPolling() {
   let timer = null;
   const stop = effect(() => {
+    const { authenticated } = slices.session.value;
     const stage = slices.server.value.run?.stage;
     clearTimeout(timer);
-    if (!RUNNING_STAGES.includes(stage)) return;
+    if (!authenticated || !RUNNING_STAGES.includes(stage)) return;
     timer = setTimeout(async () => {
       try {
         applyServerState(await client.getState());

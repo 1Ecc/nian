@@ -1,8 +1,9 @@
 import { useState } from 'preact/hooks';
-import { html } from '../../core/html.js';
+import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
-import { login, register, switchMode } from './actions.js';
+import { Dialog } from '../../ui/Dialog.js';
+import { closeAuthDialog, login, register, switchMode } from './actions.js';
 
 function useDraft(initial) {
   const [draft, setDraft] = useState(initial);
@@ -68,23 +69,26 @@ function RegisterForm({ busy }) {
   `;
 }
 
-/** 登录 / 注册卡（#/login、#/register）。 */
-export function AuthView() {
+/** 登录 / 注册卡（独立页与弹窗共用）。 */
+export function AuthView({ embedded = false } = {}) {
   const auth = slices.session.value;
   const canRegister = auth.registrationOpen !== false;
   const mode = canRegister && auth.mode === 'register' ? 'register' : 'login';
   const busy = Boolean(auth.submitting);
   const title = mode === 'register' ? '注册 Nian' : '登录 Nian';
+  const subText = mode === 'register'
+    ? '注册后将拥有独立空间，可以连接自己的模型。'
+    : (auth.authPrompt || '');
   return html`
-    <section class="auth-card" aria-label=${title} aria-busy=${busy ? 'true' : 'false'}>
+    <section class=${cx('auth-card', embedded && 'is-embedded')} aria-label=${title} aria-busy=${busy ? 'true' : 'false'}>
       <div class="auth-brand-row">
         <img class="brand-lockup auth-brand-lockup brand-img-light" src="brand/nian-horizontal-lockup-light.svg" alt="Nian" width="131" height="34" />
         <img class="brand-lockup auth-brand-lockup brand-img-dark" src="brand/nian-horizontal-lockup-dark.svg" alt="Nian" width="131" height="34" />
         <div class="auth-brand-tag">每天只为你留最值得拍板的决定</div>
       </div>
       <div class="auth-head">
-        <h1 class="auth-title">${title}</h1>
-        ${mode === 'register' ? html`<p class="auth-sub">注册后将拥有独立空间，可以连接自己的模型。</p>` : null}
+        ${!embedded ? html`<h1 class="auth-title">${title}</h1>` : null}
+        ${subText ? html`<p class="auth-sub">${subText}</p>` : null}
       </div>
       ${auth.error ? html`<div class="auth-error" role="alert">${auth.error}</div>` : null}
       ${mode === 'register' ? html`<${RegisterForm} busy=${busy} />` : html`<${LoginForm} busy=${busy} canRegister=${canRegister} />`}
@@ -92,7 +96,22 @@ export function AuthView() {
   `;
 }
 
-/** 登录屏：没有导航栏，卡片居中。 */
+/** 登录 / 注册弹窗：无账号浏览时按需唤起。 */
+export function AuthDialog() {
+  const auth = slices.session.value;
+  const canRegister = auth.registrationOpen !== false;
+  const mode = canRegister && auth.mode === 'register' ? 'register' : 'login';
+  const title = mode === 'register' ? '注册 Nian' : '登录 Nian';
+  return html`
+    <${Dialog} open=${Boolean(auth.authDialogOpen) && !auth.authenticated} onClose=${closeAuthDialog} title=${title} titleId="auth-dialog-title" class="auth-dialog is-narrow">
+      <div class="ui-dialog-body auth-dialog-body">
+        <${AuthView} embedded />
+      </div>
+    </${Dialog}>
+  `;
+}
+
+/** 登录屏：兼容独立展示场景。 */
 export function AuthScreen() {
   return html`<main class="auth-screen" id="main"><${AuthView} /></main>`;
 }

@@ -34,6 +34,10 @@ export function createInitialState() {
       authProofRequired: false,
       user: null,
       mode: 'login',
+      authDialogOpen: false,
+      authPrompt: '',
+      afterLoginAction: null,
+      guestPreviewModal: null,
       error: '',
       submitting: false,
       /** 登录前想去的页面，登录后跳回去。 */

@@ -1,7 +1,8 @@
 // 设置弹窗的动作：读写 slices.settings，调用后端；会改 /api/state 的动作随后吃下新的整份 state。
 import { client } from '../../core/api.js';
 import { hashName, replaceHash } from '../../core/router.js';
-import { applyServerState, patch, slices } from '../../core/store.js';
+import { applyServerState, patch, setServerState, slices } from '../../core/store.js';
+import { writeGuestAppearance } from '../../core/theme.js';
 import { toast } from '../../core/toast.js';
 import { isDemoMode } from '../../core/demo.js';
 import { downloadTextFile } from '../../share-card.js';
@@ -19,7 +20,15 @@ export const SETTINGS_TABS = [
   { id: 'account', label: '账号与安全' },
 ];
 
+export const GUEST_SETTINGS_TABS = [
+  { id: 'appearance', label: '外观与主题' },
+  { id: 'sources', label: '公共信号源' },
+  { id: 'account', label: '登录账号' },
+];
+
 const cur = () => slices.settings.peek();
+const authed = () => Boolean(slices.session.peek().authenticated);
+const availableTabs = () => (authed() ? SETTINGS_TABS : GUEST_SETTINGS_TABS);
 const set = (partial) => patch('settings', partial);
 const setAccount = (partial) => set({ account: { ...cur().account, ...partial } });
 const report = (err) => toast(err.message);
@@ -27,8 +36,9 @@ const report = (err) => toast(err.message);
 /* ---------- 开关与切换 ---------- */
 
 export async function openSettings(tab) {
+  const tabs = availableTabs();
   const wanted = tab === 'general' ? 'appearance' : (tab || cur().tab || 'appearance');
-  const next = SETTINGS_TABS.some((t) => t.id === wanted) ? wanted : 'appearance';
+  const next = tabs.some((t) => t.id === wanted) ? wanted : 'appearance';
   set({ open: true, tab: next });
   await loadTab(next);
 }
@@ -38,11 +48,14 @@ export function closeSettings() {
 }
 
 export async function selectTab(tab) {
-  set({ tab });
-  await loadTab(tab);
+  const tabs = availableTabs();
+  const next = tabs.some((t) => t.id === tab) ? tab : 'appearance';
+  set({ tab: next });
+  await loadTab(next);
 }
 
 function loadTab(tab) {
+  if (!authed()) return undefined;
   if (tab === 'models') return ensureModelConfigLoaded();
   if (tab === 'account') return ensureAccountLoaded();
   return undefined;
@@ -51,6 +64,12 @@ function loadTab(tab) {
 /* ---------- 外观 ---------- */
 
 export async function saveAppearance(body) {
+  if (!authed()) {
+    const saved = writeGuestAppearance(body);
+    const server = slices.server.peek();
+    setServerState({ ...server, settings: { ...server.settings, ...saved } });
+    return;
+  }
   try {
     applyServerState(await client.putSettings(body));
   } catch (err) { report(err); }

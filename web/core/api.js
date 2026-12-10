@@ -78,7 +78,9 @@ async function fetchTransport(method, path, body) {
     const cleanPath = String(path || '').split('?')[0];
     const message = data?.error || `请求失败 (${res.status})`;
     if (res.status === 401) {
-      if (!PUBLIC_AUTH_PATHS.has(cleanPath)) unauthorizedHandler?.(data?.error || '登录已失效，请重新登录');
+      if (!PUBLIC_AUTH_PATHS.has(cleanPath) && !cleanPath.startsWith('/api/public/')) {
+        unauthorizedHandler?.(data?.error || '登录已失效，请重新登录');
+      }
       throw new UnauthorizedError(message, { data, path });
     }
     throw new ApiError(message, { status: res.status, data, path });
@@ -175,6 +177,11 @@ export const client = {
   getFollowItem: (kind, id) => api('GET', `/api/follow/items/${enc(kind)}/${enc(id)}`),
   getFollowExport: (kind, id) => api('GET', `/api/follow/export/${enc(kind)}/${enc(id)}`),
   recordFollowLaunch: (kind, id) => api('POST', `/api/follow/export/${enc(kind)}/${enc(id)}/launch`, {}),
+
+  getPublicSignalsSummary: () => api('GET', '/api/public/signals/summary'),
+  getPublicSignalItems: (params) => api('GET', `/api/public/signals/items${qs(params)}`),
+  getPublicSignalShifts: (params) => api('GET', `/api/public/signals/shifts${qs(params)}`),
+  getPublicSignalShift: (id) => api('GET', `/api/public/signals/shifts/${enc(id)}`),
 
   getSignalItems: (params) => api('GET', `/api/signals/items${qs(params)}`),
   getSignalShifts: (params) => api('GET', `/api/signals/shifts${qs(params)}`),

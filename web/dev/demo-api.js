@@ -477,6 +477,36 @@ export function createDemoBackend(options = demoOptions()) {
     ['POST', /^\/api\/model-devices\/authorize\/(lookup|approve|deny)$/, ([action], b) => reviewDevice(action, b.userCode)],
     ['DELETE', /^\/api\/model-devices\/([\w-]+)$/, ([id]) => { db.devices = db.devices.filter((d) => d.id !== id); return { ok: true }; }],
 
+    ['GET', /^\/api\/public\/signals\/summary$/, () => ({
+      brand: 'nian',
+      day: db.state.day,
+      funnel: {
+        today: { ...db.state.signals.funnel.today, emerging: 0, cards: 0 },
+        week: { ...db.state.signals.funnel.week, emerging: 0, cards: 0 },
+      },
+      sources: db.state.sources.filter((s) => s.builtin !== false).map((s) => ({ ...s, picked: 0, ratio: null })),
+      run: { partial: false, note: '' },
+    })],
+    ['GET', /^\/api\/public\/signals\/items$/, (_m, _b, q) => {
+      const all = db.signals.items
+        .filter((it) => it.source !== 'drop')
+        .filter((it) => (!q.fate || it.fate === q.fate)
+          && (!q.q || `${it.title}${it.sourceName}`.toLowerCase().includes(q.q.toLowerCase())))
+        .map((it) => ({ ...it, rescued: false }));
+      const offset = Number(q.offset) || 0;
+      return { items: all.slice(offset, offset + (Number(q.limit) || 40)), total: all.length };
+    }],
+    ['GET', /^\/api\/public\/signals\/shifts\/([\w-]+)$/, ([id]) => {
+      const s = db.signals.shifts.find((x) => x.id === id);
+      if (!s) throw new ApiError('没有这条变化', { status: 404 });
+      return { shift: { ...s, fate: 'pool', reason: '', prioritized: false, cardId: null, cardTitle: '', sentToWaitId: null } };
+    }],
+    ['GET', /^\/api\/public\/signals\/shifts$/, (_m, _b, q) => ({
+      shifts: listOf(q, db.signals.shifts).map((s) => ({
+        ...s, fate: 'pool', reason: '', prioritized: false, cardId: null, cardTitle: '', sentToWaitId: null,
+      })),
+    })],
+
     ['GET', /^\/api\/signals\/shifts\/([\w-]+)$/, ([id]) => ({ shift: [...db.signals.shifts, ...db.signals.emerging].find((s) => s.id === id) || null })],
     ['GET', /^\/api\/signals\/shifts$/, (_m, _b, q) => ({ shifts: listOf(q, q.stage === 'emerging' ? db.signals.emerging : db.signals.shifts) })],
     ['GET', /^\/api\/signals\/items$/, (_m, _b, q) => {

@@ -44,7 +44,8 @@ const { TodayPage } = await web('features/today/TodayPage.js');
 const { RefinePane } = await web('features/today/RefinePane.js');
 const { OnboardingPage } = await web('features/onboarding/OnboardingPage.js');
 const onboarding = await web('features/onboarding/actions.js');
-const { AuthView } = await web('features/auth/AuthView.js');
+const { AuthDialog, AuthView } = await web('features/auth/AuthView.js');
+const { GuestPreviewDialog } = await web('features/auth/GuestGate.js');
 const { DropDialog } = await web('features/drop/DropDialog.js');
 const { Shell } = await web('features/shell/Shell.js');
 
@@ -651,26 +652,27 @@ test('今日·卡组：紧凑页头、到期一行、圆点与「1 / N」、横�
   assert.equal(out.split('aria-roledescription="卡片"').length - 1, 4);
   assert.ok(out.includes('aria-label="第 1 / 4 张：趁角色一致性插件上线，周末试做 30 秒 3D 样片"'));
   assert.equal(out.split(' inert').length - 1, 3, '只有当前这张可交互');
-  for (const text of ['试一下', '再等等', '不做', '先聊两句', '怎么做 ▾', '为什么这么说 ▾', '要投入', '怎么算成', '它的建议']) assert.ok(out.includes(text), `缺少「${text}」`);
+  for (const text of ['试一下', '再等等', '不做', '先聊两句', '概览', '怎么做', '为什么', '要投入', '怎么算成', '它的建议']) assert.ok(out.includes(text), `缺少「${text}」`);
   assert.match(out, /disabled aria-label="上一张"/);
   assert.ok(!out.includes('做一支 90 秒《山海经》异兽竖屏短片'), '核心卡没拍完前不放出野卡');
   assert.doesNotMatch(out, /style="/);
 });
 
-test('今日·展开「怎么做」「为什么这么说」，改稿高亮', () => {
+test('今日·翻面「怎么做」「为什么」，改稿高亮', () => {
   seed();
   const id = 'card-awaken-3d';
   todayActions.toggleSection(id, 'how');
   let out = renderToday();
-  for (const text of ['你可以这样做', '步骤', '算成立：', '止损线：', '更省的做法', '原作者是怎么做的', '投入与花费：']) assert.ok(out.includes(text), `缺少「${text}」`);
-  assert.match(out, /aria-expanded="true"[^>]*>\s*怎么做 ▴/);
+  for (const text of ['你可以这样做', '步骤', '✓ 算成立', '✕ 止损线', '更省的做法', '原作者是怎么做的', '投入与花费：']) assert.ok(out.includes(text), `缺少「${text}」`);
+  assert.match(out, /aria-selected="true"[^>]*>\s*怎么做/);
   todayActions.toggleSection(id, 'why');
   out = renderToday();
   for (const text of ['发生了什么', '什么变得可能了', '为什么是你', '反方意见', '开源角色一致性锁定插件发布 v1.0']) assert.ok(out.includes(text), `缺少「${text}」`);
-  assert.ok(!out.includes('你可以这样做'), '一次只展开一层');
+  assert.ok(!out.includes('你可以这样做'), '一次只展示一面');
 
+  todayActions.setCardFace(id, 'overview');
   store.patch('today', { refineSessions: { [id]: { messages: [], draftPatch: { cost: '半天 · ¥0' }, round: 1 } } });
-  assert.match(renderToday(), /class="diff-mark">半天 · ¥0/);
+  assert.match(renderToday(), /class="today-metric-v diff-mark">半天 · ¥0/);
 });
 
 test('今日·拍板后：印章、理由、改主意；核心卡拍完放出野卡和收尾页', () => {
@@ -829,4 +831,76 @@ test('丢给小念：弹窗用原生 dialog，含说明、输入框和两个去�
   for (const text of ['丢给小念', '刷到一条线索', '放入明天早上自动筛选优先评估', '直接放进「跟进 → 在等」替我守着条件', '丢进去', '取消']) assert.ok(out.includes(text), `缺少「${text}」`);
   assert.match(out, /type="radio" name="dest" value="daily" checked/);
   assert.doesNotMatch(out, /style="/);
+});
+
+test('无账号模式：默认今日/跟进/我清晰展示示例，点击弹示例预览弹窗，信号只开两格、设置只露三项', () => {
+  const fx = seed();
+  store.patch('session', { checked: true, authenticated: false, user: null, authDialogOpen: false, authPrompt: '', guestPreviewModal: null });
+  store.patch('shell', { route: 'today' });
+
+  const shellOut = renderToString(html`<${Shell} />`);
+  for (const text of ['未登录', '去登录', '登录', 'guest-preview-guard', '趁角色一致性插件上线']) {
+    assert.ok(shellOut.includes(text), `未登录外壳/今日缺少「${text}」`);
+  }
+  assert.doesNotMatch(shellOut, /class="nav-badge"/);
+  assert.doesNotMatch(shellOut, /style="/);
+
+  const followOut = renderToString(html`<${FollowPage} />`);
+  for (const text of ['guest-preview-guard', '在试', '在等', '战绩']) assert.ok(followOut.includes(text), `未登录跟进缺少「${text}」`);
+  assert.doesNotMatch(followOut, /style="/);
+
+  const meOut = renderToString(html`<${MePage} />`);
+  for (const text of ['guest-preview-guard', '方向维度', '我的条件', '聊聊更新']) assert.ok(meOut.includes(text), `未登录我缺少「${text}」`);
+  assert.doesNotMatch(meOut, /style="/);
+
+  store.patch('session', {
+    guestPreviewModal: {
+      eyebrow: '示例预览',
+      title: '登录后，每天为你筛出 ≤3 张决定卡',
+      desc: '小念会结合你的方向与精力边界，每天为你挑出 1–3 件最值得拍板的事。',
+      ctaLabel: '登录 / 注册，开启我的今日',
+      secondaryLabel: '先看今天的公共信号 →',
+      secondaryHref: '#/signals',
+    },
+  });
+  const previewOut = renderToString(html`<${GuestPreviewDialog} />`);
+  assert.match(previewOut, /<dialog[^>]*class="ui-dialog guest-preview-dialog is-narrow"/);
+  for (const text of ['示例预览', '登录后，每天为你筛出 ≤3 张决定卡', '登录 / 注册，开启我的今日', '先看今天的公共信号 →']) {
+    assert.ok(previewOut.includes(text), `示例预览弹窗缺少「${text}」`);
+  }
+  assert.doesNotMatch(previewOut, /style="/);
+  store.patch('session', { guestPreviewModal: null });
+
+  store.patch('signals', { signalTab: 'shifts', signalsData: { ...store.slices.signals.peek().signalsData, shifts: fx.signals.shifts } });
+  let sigOut = renderToString(html`<${SignalsPage} />`);
+  for (const text of ['公共信号源', '今天它刷了', '筛出的变化', '查看配方 ›']) assert.ok(sigOut.includes(text), `未登录信号缺少「${text}」`);
+  assert.match(sigOut, /sig-funnel-num">─|sig-funnel-num">—/);
+
+  store.patch('signals', { signalTab: 'cards' });
+  sigOut = renderToString(html`<${SignalsPage} />`);
+  assert.ok(sigOut.includes('登录后查看写成给你的卡'));
+
+  store.patch('signals', { signalTab: 'emerging' });
+  sigOut = renderToString(html`<${SignalsPage} />`);
+  assert.ok(sigOut.includes('登录后查看早期预告'));
+
+  store.patch('settings', { open: true, tab: 'appearance' });
+  let setOut = renderToString(html`<${SettingsDialog} />`);
+  for (const text of ['外观与主题', '公共信号源', '登录账号']) assert.ok(setOut.includes(text), `未登录设置缺少「${text}」`);
+  for (const hidden of ['模型连接', '写卡与推送', '数据与隐私']) assert.ok(!setOut.includes(hidden), `未登录设置不应露出「${hidden}」`);
+
+  store.patch('settings', { open: true, tab: 'sources' });
+  setOut = renderToString(html`<${SettingsDialog} />`);
+  assert.ok(setOut.includes('登录管理自定义源'));
+  assert.ok(!setOut.includes('导入 OPML'));
+
+  store.patch('settings', { open: true, tab: 'account' });
+  setOut = renderToString(html`<${SettingsDialog} />`);
+  assert.ok(setOut.includes('登录或注册账号'));
+
+  store.patch('session', { authDialogOpen: true, authPrompt: '登录后可捞回略过的条目' });
+  const authOut = renderToString(html`<${AuthDialog} />`);
+  assert.match(authOut, /<dialog[^>]*class="ui-dialog auth-dialog is-narrow"/);
+  assert.ok(authOut.includes('登录后可捞回略过的条目'));
+  assert.doesNotMatch(authOut, /style="/);
 });

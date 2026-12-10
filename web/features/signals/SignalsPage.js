@@ -11,13 +11,14 @@ import { ItemsTab } from './SignalItems.js';
 const RANGES = [{ id: 'today', label: '今天' }, { id: 'week', label: '近 7 天' }];
 const num = (n) => Number(n || 0).toLocaleString('en-US');
 
-function SourceChip({ sources }) {
+function SourceChip({ sources, authenticated }) {
   const enabled = sources.filter((s) => s.on);
   const broken = enabled.filter((s) => Boolean(s.error));
+  const label = authenticated ? '信号源' : '公共信号源';
   return html`
-    <button type="button" class=${cx('sig-source-entry', broken.length && 'has-warn')} title="在设置中管理信号源" onClick=${() => openSettings('sources')}>
+    <button type="button" class=${cx('sig-source-entry', broken.length && 'has-warn')} title=${authenticated ? '在设置中管理信号源' : '查看公开信号源'} onClick=${() => openSettings('sources')}>
       <span class=${cx('sig-health-dot', broken.length ? 'warn' : 'ok')} aria-hidden="true"></span>
-      <span>信号源 ${enabled.length}/${sources.length}${broken.length ? ' · 含异常' : ''}</span>
+      <span>${label} ${enabled.length}/${sources.length}${broken.length ? ' · 含异常' : ''}</span>
       <span class="sig-chevron" aria-hidden="true">›</span>
     </button>
   `;
@@ -25,8 +26,9 @@ function SourceChip({ sources }) {
 
 export function SignalsPage() {
   const server = slices.server.value;
+  const { authenticated } = slices.session.value;
   const { signalTab, funnelRange } = slices.signals.value;
-  useEffect(() => { ensureSignalsLoaded(); }, []);
+  useEffect(() => { ensureSignalsLoaded(); }, [authenticated]);
 
   const funnel = server.signals?.funnel || { today: {}, week: {} };
   const f = funnel[funnelRange] || funnel.today || {};
@@ -34,8 +36,8 @@ export function SignalsPage() {
   const tabs = [
     { id: 'items', num: num(f.scanned), label: funnelRange === 'today' ? '今天它刷了' : '近 7 天它刷了' },
     { id: 'shifts', num: f.formed ?? f.shifts ?? 0, label: '筛出的变化' },
-    { id: 'cards', num: f.cards || 0, label: '写成卡交给你' },
-    { id: 'emerging', num: f.emerging || 0, label: '预告' },
+    { id: 'cards', num: authenticated ? (f.cards || 0) : '—', label: '写成卡交给你' },
+    { id: 'emerging', num: authenticated ? (f.emerging || 0) : '—', label: '预告' },
   ].map((t) => ({
     id: t.id,
     class: 'sig-funnel-tab',
@@ -58,7 +60,7 @@ export function SignalsPage() {
                   onClick=${() => setFunnelRange(r.id)}>${r.label}</button>
               `)}
             </div>
-            <${SourceChip} sources=${sources} />
+            <${SourceChip} sources=${sources} authenticated=${authenticated} />
           </div>
         </div>
       </header>

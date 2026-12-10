@@ -21,11 +21,11 @@ import { buildMorning, channels, PUSH_TITLE, sendAll } from './push.js';
 import { buildState } from './state.js';
 import { exportData, getSettings, saveSettings as saveAppSettings } from './settings.js';
 import { forgeCard, refineCard } from './card-refine.js';
-import { listItems, listShifts, listCards, getShift, prioritize, rescue, promote } from './signals.js';
+import { signalRange, listItems, listShifts, listCards, getShift, prioritize, rescue, promote } from './signals.js';
 import { dimension, ensureMe, getMe, storeDimension, storeConditions, updateMe, revokeEvent, resetDimension } from './me.js';
 import { dialog, commitDialog } from './me-dialog.js';
 import { resolveDiscovery, summarize } from './discoveries.js';
-import { clip, dayOf, isPublicHttpUrl, nowIso, shiftDay } from './util.js';
+import { clip, dayOf, isPublicHttpUrl, nowIso } from './util.js';
 
 const DRAFT_PROMPT = fs.readFileSync(new URL('./pipeline/prompts/profile-draft.md', import.meta.url), 'utf8');
 
@@ -52,13 +52,7 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
   const state = () => buildState({ db, config, llm, day: today() });
   const sourceCtx = { ...sourceContext(config, ctx), allowFakeIp: !config.allowRemote };
 
-  const range = (q) => {
-    const to = q.day ?? today();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(to) || !Number.isFinite(Date.parse(to)) || shiftDay(to, 0) !== to) throw new UserError('日期无效');
-    const days = q.range === 'week' ? 7 : q.range === 'today' ? 1 : Number(q.range ?? 1);
-    if (!Number.isInteger(days) || days < 1 || days > 30) throw new UserError('请选择 1 到 30 天');
-    return { from: shiftDay(to, 1 - days), to };
-  };
+  const range = q => signalRange(q, today);
 
   const meContext = () => ({ db, config, llm, day: today() });
   const meResult = (extra = {}) => {
