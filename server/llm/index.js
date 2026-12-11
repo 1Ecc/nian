@@ -62,7 +62,7 @@ function createManualLlm(config) {
       if (step === 'sift' && ['public', 'private'].includes(scope)) {
         const hash = createHash('sha256').update(JSON.stringify([system, shared, user])).digest('hex').slice(0, 20);
         name = `${step}-${scope}-${hash}`;
-      } else if (['me-dialog', 'learn', 'refine'].includes(step)) {
+      } else if (['me-dialog', 'learn', 'portrait', 'refine'].includes(step)) {
         name = `${step}-${createHash('sha256').update(system + user).digest('hex').slice(0, 20)}`;
       }
       const reqFile = path.join(dir, `${name}.request.md`);
@@ -159,7 +159,7 @@ export function createSwitchableLlm(config, deps = {}) {
       const runtime = activeRuntime(scoped);
       const next = createLlm({ ...scoped, llm: { ...runtime } }, deps);
       // 每次调用捕获这套配置，进行中的请求不会读到后来切换的密钥。
-      const models = new Map([['sift', runtime.siftModel], ['rank', runtime.siftModel], ['learn', runtime.learnModel],
+      const models = new Map([['sift', runtime.siftModel], ['rank', runtime.siftModel], ['learn', runtime.learnModel], ['portrait', runtime.learnModel],
         ['me-dialog', runtime.refineModel], ['refine', runtime.refineModel]]);
       const resolveModel = step => models.get(step) || runtime.translateModel;
       current = {

@@ -631,29 +631,61 @@ function seedMe() {
 }
 const renderMe = () => renderToString(html`<${MePage} />`);
 
-test('我·页面：确认条、点亮的维度在前、条件四行', () => {
+test('我·页面：关于你、人设卡、新认识卡组、七个方向与牌面', () => {
   seedMe();
   const out = renderMe();
-  for (const text of ['让它更懂你。', '小念有个新发现', '记下', '不用', '方向维度', '从反馈找新认识', '我的条件', '聊聊更新', '能投入的', '每周约 10 小时', '每月 ¥500 以内', '你有的', '不做的', '限制的', '痴迷独立游戏与 AI 叙事创作']) {
+  for (const text of ['关于你', '把握', '小念眼里的你', '一个想用 AI 亲手把念头做出来的产品人。', '原型派', '展开全部', '认识你的天数', '聊过的次数', '看过你的拍板',
+    '这周的新认识', '1 / ', '收起', '不想看这个', '从你的拍板里看出来的', '对，记下', '不太对', '跳过', '记下后',
+    '七个方向', '圈越满，小念越有把握', '痴迷独立游戏与 AI 叙事创作', '还没聊过。点一下，30 秒聊三句。',
+    '你的牌面', '聊聊更新', '能投入的', '小时 / 周', '¥500', '手里的牌', '不碰的', '现实限制']) {
     assert.ok(out.includes(text), `缺少「${text}」`);
   }
-  assert.ok(out.indexOf('痴迷独立游戏') < out.indexOf('me-group-divider'), '点亮的维度排在分隔线前');
-  assert.match(out, /<button[^>]*class="me-dim-row is-lit/);
+  assert.ok(out.indexOf('痴迷独立游戏') < out.indexOf('还没聊过。点一下'), '点亮的维度排在前面');
+  assert.match(out, /class="me-ref[^"]*" data-ref-index="0"/);
+  assert.match(out, /class="me-kcard pos-0 is-disc"/);
   assert.doesNotMatch(out, /style="/);
-  store.patch('me', { busySummarize: true });
-  assert.ok(renderMe().includes('归纳中…'));
 });
 
-test('我·条件为空时提示去补充，没有新发现时不出确认条', () => {
+test('我·人设卡：没让小念写过时按档案拼一段并提示重写；过时会提醒', () => {
   seedMe();
+  const me = server().me;
+  store.setServerState({ ...server(), me: { ...me, portrait: null } });
+  const fallback = renderMe();
+  assert.ok(fallback.includes('8 年产品底子，想用可运行原型推动组织内部 AI 产品创新。'), '用最重要的已聊维度当标题');
+  assert.ok(fallback.includes('按你的档案拼的') && fallback.includes('让小念写成一段话'));
+  assert.ok(fallback.includes('在「兴趣」上，痴迷独立游戏与 AI 叙事创作'));
+  store.setServerState({ ...server(), me: { ...me, portrait: { ...me.portrait, stale: true } } });
+  assert.ok(renderMe().includes('你的档案有了变化，这一段可能过时了。'));
+  store.setServerState({ ...server(), me: { ...me, portrait: null, dimensions: me.dimensions.map((d) => ({ ...d, lit: false })) } });
+  const blank = renderMe();
+  assert.ok(blank.includes('还是一张白纸。') && blank.includes('下面几张卡答完'));
+  assert.ok(blank.includes('还没聊过 · 职业') && blank.includes('我们先定个大概方向吧'), '一个都没聊过时卡组问 7 个方向');
+});
+
+test('我·新认识卡组：收起成一行、不看时人设卡上留提醒、条件为空时提示去补', () => {
+  seedMe();
+  store.patch('me', { deckMode: 'collapsed' });
+  const collapsed = renderMe();
+  assert.match(collapsed, /class="me-deck-peek"/);
+  assert.ok(collapsed.includes('对的话记下，不对就划掉'));
+  store.patch('me', { deckMode: 'hidden' });
+  const hidden = renderMe();
+  assert.doesNotMatch(hidden, /这周的新认识/);
+  assert.match(hidden, /class="me-newchip"/);
+  assert.ok(hidden.includes('2 条新认识'));
+  store.patch('me', { deckMode: 'open', deckEnd: 'done' });
+  assert.ok(renderMe().includes('这一轮认识完了'));
+  store.patch('me', { deckEnd: 'gone' });
+  assert.doesNotMatch(renderMe(), /me-deck-sec/);
+  store.patch('me', { deckEnd: null });
   store.setServerState({
     ...server(),
     me: { ...server().me, pendingDiscoveries: [], conditions: { invest: { hoursPerWeek: 0, budgetPerMonth: 0 }, have: [], wont: [], limits: [] } },
   });
-  const out = renderMe();
-  assert.ok(out.includes('还没填每周能投入多少时间') && out.includes('未填写 · 点此补充你手里的牌'));
-  assert.doesNotMatch(out, /me-confirm-bar/);
-  assert.match(out, /class="me-cond-val is-empty"/);
+  const empty = renderMe();
+  assert.ok(empty.includes('每周大概能挤出多少时间') && empty.includes('还没填。填了之后'));
+  assert.ok(empty.includes('还没写。写下不想碰的'));
+  assert.doesNotMatch(empty, /style="/);
 });
 
 test('我·维度详情弹窗：关于你、目标、动态（可撤回）与菜单', () => {
@@ -947,7 +979,7 @@ test('无账号模式：默认今日/跟进/我清晰展示示例，点击弹示
   assert.doesNotMatch(followOut, /style="/);
 
   const meOut = renderToString(html`<${MePage} />`);
-  for (const text of ['guest-preview-guard', '方向维度', '我的条件', '聊聊更新']) assert.ok(meOut.includes(text), `未登录我缺少「${text}」`);
+  for (const text of ['guest-preview-guard', '关于你', '小念眼里的你', '七个方向', '你的牌面']) assert.ok(meOut.includes(text), `未登录我缺少「${text}」`);
   assert.doesNotMatch(meOut, /style="/);
 
   store.patch('session', {

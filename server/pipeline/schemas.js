@@ -179,6 +179,12 @@ export const MeDialogOutput = z.object({
   draft: z.union([DimensionDraft, ConditionsDraft]).optional(),
 });
 
+export const PortraitRef = z.enum([...DimensionId.options, 'have', 'wont', 'limits', 'invest']);
+export const PortraitOutput = z.object({
+  headline: z.string().trim().min(4).max(60), tags: z.array(z.string().trim().min(1).max(12)).max(4),
+  lines: z.array(z.object({ text: fact, ref: PortraitRef })).min(1).max(8),
+});
+
 const citation = { text: fact, evidenceIds: z.array(z.string()).min(1).max(5) };
 export const LearnOutput = z.object({
   discoveries: z.array(z.discriminatedUnion('targetType', [

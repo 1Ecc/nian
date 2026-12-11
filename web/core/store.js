@@ -136,6 +136,16 @@ export function createInitialState() {
       dimDialog: null,
       /** 条件编辑弹窗：条件的 key（invest / have / wont / limits） */
       condDialog: null,
+      /** 「这周的新认识」：open / collapsed / hidden（hidden 记在本机）；handled 是这次打开后处理过的卡 id。 */
+      deckMode: readDeckMode(),
+      deckHandled: [],
+      /** 卡组这一轮全处理完：done 先显示一行收尾，随后 gone 整块收走。 */
+      deckEnd: null,
+      /** 人设卡：展开全文、点开的画线句子 { index }、刚写进的一句。 */
+      portraitOpen: false,
+      refOpen: null,
+      fresh: null,
+      busyPortrait: false,
     },
     /** 设置弹窗。 */
     settings: {
@@ -159,6 +169,11 @@ export function createInitialState() {
       account: { loading: false, sessions: [], users: [] },
     },
   };
+}
+
+export const DECK_MODE_KEY = 'nian-me-deck';
+function readDeckMode() {
+  try { return globalThis.localStorage?.getItem(DECK_MODE_KEY) === 'hidden' ? 'hidden' : 'open'; } catch { return 'open'; }
 }
 
 const initial = createInitialState();

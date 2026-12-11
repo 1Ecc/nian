@@ -1367,6 +1367,20 @@ function createSeedState() {
           { text: '暂不考虑需要线下跑腿或重资产交付的事' },
         ],
       },
+      portrait: {
+        headline: '一个想用 AI 亲手把念头做出来的产品人。',
+        tags: ['原型派', '独立游戏迷', '周末创作者'],
+        lines: [
+          { text: '你有 8 年产品底子，比起画 PPT，更信能当场跑起来的 Demo。', ref: 'career' },
+          { text: '业余时间，你对独立游戏和 AI 叙事短片着迷，偏爱一个周末就能见真章的小切口。', ref: 'interest' },
+          { text: '你手里有 Claude Code / Codex 和两台能联调的智能硬件。', ref: 'have' },
+          { text: '工作日晚上精力有限，主要靠周末整块时间，每周大概 10 小时。', ref: 'limits' },
+          { text: '你不碰信息差搬运和矩阵洗稿，也不做只套一层 Prompt 的小工具。', ref: 'wont' },
+        ],
+        writtenAt: new Date(now - 3 * 3600 * 1000).toISOString(),
+        stale: false,
+      },
+      stats: { since: new Date(now - 21 * 86400 * 1000).toISOString(), talks: 4, decisions: 31 },
       pendingDiscoveries: [
         {
           id: 'disc-1',
