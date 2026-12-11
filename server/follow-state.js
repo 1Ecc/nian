@@ -92,12 +92,16 @@ function achievements(db, entries, wins, trialRows, feedback, outcomes) {
 }
 
 export function trialSlots(db, profile, openTrials) {
-  const weeklyBudgetHours = profile.hours || db.kvGet('me_conditions')?.invest?.hoursPerWeek || 8;
+  const invest = db.kvGet('me_conditions')?.invest;
+  const weeklyBudgetHours = profile.hours || invest?.hoursPerWeek || 8;
   const usedWeeklyHours = openTrials.reduce((sum, t) => sum + t.weekly_hours, 0);
+  const maxSlots = Math.max(1, Math.min(4, Math.floor(weeklyBudgetHours / 4) || 2));
+  const usedSlots = openTrials.length;
+  const remainingWeeklyHours = Math.max(0, +(weeklyBudgetHours - usedWeeklyHours).toFixed(1));
   return {
-    maxSlots: Math.max(1, Math.min(4, Math.floor(weeklyBudgetHours / 4) || 2)),
-    usedSlots: openTrials.length, weeklyBudgetHours, usedWeeklyHours,
-    remainingWeeklyHours: Math.max(0, +(weeklyBudgetHours - usedWeeklyHours).toFixed(1)),
+    maxSlots, usedSlots, weeklyBudgetHours, usedWeeklyHours, remainingWeeklyHours,
+    allowOverCap: invest?.allowOverCap ?? false,
+    isFull: usedSlots >= maxSlots || remainingWeeklyHours <= 0,
   };
 }
 

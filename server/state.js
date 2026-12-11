@@ -157,7 +157,7 @@ export function buildState({ db, config, llm, day }) {
     funnel: counts,
     drops,
     signals: { funnel: counts, shifts: counts.today.formed, emerging: counts.today.emerging, emergingItems, sources, drops },
-    me: getMe(db, config),
+    me: getMe(db, config, day),
     push: {
       channels: channels(config).map((c) => ({ id: c.id, name: c.name })),
       last: lastPush ? { day: lastPush.day, channel: lastPush.channel, body: lastPush.body, sentAt: lastPush.sent_at, ok: Boolean(lastPush.ok), error: safePushError(lastPush.error) } : null,

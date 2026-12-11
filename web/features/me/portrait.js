@@ -1,10 +1,10 @@
-// 「我」页的纯计算：把握度、人设卡（模型写的或按档案拼的）、画线句子的来源，以及「这周的新认识」卡组。
+// 「我」页的纯计算：懂你几分、人设卡（模型写的或按档案拼的）、画线句子的来源，以及「这周的新认识」卡组。
 import { COPY } from '../../copy.js';
 import { toEpochMs } from '../../core/cards.js';
 import { formatAt } from '../../core/format.js';
 
 const DIM_ORDER = ['career', 'interest', 'growth', 'efficiency', 'finance', 'health', 'other'];
-export const COND_LABEL = { invest: '能投入的', have: '你有的', wont: '不做的', limits: '限制的' };
+export const COND_LABEL = { invest: '能投入的', have: '手里的牌', wont: '不碰的', limits: '现实限制' };
 const dimMeta = (id) => COPY.dimensions.find((d) => d.id === id);
 export const dimName = (id) => dimMeta(id)?.name || id;
 
@@ -17,7 +17,7 @@ export function clarity(dim) {
   return 1 + Number(Boolean(dim.about)) + Number(Boolean(dim.goals?.length)) + Number((dim.timeline?.length || 0) >= 2);
 }
 
-/** 小念对你的把握（0–100）：7 个维度占 70，4 项条件占 30。 */
+/** 小念有多懂你（0–100）：7 个维度占 70，4 项条件占 30。 */
 export function grasp(me) {
   const dims = me.dimensions || [];
   const dimScore = dims.reduce((sum, d) => sum + clarity(d) * 2.5, 0);
@@ -64,7 +64,7 @@ export function refInfo(me, ref) {
     const list = ref === 'invest' ? [] : me.conditions?.[ref] || [];
     const auto = list.some((x) => x.fromAuto);
     return { kind: 'condition', key: ref, label: COND_LABEL[ref],
-      source: auto ? `「我的条件 · ${COND_LABEL[ref]}」，其中有小念从你的拍板里归纳、你确认过的` : `你在「我的条件 · ${COND_LABEL[ref]}」里写的`,
+      source: auto ? `「你的牌面 · ${COND_LABEL[ref]}」，其中有小念从你的拍板里归纳、你确认过的` : `你在「你的牌面 · ${COND_LABEL[ref]}」里写的`,
       effect: EFFECT[ref] };
   }
   const dim = (me.dimensions || []).find((d) => d.id === ref);
@@ -81,23 +81,26 @@ export function evidenceLines(evidence) {
 }
 
 function discoveryCard(p) {
-  const target = p.targetType === 'condition' ? COND_LABEL[p.condKey] || '我的条件' : dimName(p.dimId);
+  const target = p.targetType === 'condition' ? COND_LABEL[p.condKey] || '你的牌面' : dimName(p.dimId);
   const add = p.targetType === 'condition' ? p.addText : p.appendAbout || p.addText;
   const where = p.targetType === 'condition' ? `加进「${target}」` : `写进「${target}」的${p.appendAbout ? '「关于你」' : '目标'}`;
   return { id: `disc:${p.id}`, type: 'disc', discId: p.id, target, title: p.text, evidence: evidenceLines(p.evidence),
     effect: add ? `记下后，${where}：${add}` : `记下后，${where}。` };
 }
 
+/** 一个方向都还没聊过：新认识卡组变成「快速认识」，问全部 7 个方向。 */
+export function isOnboarding(me) {
+  return !(me.dimensions || []).some((d) => d.lit);
+}
+
 /**
- * 这周的新认识：先是小念从拍板里看出来的（待确认的新发现），再补问还没聊过的方向；
- * 一个方向都没聊过时问全部 7 个，否则最多补问 2 个。还没填时间时问一句时间。
+ * 这周的新认识：只放小念从拍板里看出来、等你确认的新发现；没有就整块不显示。
+ * 例外是一个方向都没聊过的新用户：卡组用来快速认识，问 7 个方向，还没填时间时再问一句时间。
  */
 export function deckCards(me) {
   const cards = (me.pendingDiscoveries || []).filter((p) => p.status === 'pending').map(discoveryCard);
-  const dims = me.dimensions || [];
-  const unlit = COPY.dimensions.filter((meta) => !dims.find((d) => d.id === meta.id)?.lit);
-  const fresh = unlit.length === COPY.dimensions.length;
-  for (const meta of fresh ? unlit : unlit.slice(0, 2)) {
+  if (!isOnboarding(me)) return cards;
+  for (const meta of COPY.dimensions) {
     cards.push({ id: `ask:${meta.id}`, type: 'ask', dimId: meta.id, target: meta.name, title: meta.openingPrompt, options: meta.initialOptions });
   }
   if (!(Number(me.conditions?.invest?.hoursPerWeek) > 0)) {
@@ -105,6 +108,45 @@ export function deckCards(me) {
       options: [{ hours: 3, label: '3 小时左右', hint: '零碎时间，先试小的' }, { hours: 8, label: '8 小时左右', hint: '周末能整块用一天' }, { hours: 15, label: '15 小时以上', hint: '可以认真搞一件事' }] });
   }
   return cards;
+}
+
+/* ---------- 能投入的：一周怎么拆 ---------- */
+
+export const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
+export const DAY_MAX = 6;
+const half = (n) => Math.round(n * 2) / 2;
+const sum = (arr) => +arr.reduce((a, b) => a + b, 0).toFixed(1);
+
+/** 没自己拆过时，按总时长推一个「周末为主、工作日晚上补一点」的分布。 */
+export function spreadWeek(hours) {
+  const h = Math.max(0, Number(hours) || 0);
+  if (!h) return [0, 0, 0, 0, 0, 0, 0];
+  const w = h <= 3 ? [0, 0, 0, 0, 0, 1, 0] : h <= 8 ? [0, 1, 0, 1, 0, 3, 3] : h <= 12 ? [0, 1, 1, 1, 0, 4, 3] : [1, 2, 1, 2, 1, 4, 4];
+  const total = sum(w);
+  const days = w.map((x) => half((x * h) / total));
+  const peak = days.indexOf(Math.max(...days));
+  days[peak] = Math.max(0, half(days[peak] + h - sum(days)));
+  return days;
+}
+
+/** 这一周每天的小时数：自己拆过用自己的，没拆过按总时长推。custom 表示是不是自己拆的。 */
+export function weekOf(invest) {
+  const own = Array.isArray(invest?.days) && invest.days.length === 7 ? invest.days.map((x) => Math.max(0, Number(x) || 0)) : null;
+  return { days: own || spreadWeek(invest?.hoursPerWeek), custom: Boolean(own) };
+}
+
+export const daysTotal = sum;
+
+/** 与后端 trialSlots 同一口径：每 4 小时一个试做槽位，1–4 个。 */
+export function slotsFor(hours) {
+  return Math.max(1, Math.min(4, Math.floor((Number(hours) || 0) / 4) || 2));
+}
+
+/** 每一步按多大的块来拆：周末有整块时间按半天，否则按一个晚上。 */
+export function stepSize(days) {
+  if (!sum(days)) return '';
+  if (Math.max(days[5], days[6]) >= 3) return '周末半天';
+  return Math.max(...days) >= 2 ? '一个晚上（约 2 小时）' : '1 小时';
 }
 
 /** 认识你多少天了（含今天）。 */

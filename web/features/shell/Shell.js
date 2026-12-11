@@ -7,7 +7,7 @@ import { Svg } from '../../ui/Svg.js';
 import { openAuthDialog } from '../auth/index.js';
 import { closeDrop, openDrop } from '../drop/index.js';
 import { FollowPage, closeFollowOverlays } from '../follow/index.js';
-import { MeChatPane, MePage, closeMeOverlays } from '../me/index.js';
+import { MePage, closeMeOverlays } from '../me/index.js';
 import { openSettings } from '../settings/index.js';
 import { SignalsPage, closeSignalDialogs } from '../signals/index.js';
 import {
@@ -143,13 +143,10 @@ function useCloseOverlaysOnRouteChange(current) {
   }, [current]);
 }
 
-/** 右侧对话栏开着吗：今日的「先聊两句」或「我」页的对话。 */
+/** 右侧对话栏开着吗：今日的「先聊两句」。「我」页的对话在页面自己的抽屉里。 */
 function useChatOpen(current) {
   const refineCard = useRefineCard();
-  const { meChat } = slices.me.value;
-  const { profileReady } = slices.server.value;
-  if (current === 'today') return Boolean(refineCard);
-  return current === 'me' && Boolean(meChat) && profileReady;
+  return current === 'today' && Boolean(refineCard);
 }
 
 /** 工作台外壳：左侧导航（手机为顶栏 + 底部标签栏）、当前页面、右侧对话栏。 */
@@ -172,7 +169,7 @@ export function Shell() {
           : html`<div class="stage"><p class="muted">正在读取你的工作台…</p></div>`}
       </main>
       <aside class="chat-pane" aria-label="和小念聊聊">
-        ${chatOpen ? (current === 'today' ? html`<${RefinePane} />` : html`<${MeChatPane} />`) : null}
+        ${chatOpen ? html`<${RefinePane} />` : null}
       </aside>
       <${MobileNav} current=${current} badges=${badges} />
     </div>

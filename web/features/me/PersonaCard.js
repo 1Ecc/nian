@@ -5,13 +5,10 @@ import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { Menu } from '../../ui/Menu.js';
-import { Svg } from '../../ui/Svg.js';
 import {
-  closeRef, openCondEdit, openDimension, openRef, setDeckMode, startDimChat, summarizeDiscoveries, togglePortrait, writePortrait,
+  closeRef, focusHand, openDimension, openRef, setDeckMode, startDimChat, summarizeDiscoveries, togglePortrait, writePortrait,
 } from './actions.js';
 import { ago, daysSince, portraitOf, refInfo } from './portrait.js';
-
-const MARK = '<path d="M5 19V10a7 7 0 0 1 14 0v9"/><circle cx="12" cy="17" r="1.6" fill="currentColor" stroke="none"/>';
 
 function RefPopover({ me, line, anchorIndex }) {
   const ref = useRef(null);
@@ -45,7 +42,7 @@ function RefPopover({ me, line, anchorIndex }) {
           ? html`
             <${Button} size="sm" variant="primary" onClick=${() => { closeRef(); startDimChat(info.key); }}>聊聊，改一下</${Button}>
             <${Button} size="sm" variant="ghost" onClick=${() => { closeRef(); openDimension(info.key); }}>看「${info.label}」</${Button}>`
-          : html`<${Button} size="sm" variant="primary" onClick=${() => { closeRef(); openCondEdit(info.key); }}>去改「${info.label}」</${Button}>`}
+          : html`<${Button} size="sm" variant="primary" onClick=${() => { closeRef(); focusHand(info.key); }}>去牌面上改「${info.label}」</${Button}>`}
       </div>
     </div>
   `;
@@ -58,7 +55,7 @@ function Stats({ me, filtered, authenticated }) {
     s.since ? { n: daysSince(s.since), label: '认识你的天数' } : null,
     { n: s.talks, label: '聊过的次数' },
     { n: s.decisions, label: '看过你的拍板' },
-    filtered > 0 ? { n: filtered, label: '本周替你筛掉' } : null,
+    s.blockedWeek > 0 ? { n: s.blockedWeek, label: '本周替你挡掉' } : filtered > 0 ? { n: filtered, label: '本周替你筛掉' } : null,
   ].filter(Boolean);
   return html`
     <div class="me-p-stats">
@@ -67,8 +64,8 @@ function Stats({ me, filtered, authenticated }) {
   `;
 }
 
-export function PersonaCard({ me, pending, authenticated }) {
-  const { portraitOpen, refOpen, fresh, busyPortrait, deckMode, deckEnd } = slices.me.value;
+export function PersonaCard({ me, pending, authenticated, deckMode }) {
+  const { portraitOpen, refOpen, fresh, busyPortrait, deckEnd } = slices.me.value;
   const week = slices.server.value.signals?.funnel?.week || {};
   const filtered = (Number(week.offtopic) || 0) + (Number(week.weak) || 0);
   const p = portraitOf(me);
@@ -83,7 +80,6 @@ export function PersonaCard({ me, pending, authenticated }) {
   return html`
     <article class=${cx('me-persona', !p && 'is-blank')} aria-label="小念眼里的你">
       <div class="me-p-top">
-        <span class="me-p-mark" aria-hidden="true"><${Svg} paths=${MARK} stroke=${2.2} /></span>
         <span class="me-p-who">小念眼里的你</span>
         ${updated ? html`<span class="me-p-when">· ${updated}</span>` : null}
         <span class="me-p-sp"></span>

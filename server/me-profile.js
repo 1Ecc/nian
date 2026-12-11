@@ -5,9 +5,15 @@ import { seedDimensions } from './db.js';
 export const dimNames = { career: '职业', interest: '兴趣', efficiency: '效率提升', finance: '金融', health: '健康', growth: '成长', other: '其他' };
 const matchEntries = (texts, prior = []) => texts.map(text => prior.find(row => row.text === text) || { text });
 
+export function hoursFromDays(days) {
+  return Math.round(days.reduce((sum, hours) => sum + hours, 0) * 10) / 10;
+}
+
 export function importProfile(db, profile, previous = {}) {
   const c = db.kvGet('me_conditions', { limits: [] });
-  db.kvSet('me_conditions', { ...c, invest: { hoursPerWeek: profile.hours, budgetPerMonth: profile.budget },
+  const invest = { ...c.invest, hoursPerWeek: profile.hours, budgetPerMonth: profile.budget };
+  if (invest.days && hoursFromDays(invest.days) !== invest.hoursPerWeek) delete invest.days;
+  db.kvSet('me_conditions', { ...c, invest,
     have: matchEntries(profile.have, c.have), wont: matchEntries(profile.wont, c.wont) });
   const remaining = new Set(profile.goals);
   const rows = db.all('SELECT * FROM me_dimensions WHERE user_id = $user');

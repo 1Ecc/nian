@@ -11,6 +11,7 @@ import {
 } from './actions.js';
 import { afterDecisionText, cardMetaLabel, effectiveCard } from './model.js';
 import { useHeightMorph } from './useSlideDeck.js';
+import { CapacityNote } from './CapacityNote.js';
 
 const VERDICTS = ['try', 'wait', 'pass'];
 const FACES = [
@@ -115,7 +116,7 @@ function OverviewFace({ card, eff, full }) {
       </div>
     </dl>
 
-    ${full ? html`<div class="today-capacity-note">● 这周在试的已经满了，建议先收口手头再开新的</div>` : null}
+    ${full ? html`<${CapacityNote} energy=${full} />` : null}
   `;
 }
 
@@ -321,7 +322,8 @@ export function DeckCard({ card, cardIndex = 0, cardTotal = 0, docked = false, f
 
   const isFixed = card.tier === 'blueprint';
   const eff = effectiveCard(card, today.refineSessions[card.id]);
-  const full = computeEnergySummary(server).isFull && card.suggest === 'try';
+  const energy = computeEnergySummary(server);
+  const full = energy.needsRoom && card.suggest === 'try' ? energy : null;
   return html`
     <article ref=${cardRef} class=${cx('today-card', card.slot === 'awaken' && 'is-awaken', isFixed && 'is-fixed', today.todayRefineId === card.id && 'is-refining', flash && 'card-jump-flash')} data-card-id=${card.id}>
       <div class="today-card-topbar">

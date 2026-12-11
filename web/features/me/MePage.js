@@ -1,26 +1,25 @@
-// 「我」：关于你。顶部是把握度和「小念眼里的你」人设卡，下面是这周的新认识（可收起 / 不看，处理完自动收走），
-// 再往下是七个方向和你的牌面。维度详情、条件编辑和右侧对话沿用原来的弹窗与对话栏。
+// 「我」：关于你。顶部是「懂你几分」和「小念眼里的你」人设卡，下面是这周的新认识（默认收起、没有就不显示、处理完自动收走），
+// 再往下是七个方向和你的牌面（就地改）。点方向打开右侧抽屉：看小念记下的、接着聊。
 import { html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { GuestPreviewGuard } from '../auth/index.js';
-import { ConditionDialog } from './ConditionDialog.js';
-import { DimensionDialog } from './DimensionDialog.js';
 import { DiscoveryDeck } from './DiscoveryDeck.js';
+import { MeDrawer } from './MeDrawer.js';
 import { DirectionGrid, HandSection } from './MeSections.js';
 import { PersonaCard } from './PersonaCard.js';
-import { deckCards, grasp } from './portrait.js';
+import { deckCards, grasp, isOnboarding } from './portrait.js';
 
 const EMPTY_ME = { dimensions: [], conditions: { invest: { hoursPerWeek: 0, budgetPerMonth: 0 }, have: [], wont: [], limits: [] }, pendingDiscoveries: [] };
 const RING = 2 * Math.PI * 44;
 
 function GraspRing({ value }) {
   return html`
-    <div class="me-ring" role="img" aria-label=${`小念对你的把握 ${value}%`}>
+    <div class="me-ring" role="img" aria-label=${`小念懂你 ${value}%`} title="聊过几个方向、每个方向有多清楚、牌面填全没有">
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <circle class="bg" cx="50" cy="50" r="44" />
         <circle class="fg" cx="50" cy="50" r="44" stroke-dasharray=${RING} stroke-dashoffset=${RING * (1 - value / 100)} />
       </svg>
-      <span class="me-ring-v"><b>${value}%</b><small>把握</small></span>
+      <span class="me-ring-v"><b>${value}%</b><small>懂你</small></span>
     </div>
   `;
 }
@@ -37,7 +36,11 @@ export function MePage() {
   const { authenticated } = slices.session.value;
   const me = { ...EMPTY_ME, ...(slices.server.value.me || {}) };
   const cards = deckCards(me);
+  const onboarding = isOnboarding(me);
   const pending = me.pendingDiscoveries.filter((p) => p.status === 'pending').length;
+  const { deckMode: storedMode, deckHandled } = slices.me.value;
+  // 默认收起；一个方向都没聊过的新用户默认展开，先快速认识一下。
+  const deckMode = storedMode === 'auto' ? (onboarding ? 'open' : 'collapsed') : storedMode;
 
   const content = html`
     <div class="me-page">
@@ -50,12 +53,12 @@ export function MePage() {
         <${GraspRing} value=${grasp(me)} />
       </header>
 
-      <${PersonaCard} me=${me} pending=${pending} authenticated=${authenticated} />
-      ${cards.length || slices.me.value.deckHandled.length ? html`<${DiscoveryDeck} cards=${cards} />` : null}
+      <${PersonaCard} me=${me} pending=${pending} authenticated=${authenticated} deckMode=${deckMode} />
+      ${cards.length || deckHandled.length ? html`<${DiscoveryDeck} cards=${cards} mode=${deckMode} onboarding=${onboarding} />` : null}
       <${DirectionGrid} me=${me} authenticated=${authenticated} />
       <${HandSection} me=${me} authenticated=${authenticated} />
 
-      ${authenticated ? html`<${DimensionDialog} /><${ConditionDialog} />` : null}
+      ${authenticated ? html`<${MeDrawer} />` : null}
     </div>
   `;
   if (!authenticated) return html`<${GuestPreviewGuard} modal=${ME_GUEST_MODAL}>${content}</${GuestPreviewGuard}>`;

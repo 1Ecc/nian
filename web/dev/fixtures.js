@@ -1358,9 +1358,9 @@ function createSeedState() {
           { text: '团队周报卡点雷达（#NIAN-009 作品成果）', fromAuto: true },
         ],
         wont: [
-          { text: '纯信息差搬运 / 矩阵洗稿起号' },
-          { text: '只做 Prompt 套壳、无差异化壁垒的小工具' },
-          { text: '需全职投入 2 个月以上才见第一轮反馈的重项目' },
+          { text: '纯信息差搬运 / 矩阵洗稿起号', blocked: 12 },
+          { text: '只做 Prompt 套壳、无差异化壁垒的小工具', blocked: 7 },
+          { text: '需全职投入 2 个月以上才见第一轮反馈的重项目', blocked: 3 },
         ],
         limits: [
           { text: '工作日晚上精力有限，主要靠周末整块时间' },
@@ -1380,7 +1380,7 @@ function createSeedState() {
         writtenAt: new Date(now - 3 * 3600 * 1000).toISOString(),
         stale: false,
       },
-      stats: { since: new Date(now - 21 * 86400 * 1000).toISOString(), talks: 4, decisions: 31 },
+      stats: { since: new Date(now - 21 * 86400 * 1000).toISOString(), talks: 4, decisions: 31, blockedWeek: 22 },
       pendingDiscoveries: [
         {
           id: 'disc-1',

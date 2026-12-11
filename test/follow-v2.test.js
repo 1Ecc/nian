@@ -255,6 +255,7 @@ test('state.follow 字段完整、读取真实统计，并完整保留旧版顶�
   assert.deepEqual(keys(state.follow), ['achievements', 'drops', 'history', 'records', 'seals', 'slots', 'stats', 'trials', 'waits', 'works']);
   assert.deepEqual(state.follow.slots, {
     maxSlots: 1, usedSlots: 1, weeklyBudgetHours: 6, usedWeeklyHours: 4, remainingWeeklyHours: 2,
+    allowOverCap: false, isFull: true,
   });
   assert.deepEqual(keys(state.follow.trials[0]),
     ['cardId', 'day', 'due', 'goal', 'id', 'notes', 'pass', 'serial', 'startDay', 'steps', 'stop', 'tier', 'title', 'total', 'weeklyHours'].sort());

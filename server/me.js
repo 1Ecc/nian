@@ -2,10 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { feedback } from './feedback.js';
 import { UserError } from './follow.js';
-import { dimNames, initializeMe, projectProfile } from './me-profile.js';
+import { dimNames, hoursFromDays, initializeMe, projectProfile } from './me-profile.js';
 import { getProfile } from './profile.js';
 import { DimensionDraft, investment } from './pipeline/schemas.js';
-import { nowIso } from './util.js';
+import { dayOf, nowIso, shiftDay } from './util.js';
 
 export function input(schema, value) {
   const result = schema.safeParse(value);
@@ -36,13 +36,34 @@ export function proposalView(p) {
     text: p.text, evidence: p.evidence, status: p.status, createdAt: p.created_at };
 }
 
-export function getMe(db, config) {
+export function getMe(db, config, day = dayOf(new Date(), config.tz)) {
   ensureMe(db, config);
-  const dimensions = db.all('SELECT * FROM me_dimensions WHERE user_id = $user ORDER BY lit DESC, CASE WHEN lit=1 THEN updated_at END DESC,rowid');
+  const rows = db.all('SELECT * FROM me_dimensions WHERE user_id = $user ORDER BY lit DESC, CASE WHEN lit=1 THEN updated_at END DESC,rowid');
   const events = Map.groupBy(db.all('SELECT * FROM me_dimension_events WHERE user_id = $user AND revoked=0 ORDER BY created_at DESC,rowid DESC'), e => e.dim_id);
-  const view = { dimensions: dimensions.map(row => dimensionView(row, events.get(row.id) ?? [])), conditions: db.kvGet('me_conditions'),
-    pendingDiscoveries: db.all("SELECT * FROM learned_proposals WHERE user_id = $user AND status='pending' ORDER BY created_at DESC,rowid").map(proposalView) };
-  return { ...view, portrait: portraitView(db.kvGet('me_portrait'), portraitBasis(view)), stats: meStats(db) };
+  const dimensions = rows.map(row => dimensionView(row, events.get(row.id) ?? []));
+  const conditions = db.kvGet('me_conditions');
+  const { byText, blockedWeek } = weeklyWontHits(db, day);
+  const pendingDiscoveries = db.all("SELECT * FROM learned_proposals WHERE user_id = $user AND status='pending' ORDER BY created_at DESC,rowid").map(proposalView);
+  return {
+    dimensions,
+    conditions: { ...conditions, wont: conditions.wont.map(row => ({ ...row, blocked: byText.get(row.text.trim()) ?? 0 })) },
+    pendingDiscoveries,
+    portrait: portraitView(db.kvGet('me_portrait'), portraitBasis({ dimensions, conditions })),
+    stats: { ...meStats(db), blockedWeek },
+  };
+}
+
+function weeklyWontHits(db, day) {
+  const byText = new Map();
+  let blockedWeek = 0;
+  for (let offset = 0; offset < 7; offset++) {
+    const counts = db.kvGet(`wont_hits:${shiftDay(day, -offset)}`, {});
+    for (const [text, count] of Object.entries(counts)) {
+      byText.set(text, (byText.get(text) ?? 0) + count);
+      blockedWeek += count;
+    }
+  }
+  return { byText, blockedWeek };
 }
 
 /** 画像依据的指纹：点亮维度的三块内容 + 条件。变了就说明小念写的那段话过时了。 */
@@ -103,13 +124,20 @@ export function revokeEvent(db, id, eventId) {
 
 const entry = z.string().trim().min(1).max(200);
 const entries = z.array(z.union([entry, z.strictObject({ text: entry, fromAuto: z.boolean().optional() })])).max(40);
-const patch = z.strictObject({ invest: z.strictObject(investment).optional(),
+const patch = z.strictObject({ invest: z.strictObject({
+  ...investment, days: z.array(z.number().min(0).max(24)).length(7).optional(), allowOverCap: z.boolean().optional(),
+}).optional(),
   have: entries.optional(), wont: entries.optional(), limits: entries.optional() });
 export function storeConditions(db, body) {
   const edit = input(patch, body);
   if (!Object.keys(edit).length || (edit.invest && !Object.keys(edit.invest).length)) throw new UserError('请选择要更新的条件');
   const c = db.kvGet('me_conditions');
-  Object.assign(c.invest, edit.invest);
+  if (edit.invest) {
+    const { days, hoursPerWeek } = edit.invest;
+    Object.assign(c.invest, edit.invest);
+    if (days) c.invest.hoursPerWeek = hoursFromDays(days);
+    else if (hoursPerWeek !== undefined) delete c.invest.days;
+  }
   for (const key of ['have', 'wont', 'limits']) {
     if (edit[key]) c[key] = edit[key].map(v => typeof v === 'string' ? c[key].find(row => row.text === v) || { text: v } : v);
   }

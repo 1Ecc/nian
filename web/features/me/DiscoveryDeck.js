@@ -1,14 +1,14 @@
-// 「这周的新认识」卡组：小念从拍板里看出来的认识 + 还没聊过的方向，一张张拍板。
-// 可以收起成一行、可以整块不看（记在本机）；这一轮处理完先显示一行收尾，几秒后整块收走。
+// 「这周的新认识」卡组：小念从拍板里看出来的认识，一张张拍板；没有就整块不显示。默认收起成一行，点开再看。
+// 一个方向都没聊过的新用户，这里变成「快速认识」，问 7 个方向。可以整块不看（记在本机）；处理完先一行收尾，几秒后收走。
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
-import { answerAsk, markHandled, nudgeInvest, resolveDiscovery, setDeckMode } from './actions.js';
+import { answerAsk, markHandled, resolveDiscovery, setDeckMode, setHours } from './actions.js';
 
 const KIND = {
   disc: (c) => `从你的拍板里看出来的 · 改「${c.target}」`,
-  ask: (c) => `还没聊过 · ${c.target}`,
+  ask: (c) => `聊三句 · ${c.target}`,
   time: () => '能投入的',
 };
 
@@ -50,8 +50,8 @@ function AskBody({ card, onAnswer }) {
   `;
 }
 
-export function DiscoveryDeck({ cards }) {
-  const { deckMode, deckHandled, deckEnd } = slices.me.value;
+export function DiscoveryDeck({ cards, mode: deckMode, onboarding }) {
+  const { deckHandled, deckEnd } = slices.me.value;
   const [leaving, setLeaving] = useState(null);
   const busy = useRef(false);
   const queue = cards.filter((c) => !deckHandled.includes(c.id));
@@ -73,7 +73,7 @@ export function DiscoveryDeck({ cards }) {
   const no = (card) => finish(card, 'no', () => resolveDiscovery(card.discId, 'dismiss'));
   const skip = (card) => finish(card, 'skip');
   const answer = (card, value) => {
-    if (card.type === 'time') return finish(card, 'answer', () => { nudgeInvest('hoursPerWeek', value.hours - (Number(slices.server.peek().me?.conditions?.invest?.hoursPerWeek) || 0)); });
+    if (card.type === 'time') return finish(card, 'answer', () => { setHours(value.hours); });
     return finish(card, 'answer', () => answerAsk(card.dimId, value));
   };
 
@@ -99,17 +99,17 @@ export function DiscoveryDeck({ cards }) {
   if (deckMode === 'hidden' || deckEnd === 'gone') return null;
   if (deckEnd === 'done' || (!current && deckHandled.length)) {
     return html`<section class=${cx('me-deck-sec', 'is-done')} aria-label="这周的新认识">
-      <p class="me-deck-end" role="status"><span aria-hidden="true">✓</span>这一轮认识完了，记下的已经写进上面的「关于你」。</p>
+      <p class="me-deck-end" role="status"><span aria-hidden="true">✓</span>${onboarding ? '认识好了。明早的卡会按上面这份「你」来挑。' : '这一轮认识完了，记下的已经写进上面的「关于你」。'}</p>
     </section>`;
   }
   if (!current) return null;
 
   const head = html`
     <div class="me-sec-head">
-      <h2 class="me-sec-title">这周的新认识 <small>${done + 1} / ${total}</small></h2>
+      <h2 class="me-sec-title">${onboarding ? '快速认识' : '这周的新认识'} <small>${deckMode === 'collapsed' ? `${queue.length} 条待看` : `${done + 1} / ${total}`}</small></h2>
       <div class="me-sec-acts">
         <button type="button" class="me-link" onClick=${() => setDeckMode(deckMode === 'collapsed' ? 'open' : 'collapsed')}>${deckMode === 'collapsed' ? '展开' : '收起'}</button>
-        <button type="button" class="me-link" onClick=${() => setDeckMode('hidden')}>不想看这个</button>
+        <button type="button" class="me-link" onClick=${() => setDeckMode('hidden')}>${onboarding ? '先跳过' : '不想看这个'}</button>
       </div>
     </div>`;
 

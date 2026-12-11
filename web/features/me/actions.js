@@ -1,7 +1,9 @@
 // 「我」页的动作：读写 slices.me，调用后端；会改 /api/state 的动作随后吃下新的整份 state。
+import { COPY } from '../../copy.js';
 import { client } from '../../core/api.js';
 import { applyServerState, DECK_MODE_KEY, patch, setServerState, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
+import { DAY_MAX, daysTotal, weekOf } from './portrait.js';
 
 const cur = () => slices.me.peek();
 const set = (partial) => patch('me', partial);
@@ -11,53 +13,51 @@ const sync = applyServerState;
 function mergeMe(res) {
   if (res?.me) setServerState({ ...slices.server.peek(), me: res.me });
 }
+const dimName = (id) => COPY.dimensions.find((d) => d.id === id)?.name || '';
 
-/* ---------- 弹窗 ---------- */
+/* ---------- 右侧抽屉：某个方向的详情与对话，或更新牌面的对话 ---------- */
 
-export const closeMeDialogs = () => {
-  if (cur().dimDialog || cur().condDialog) set({ dimDialog: null, condDialog: null });
-};
-export const patchDimDialog = (partial) => set({ dimDialog: { ...cur().dimDialog, ...partial } });
-export const openCondEdit = (key) => set({ condDialog: key });
+export const patchDrawer = (partial) => set({ drawer: { ...cur().drawer, ...partial } });
 
-/** 点亮过的维度看详情，还没聊过的直接开聊。 */
+/** 点亮过的方向先看记下了什么，还没聊过的直接开聊。 */
 export function openDimension(dimId) {
   const dim = (slices.server.peek().me?.dimensions || []).find((d) => d.id === dimId);
-  if (dim?.lit) return set({ dimDialog: { dimId, menuOpen: false, editing: false }, condDialog: null });
+  if (dim?.lit) return set({ drawer: { mode: 'dim', dimId, editing: false }, meChat: null });
   return startDimChat(dimId);
 }
 
-/* ---------- 对话栏 ---------- */
+export function closeDrawer() {
+  if (cur().drawer || cur().meChat) set({ drawer: null, meChat: null });
+}
 
-export function closeMeChat() {
-  if (cur().meChat) {
-    set({ meChat: null });
-  }
+/** 从对话回到这个方向的详情（只对点亮过的方向有意义）。 */
+export function backToDetail() {
+  set({ meChat: null, drawer: { ...cur().drawer, editing: false } });
 }
 
 /** 换页或退出时收起所有「我」的浮层。 */
 export function closeMeOverlays() {
-  closeMeDialogs();
-  closeMeChat();
+  closeDrawer();
   if (cur().refOpen) set({ refOpen: null });
 }
 
-async function openChat(session, request) {
-  set({ dimDialog: null, condDialog: null, busyMeChat: true, meChat: { round: 0, savedRound: -1, messages: [], draft: null, ...session } });
+async function openChat(drawer, request) {
+  set({ drawer, busyMeChat: true, meChat: { round: 0, savedRound: -1, messages: [], draft: null, ...request } });
   try {
     const res = await client.sendMeDialog(request);
     set({ meChat: res.session });
     mergeMe(res);
   } catch (err) {
     report(err);
-    set({ meChat: null });
+    set({ meChat: null, drawer: drawer.mode === 'dim' && isLit(drawer.dimId) ? { ...drawer, editing: false } : null });
   } finally {
     set({ busyMeChat: false });
   }
 }
+const isLit = (dimId) => Boolean((slices.server.peek().me?.dimensions || []).find((d) => d.id === dimId)?.lit);
 
-export const startDimChat = (dimId) => openChat({ mode: 'dimension', dimId }, { mode: 'dimension', dimId });
-export const startConditionsChat = () => openChat({ mode: 'conditions' }, { mode: 'conditions' });
+export const startDimChat = (dimId) => openChat({ mode: 'dim', dimId, editing: false }, { mode: 'dimension', dimId });
+export const startConditionsChat = () => openChat({ mode: 'cond' }, { mode: 'conditions' });
 
 export async function sendChatMessage(text) {
   const chat = cur().meChat;
@@ -86,18 +86,28 @@ export function pickChatOption(index) {
   return option ? sendChatMessage(option) : undefined;
 }
 
+/** 「再聊两句」：先把这一轮的草稿收起来，接着聊。 */
+export function dismissDraft() {
+  const chat = cur().meChat;
+  if (chat) set({ meChat: { ...chat, draftHiddenRound: chat.round } });
+}
+
+/** 记下对话整理出的草稿：方向点亮（或更新），抽屉收起，格子闪一下。 */
 export async function commitChat() {
   const chat = cur().meChat;
   if (!chat?.draft || !chat.id) return;
+  const wasLit = chat.dimId ? isLit(chat.dimId) : false;
   try {
     const res = await client.commitMeDialog({ sessionId: chat.id });
-    set({ meChat: res.session || cur().meChat });
     sync(res);
+    set({ meChat: null, drawer: null });
     if (chat.mode === 'dimension' && chat.dimId) {
       set({ justLitDimId: chat.dimId });
-      setTimeout(() => { if (cur().justLitDimId === chat.dimId) set({ justLitDimId: null }); }, 900);
+      setTimeout(() => { if (cur().justLitDimId === chat.dimId) set({ justLitDimId: null }); }, 1500);
+      toast(wasLit ? `「${dimName(chat.dimId)}」更新了` : `「${dimName(chat.dimId)}」点亮了，小念更懂你一点`);
+    } else {
+      toast('牌面更新了');
     }
-    toast(chat.mode === 'conditions' ? '已同步更新「我的条件」' : '已写入并同步左侧档案');
   } catch (err) { report(err); }
 }
 
@@ -143,7 +153,7 @@ function rememberDeckMode(mode) {
   } catch { /* 本机存不了就只在这次生效 */ }
 }
 
-/** open / collapsed / hidden。hidden 记在本机，下次打开也不展开。 */
+/** open / collapsed / hidden。hidden 记在本机，下次打开也不显示。 */
 export function setDeckMode(mode) {
   rememberDeckMode(mode);
   set({ deckMode: mode, deckEnd: null });
@@ -179,14 +189,23 @@ export async function writePortrait() {
   } catch (err) { report(err); } finally { set({ busyPortrait: false }); }
 }
 
-/* ---------- 维度 ---------- */
+/** 人设卡上点「去改」：滚到牌面上那一块，闪一下，就地改。 */
+let focusTimer;
+export function focusHand(key) {
+  set({ handFocus: key, refOpen: null });
+  globalThis.document?.getElementById(`me-hand-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => set({ handFocus: null }), 1800);
+}
+
+/* ---------- 方向 ---------- */
 
 /** 返回是否保存成功。 */
 export async function saveDimension(dimId, { about, goals, summary }) {
   try {
     sync(await client.putDimension(dimId, { about, goals, summary }));
-    if (cur().dimDialog) patchDimDialog({ editing: false });
-    toast('已保存修改');
+    if (cur().drawer) patchDrawer({ editing: false });
+    toast('改好了');
     return true;
   } catch (err) { report(err); return false; }
 }
@@ -194,7 +213,7 @@ export async function saveDimension(dimId, { about, goals, summary }) {
 export async function resetDimension(dimId) {
   try {
     sync(await client.resetDimension(dimId));
-    toast('已清空该维度，重新开始聊吧');
+    toast('清空了，重新聊吧');
     await startDimChat(dimId);
   } catch (err) { report(err); }
 }
@@ -202,51 +221,112 @@ export async function resetDimension(dimId) {
 export async function revokeTimeline(dimId, eventId) {
   try {
     sync(await client.revokeTimelineEvent(dimId, eventId));
-    toast('已撤回这条推断');
+    toast('撤回了这条推断');
   } catch (err) { report(err); }
 }
 
-/* ---------- 条件 ---------- */
+/* ---------- 牌面：直接在卡上改 ---------- */
 
-const listOf = (key) => [...(slices.server.peek().me?.conditions?.[key] || [])];
-
-/** 牌面上直接加减小时或预算：先改页面，停手 600ms 后再存。 */
-let investTimer;
-export function nudgeInvest(field, delta) {
+const condOf = () => slices.server.peek().me?.conditions;
+function patchConditions(partial) {
   const server = slices.server.peek();
   const cond = server.me?.conditions;
   if (!cond) return;
-  const limits = { hoursPerWeek: [1, 80], budgetPerMonth: [0, 100000] }[field];
-  const value = Math.min(limits[1], Math.max(limits[0], (Number(cond.invest?.[field]) || 0) + delta));
-  setServerState({ ...server, me: { ...server.me, conditions: { ...cond, invest: { ...cond.invest, [field]: value } } } });
+  setServerState({ ...server, me: { ...server.me, conditions: { ...cond, ...partial } } });
+}
+
+/** 发给后端的投入：自己拆过一周才带 days，否则只带总时长（后端据此清掉旧的拆分）。 */
+function investPayload(invest, custom) {
+  const out = { hoursPerWeek: Number(invest.hoursPerWeek) || 0, budgetPerMonth: Number(invest.budgetPerMonth) || 0 };
+  if (custom && Array.isArray(invest.days)) out.days = invest.days;
+  if (typeof invest.allowOverCap === 'boolean') out.allowOverCap = invest.allowOverCap;
+  return out;
+}
+
+/** 先改页面，停手 600ms 后再存。 */
+let investTimer;
+function setInvest(next, { custom, now = false } = {}) {
+  const cond = condOf();
+  if (!cond) return;
+  const invest = { ...cond.invest, ...next };
+  if (!custom) delete invest.days;
+  patchConditions({ invest });
   clearTimeout(investTimer);
-  investTimer = setTimeout(async () => {
-    const invest = slices.server.peek().me?.conditions?.invest || {};
-    try { sync(await client.putConditions({ invest: { hoursPerWeek: invest.hoursPerWeek, budgetPerMonth: invest.budgetPerMonth } })); } catch (err) { report(err); }
-  }, 600);
+  const save = async () => {
+    try { sync(await client.putConditions({ invest: investPayload(slices.server.peek().me?.conditions?.invest || invest, custom) })); } catch (err) { report(err); }
+  };
+  if (now) return save();
+  investTimer = setTimeout(save, 600);
+  return undefined;
 }
 
-export async function saveInvest(hoursPerWeek, budgetPerMonth) {
-  try {
-    sync(await client.putConditions({ invest: { hoursPerWeek: Math.max(1, hoursPerWeek || 8), budgetPerMonth: Math.max(0, budgetPerMonth || 0) } }));
-    closeMeDialogs();
-    toast('投入预算已更新');
-  } catch (err) { report(err); }
+const clampHours = (v) => Math.min(80, Math.max(0, Math.round((Number(v) || 0) * 2) / 2));
+
+/** 总时长加减：自己拆过一周的，就在最多的那天上加减，保留你拆的形状。 */
+export function nudgeHours(delta) {
+  const invest = condOf()?.invest || {};
+  const { days, custom } = weekOf(invest);
+  if (!custom) return setInvest({ hoursPerWeek: clampHours((Number(invest.hoursPerWeek) || 0) + delta) || (delta > 0 ? delta : 1) });
+  const next = [...days];
+  const peak = next.indexOf(Math.max(...next));
+  next[peak] = Math.max(0, Math.min(24, next[peak] + delta));
+  return setInvest({ days: next, hoursPerWeek: daysTotal(next) }, { custom: true });
 }
 
-export async function addCondition(key, text) {
-  const value = String(text || '').trim();
-  if (!value) return false;
+export function setHours(value) {
+  const h = clampHours(value);
+  if (!h) return toast('每周至少留 1 小时给自己');
+  return setInvest({ hoursPerWeek: h });
+}
+
+/** 点一天：这天加 1 小时，到 6 小时再点归零。 */
+export function tapDay(index) {
+  const invest = condOf()?.invest || {};
+  const next = [...weekOf(invest).days];
+  next[index] = next[index] >= DAY_MAX ? 0 : Math.floor(next[index]) + 1;
+  return setInvest({ days: next, hoursPerWeek: daysTotal(next) }, { custom: true });
+}
+
+/** 不按自己拆的了，回到按总时长自动分。 */
+export function resetWeek() {
+  return setInvest({}, { custom: false, now: true });
+}
+
+export function nudgeBudget(delta) {
+  const invest = condOf()?.invest || {};
+  return setInvest({ budgetPerMonth: Math.min(100000, Math.max(0, (Number(invest.budgetPerMonth) || 0) + delta)) }, { custom: weekOf(invest).custom });
+}
+
+export function setBudget(value) {
+  const invest = condOf()?.invest || {};
+  return setInvest({ budgetPerMonth: Math.min(100000, Math.max(0, Math.round(Number(value) || 0))) }, { custom: weekOf(invest).custom });
+}
+
+/** 在试满了也照样开新的。 */
+export function setAllowOverCap(on) {
+  const invest = condOf()?.invest || {};
+  const done = setInvest({ allowOverCap: Boolean(on) }, { custom: weekOf(invest).custom, now: true });
+  toast(on ? '好，在试满了也照样让你开新的' : '回到按上限来');
+  return done;
+}
+
+/** 手里的牌 / 不碰的 / 现实限制：整列存。只回写 text 与 fromAuto。 */
+export async function saveList(key, list) {
+  const clean = [];
+  for (const item of list) {
+    const text = String(item.text || '').trim();
+    if (!text || clean.some((x) => x.text === text)) continue;
+    clean.push(item.fromAuto ? { text, fromAuto: true } : { text });
+  }
+  const before = condOf()?.[key] || [];
+  const blocked = new Map(before.map((x) => [x.text, x.blocked]));
+  patchConditions({ [key]: clean.map((x) => (blocked.has(x.text) && blocked.get(x.text) != null ? { ...x, blocked: blocked.get(x.text) } : x)) });
   try {
-    sync(await client.putConditions({ [key]: [...listOf(key), { text: value }] }));
-    toast('已添加条件');
+    sync(await client.putConditions({ [key]: clean }));
     return true;
-  } catch (err) { report(err); return false; }
-}
-
-export async function removeCondition(key, index) {
-  const list = listOf(key);
-  if (index < 0 || index >= list.length) return;
-  list.splice(index, 1);
-  try { sync(await client.putConditions({ [key]: list })); } catch (err) { report(err); }
+  } catch (err) {
+    report(err);
+    patchConditions({ [key]: before });
+    return false;
+  }
 }

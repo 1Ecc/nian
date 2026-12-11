@@ -126,17 +126,16 @@ export function createInitialState() {
       emergingDialogId: null,
       cardPreviewId: null,
     },
-    /** 我。meChat 是右侧对话栏的会话。 */
+    /** 我。drawer 是右侧抽屉（某个方向的详情 / 对话，或更新牌面的对话）；meChat 是抽屉里的对话会话。 */
     me: {
       justLitDimId: null,
+      drawer: null,
       meChat: null,
       busyMeChat: false,
       busySummarize: false,
-      /** 维度详情弹窗：{ dimId, menuOpen, editing } */
-      dimDialog: null,
-      /** 条件编辑弹窗：条件的 key（invest / have / wont / limits） */
-      condDialog: null,
-      /** 「这周的新认识」：open / collapsed / hidden（hidden 记在本机）；handled 是这次打开后处理过的卡 id。 */
+      /** 人设卡上点「去改」时，牌面上要闪一下的那块：invest / have / wont / limits */
+      handFocus: null,
+      /** 「这周的新认识」：auto（新用户展开、其余默认收起）/ open / collapsed / hidden（hidden 记在本机）；handled 是这次打开后处理过的卡 id。 */
       deckMode: readDeckMode(),
       deckHandled: [],
       /** 卡组这一轮全处理完：done 先显示一行收尾，随后 gone 整块收走。 */
@@ -173,7 +172,7 @@ export function createInitialState() {
 
 export const DECK_MODE_KEY = 'nian-me-deck';
 function readDeckMode() {
-  try { return globalThis.localStorage?.getItem(DECK_MODE_KEY) === 'hidden' ? 'hidden' : 'open'; } catch { return 'open'; }
+  try { return globalThis.localStorage?.getItem(DECK_MODE_KEY) === 'hidden' ? 'hidden' : 'auto'; } catch { return 'auto'; }
 }
 
 const initial = createInitialState();

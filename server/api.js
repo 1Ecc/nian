@@ -132,7 +132,7 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
     ['POST', /^\/api\/signals\/emerging\/([\w-]+)\/promote$/, ([id]) => ({ ...promote(db, id, today()), state: state() })],
     ['POST', /^\/api\/signals\/items\/(.+)\/rescue$/, ([id], b) => { rescue(db, id, b); return state(); }],
 
-    ['GET', /^\/api\/me$/, () => getMe(db, config)],
+    ['GET', /^\/api\/me$/, () => getMe(db, config, today())],
     ['GET', /^\/api\/me\/dimensions\/([\w-]+)$/, ([id]) => { ensureMe(db, config); return { dimension: dimension(db, id) }; }],
     ['PUT', /^\/api\/me\/dimensions\/([\w-]+)$/, ([id], b) => editDimension(id, () =>
       storeDimension(db, id, b, { day: today(), kind: 'manual', title: '手动微调了内容' }))],
@@ -143,7 +143,7 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
       updateMe(db, config, () => storeConditions(db, b));
       return meResult({ conditions: db.kvGet('me_conditions') });
     }],
-    ['POST', /^\/api\/me\/dialog$/, async (_m, b) => ({ session: await dialog(meContext(), b), me: getMe(db, config) })],
+    ['POST', /^\/api\/me\/dialog$/, async (_m, b) => ({ session: await dialog(meContext(), b), me: getMe(db, config, today()) })],
     ['POST', /^\/api\/me\/dialog\/commit$/, (_m, b) => meResult({ session: commitDialog(meContext(), b) })],
     ['POST', /^\/api\/me\/portrait$/, async () => meResult({ portrait: await writePortrait(meContext()) })],
     ['POST', /^\/api\/(?:me\/discoveries|learn)\/summarize$/, async () => meResult({ proposals: await summarize(meContext()) })],

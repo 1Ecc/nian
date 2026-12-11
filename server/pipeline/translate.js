@@ -40,23 +40,27 @@ function sharedBlock(day, shifts, numbered) {
 
 function userBlock(db, day, profile, summary = false) {
   const out = ['## 用户档案'];
+  const conditions = db.kvGet('me_conditions');
   out.push(`目标（按优先级）：${profile.goals.map((g, i) => `${i + 1}. ${g}`).join('；') || '（还没填）'}`);
   out.push(`每周能投入 ${profile.hours} 小时；每月愿意花 ¥${profile.budget}`);
   if (!summary) out.push(`已有的：${profile.have.join('、') || '（还没填）'}`);
-  out.push(`不做的：${profile.wont.join('、') || '（没有写）'}`);
+  const wont = conditions?.wont?.map(row => row.text.trim()) ?? profile.wont;
+  out.push(`不做的：${wont.length ? JSON.stringify(wont) : '（没有写）'}`);
   if (!summary) {
     for (const dim of db.all('SELECT id, about, goals_json FROM me_dimensions WHERE user_id = $user AND lit = 1 ORDER BY updated_at DESC')) {
       out.push(`${dim.id}：${dim.about} · ${JSON.parse(dim.goals_json).join('、')}`);
     }
-    const limits = db.kvGet('me_conditions')?.limits || [];
+    const limits = conditions?.limits || [];
     if (limits.length) out.push(`限制：${limits.map(v => v.text).join('、')}`);
     const learned = (profile.learned || []).filter((l) => !l.off);
     if (learned.length) out.push(`之前的推断（用户没有否认）：${learned.map((l) => l.t).join('；')}`);
   }
 
   const trying = db.all('SELECT title, total_days, start_day, weekly_hours FROM trials WHERE user_id = $user AND result IS NULL');
-  const { usedSlots, maxSlots, usedWeeklyHours, weeklyBudgetHours, remainingWeeklyHours } = trialSlots(db, profile, trying);
+  const { usedSlots, maxSlots, usedWeeklyHours, weeklyBudgetHours, remainingWeeklyHours, isFull, allowOverCap } = trialSlots(db, profile, trying);
   out.push(`在试占用：${usedSlots}/${maxSlots} 个槽位，每周已占 ${usedWeeklyHours}/${weeklyBudgetHours} 小时，剩余 ${remainingWeeklyHours} 小时`);
+  if (allowOverCap) out.push('用户允许超出上限开新的在试');
+  else if (isFull) out.push('在试已满：照常挑卡写卡；建议试一下的卡在成本里提醒用户先收口一件在试或加时间');
   if (!summary) {
     out.push('', '## 正在试', ...(trying.length ? trying.map((t) => `- 《${t.title}》第 ${Math.min(t.total_days, daysBetween(t.start_day, day) + 1)} 天，共 ${t.total_days} 天`) : ['（没有）']));
   }
@@ -118,6 +122,19 @@ async function rankShifts({ db, llm, config, day, profile, candidates, limits, s
   for (const { shiftKey, reason } of result.data.skipped) {
     if (skipped.size >= 10) break;
     if (keys.has(shiftKey) && !picks.has(shiftKey) && !skipped.has(shiftKey)) skipped.set(shiftKey, clip(reason, 25));
+  }
+  const wontEntries = db.kvGet('me_conditions')?.wont;
+  if (wontEntries?.length) {
+    const texts = new Set(wontEntries.map(row => row.text.trim()));
+    const seen = new Set();
+    const hits = new Map();
+    for (const { shiftKey, wont } of result.data.wontHits) {
+      const text = wont.trim();
+      if (!keys.has(shiftKey) || picks.has(shiftKey) || seen.has(shiftKey) || !texts.has(text)) continue;
+      seen.add(shiftKey);
+      hits.set(text, (hits.get(text) ?? 0) + 1);
+    }
+    db.kvSet(`wont_hits:${day}`, Object.fromEntries(hits));
   }
   return { picks, skipped, waitChecks: result.data.waitChecks, emptyNote: result.data.emptyNote };
 }
