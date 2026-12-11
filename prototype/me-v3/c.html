@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>我 · C 工作台</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+.studio { display: grid; grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: auto minmax(0, 1fr); height: 100vh; }
+.thread, .doc { min-height: 0; }
+.strip { grid-column: 1 / -1; border-bottom: 1px solid var(--line); background: var(--surface); padding: 14px 28px; display: flex; align-items: center; gap: 22px; min-height: 76px; transition: background .3s var(--ease); }
+.strip.dirty { background: var(--paper); box-shadow: inset 0 -2px 0 var(--accent); }
+.strip-k { display: grid; gap: 2px; flex: none; }
+.strip-k span { font-size: 11px; letter-spacing: .08em; color: var(--ink-3); }
+.strip-k b { font: 700 var(--fs-md) var(--font-serif); }
+.funnel { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--ink-2); flex: none; }
+.funnel b { font: 700 var(--fs-lg) var(--font-serif); color: var(--ink); font-variant-numeric: tabular-nums; }
+.funnel svg { width: 14px; height: 14px; color: var(--ink-4); }
+.chg { display: flex; gap: 8px; overflow-x: auto; min-width: 0; flex: 1; scrollbar-width: none; }
+.cc { flex: none; display: flex; align-items: center; gap: 6px; max-width: 280px; padding: 6px 10px; border-radius: 10px; font-size: var(--fs-xs); border: 1px solid var(--line); background: var(--bg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: pop .35s var(--ease); }
+.cc span { overflow: hidden; text-overflow: ellipsis; }
+.cc i { font-style: normal; font-weight: 700; flex: none; }
+.cc.plus { border-color: rgba(22,163,74,.35); background: var(--live-soft); } .cc.plus i { color: var(--live); }
+.cc.minus { border-color: rgba(185,28,28,.25); background: var(--danger-soft); text-decoration: line-through; color: var(--ink-3); } .cc.minus i { color: var(--danger); }
+.cc.note { border-style: dashed; }
+@keyframes pop { from { opacity: 0; transform: scale(.92); } }
+.strip-acts { display: flex; gap: 8px; flex: none; }
+
+.doc { overflow: auto; padding: 32px 40px 80px; }
+.doc-in { max-width: 680px; margin: 0 auto; display: grid; gap: 34px; }
+.doc-h { display: grid; gap: 6px; }
+.doc-h h1 { font: 700 var(--fs-2xl)/1.3 var(--font-serif); }
+.doc-h p { font-size: var(--fs-sm); color: var(--ink-3); }
+.grp { display: grid; gap: 4px; }
+.grp-h { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 8px; border-bottom: 1px solid var(--line-strong); margin-bottom: 4px; }
+.grp-h h2 { font-size: var(--fs-xs); letter-spacing: .12em; color: var(--ink-3); font-weight: 700; }
+.grp-h span { font-size: var(--fs-xs); color: var(--ink-3); }
+.d { border-radius: 12px; padding: 12px 12px 12px 14px; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 4px 12px; position: relative; transition: background .2s; }
+.d:hover { background: var(--surface); }
+.d.focus { background: var(--surface); box-shadow: inset 3px 0 0 var(--accent); }
+.d .ic { color: var(--ink-2); margin-top: 1px; }
+.d-name { font-weight: 700; font-size: var(--fs-md); display: flex; gap: 8px; align-items: center; }
+.d-meta { display: flex; gap: 10px; align-items: center; font-size: var(--fs-xs); color: var(--ink-3); }
+.d-sum { grid-column: 2 / 4; font-size: var(--fs-md); color: var(--ink); line-height: 1.6; outline: 0; border-radius: 6px; padding: 1px 4px; margin-left: -4px; }
+.d-sum[contenteditable]:hover { background: var(--surface-2); }
+.d-sum[contenteditable]:focus { background: var(--surface-2); box-shadow: 0 0 0 1.5px var(--accent-line); }
+.d-more { grid-column: 2 / 4; display: grid; gap: 6px; font-size: var(--fs-sm); color: var(--ink-2); }
+.d-more ul { margin: 0; padding-left: 16px; }
+.d-more .g { color: var(--ink-3); font-size: var(--fs-xs); }
+.d.empty .ic, .d.empty .d-name { color: var(--ink-3); font-weight: 500; }
+.d.empty .d-sum { color: var(--ink-4); font-size: var(--fs-sm); }
+.d .talk { opacity: 0; transition: opacity .15s; }
+.d:hover .talk, .d.focus .talk { opacity: 1; }
+@media (hover: none) { .d .talk { opacity: 1; } }
+.tag { font-size: 11px; font-weight: 500; padding: 1px 7px; border-radius: 999px; border: 1px dashed var(--line-strong); color: var(--ink-3); }
+.fxn { color: var(--accent); }
+ins.p { text-decoration: none; background: var(--live-soft); border-radius: 3px; padding: 0 3px; box-shadow: inset 0 -1.5px 0 var(--live); }
+del.p { color: var(--danger); opacity: .75; }
+.pend { position: absolute; right: 10px; top: -8px; font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); }
+.b { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 12px; padding: 12px 12px 12px 14px; border-radius: 12px; align-items: baseline; position: relative; }
+.b:hover { background: var(--surface); }
+.b-k { font-size: var(--fs-sm); font-weight: 700; color: var(--ink-2); }
+.b-v { font-size: var(--fs-md); display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.b-v span small { color: var(--ink-3); font-size: var(--fs-xs); margin-left: 4px; }
+.b-v sup { color: var(--accent); font-size: 10px; }
+
+/* 对话 */
+.side { border-left: 1px solid var(--line); display: grid; grid-template-rows: auto 1fr auto; min-height: 0; background: var(--bg); }
+.side-h { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.side-h b { font-size: var(--fs-md); }
+.side-h .ctx { margin-left: auto; font-size: var(--fs-xs); padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); display: inline-flex; gap: 6px; align-items: center; }
+.side-h .ctx button { all: unset; cursor: pointer; opacity: .7; }
+.thread { overflow: auto; padding: 18px; display: grid; gap: 12px; align-content: start; }
+.bub { max-width: 90%; padding: 10px 14px; border-radius: 16px; font-size: var(--fs-md); line-height: 1.6; animation: rise .3s var(--ease); }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+.bub.nian { background: var(--surface); border: 1px solid var(--line); border-top-left-radius: 4px; }
+.bub.me { justify-self: end; background: var(--ink); color: var(--bg); border-top-right-radius: 4px; }
+.card { padding: 14px; border-radius: 14px; background: var(--paper); border: 1px solid var(--accent-line); display: grid; gap: 8px; animation: rise .3s var(--ease); max-width: 94%; }
+.card .k { font-size: 11px; color: var(--accent); letter-spacing: .06em; font-weight: 600; }
+.card p { font: 700 var(--fs-md)/1.5 var(--font-serif); }
+.card ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: var(--fs-xs); color: var(--ink-2); }
+.card li { display: flex; gap: 6px; }
+.act { padding: 0 6px; border-radius: 4px; font-size: 10px; font-weight: 600; background: var(--surface-2); height: fit-content; white-space: nowrap; }
+.act.no { background: var(--danger-soft); color: var(--danger); } .act.yes { background: var(--live-soft); color: var(--live); }
+.card .done { font-size: var(--fs-xs); color: var(--ink-3); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.opts { display: grid; gap: 6px; }
+.opt { text-align: left; padding: 10px 13px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--surface); font-size: var(--fs-sm); }
+.opt:hover { border-color: var(--accent); }
+.dock { padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.quick { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.quick button { flex: none; font-size: var(--fs-xs); padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); }
+.quick button:hover { border-color: var(--accent); color: var(--accent); }
+.say { display: flex; gap: 8px; padding: 5px 5px 5px 14px; border-radius: 16px; border: 1px solid var(--line-strong); background: var(--surface); }
+.say input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: var(--fs-md); color: var(--ink); }
+.say button { width: 34px; height: 34px; border-radius: 12px; border: 0; background: var(--ink); color: var(--bg); display: grid; place-items: center; }
+
+.mtabs { display: none; }
+@media (max-width: 1023px) {
+  .studio { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); height: calc(100vh - 64px); }
+  .strip, .side, .doc { min-width: 0; }
+  .strip { padding: 10px 16px; gap: 12px; flex-wrap: wrap; min-height: 0; }
+  .strip .strip-k { display: none; }
+  .chg { order: 3; flex-basis: 100%; }
+  .mtabs { display: flex; gap: 4px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+  .mtabs button { flex: 1; height: 34px; border-radius: 10px; border: 0; background: none; color: var(--ink-3); font-weight: 600; }
+  .mtabs button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); }
+  .doc, .side { display: none; } .doc.show, .side.show { display: grid; }
+  .doc.show { display: block; padding: 20px 16px 40px; }
+  .side { border-left: 0; }
+}
+@media (max-width: 820px) { .studio { height: calc(100vh - 64px); } }
+</style>
+</head>
+<body>
+<script src="data.js"></script>
+<script>
+const N = window.NIAN; const { icon, esc, toast, sleep } = N;
+const main = N.mountShell(document.body);
+const isNew = N.STATE === 'new';
+const S = {
+  dims: structuredClone(N.DIMS), cond: structuredClone(N.COND), pending: [], msgs: [], focus: null, typing: false, opts: null, tab: 'side', chat: null,
+};
+if (isNew) { S.dims.forEach((d) => { d.state = 'empty'; }); S.cond = { invest: { hours: 0, budget: 0, slots: [] }, have: [], wont: [], limits: [] }; }
+
+const BASE = isNew ? { cards: [], blocked: 0 } : { cards: N.IMPACT.cards.map((c) => c.title), blocked: N.IMPACT.week.blocked };
+const FX = {
+  d1: { blocked: 5, note: '多挡 5 条要日更的' },
+  d2: { plus: '同时试「AI 记账小工具」（第 2 个槽位）', note: '试做槽位 1 → 2' },
+  d3: { plus: '用 Claude 做一个「纪要 → 周报」小工具', minus: N.IMPACT.cards[0].title },
+  finance: { plus: '把周报雷达做成 ¥29 的小模板试卖' },
+  edit: { note: '2 张卡会重新排序' },
+  newbie: { plus: '周末用 AI 搭一个自己的小产品原型', note: '第一批卡会按这几句挑' },
+};
+
+function impact() {
+  const plus = [], minus = [], notes = []; let blocked = 0;
+  S.pending.forEach((p) => { const f = FX[p.fx] || {}; if (f.plus) plus.push(f.plus); if (f.minus) minus.push(f.minus); if (f.note) notes.push(f.note); blocked += f.blocked || 0; });
+  return { plus, minus, notes, blocked };
+}
+
+function render() {
+  const fx = impact(); const dirty = S.pending.length > 0;
+  const keepCards = BASE.cards.filter((c) => !fx.minus.includes(c));
+  main.innerHTML = `<div class="studio">
+    <div class="strip ${dirty ? 'dirty' : ''}" aria-live="polite">
+      <div class="strip-k"><span>${dirty ? '改动后预览' : '按现在的你'}</span><b>明天会这样挑卡</b></div>
+      <div class="funnel"><b>214</b> 条 ${icon('arrow')} <b>${Math.max(0, keepCards.length + fx.plus.length).toString()}</b> 张卡 <span style="color:var(--ink-3)">· 挡掉 ${BASE.blocked + fx.blocked}</span></div>
+      <div class="chg">
+        ${dirty ? [...fx.plus.map((t) => `<span class="cc plus"><i>+</i><span>${esc(t)}</span></span>`), ...fx.minus.map((t) => `<span class="cc minus"><i>−</i><span>${esc(t)}</span></span>`), ...fx.notes.map((t) => `<span class="cc note"><span>${esc(t)}</span></span>`)].join('')
+        : keepCards.length ? keepCards.map((t) => `<span class="cc"><span>${esc(t)}</span></span>`).join('') : '<span class="cc note"><span>还不认识你，明天只能给通用的卡</span></span>'}
+      </div>
+      ${dirty ? `<div class="strip-acts"><button class="btn sm ghost" data-discard>放弃</button><button class="btn sm primary" data-commit>保存 ${S.pending.length} 处改动</button></div>` : ''}
+    </div>
+    <div class="mtabs"><button class="${S.tab === 'doc' ? 'on' : ''}" data-tab="doc">档案${dirty ? ` · ${S.pending.length}` : ''}</button><button class="${S.tab === 'side' ? 'on' : ''}" data-tab="side">和小念聊</button></div>
+    <section class="doc ${S.tab === 'doc' ? 'show' : ''}" aria-label="你的档案"><div class="doc-in">${docHtml()}</div></section>
+    <section class="side ${S.tab === 'side' ? 'show' : ''}" aria-label="和小念聊">
+      <div class="side-h"><span class="ava">${N.MARK}</span><b>小念</b>${S.chat ? `<span class="ctx">正在聊：${S.dims.find((d) => d.id === S.chat)?.name || '牌面'}<button data-unctx aria-label="结束">✕</button></span>` : ''}</div>
+      <div class="thread" id="thread">${threadHtml()}</div>
+      <div class="dock">
+        <div class="quick">${quickHtml()}</div>
+        <form class="say" id="say"><input placeholder="${S.chat ? '直接说…' : '跟小念说说你最近的变化…'}" autocomplete="off"><button aria-label="发送">${icon('send')}</button></form>
+      </div>
+    </section>
+  </div>`;
+  bind();
+  const th = main.querySelector('#thread'); th.scrollTop = th.scrollHeight;
+}
+
+function pendingFor(key) { return S.pending.find((p) => p.key === key); }
+
+function docHtml() {
+  const lit = S.dims.filter((d) => d.state !== 'empty'), empty = S.dims.filter((d) => d.state === 'empty');
+  const dimRow = (d) => {
+    const p = pendingFor('dim:' + d.id);
+    const sum = p ? `${p.old ? `<del class="p">${esc(p.old)}</del> ` : ''}<ins class="p">${esc(p.next)}</ins>` : d.state === 'empty' ? '还没聊。点「聊这个」，三句话就够。' : esc(d.summary);
+    return `<div class="d ${d.state} ${S.chat === d.id ? 'focus' : ''}" data-d="${d.id}">
+      ${p ? '<span class="pend">待保存</span>' : ''}
+      <span class="ic">${icon(d.id)}</span>
+      <span class="d-name">${d.name}${d.state === 'guess' ? '<span class="tag">小念猜的</span>' : ''}</span>
+      <span class="d-meta">${d.state === 'lit' ? `<span class="fxn">进卡 ${d.impact?.cards ?? 0}</span><span>${d.updated}</span>` : ''}<button class="btn sm ghost talk" data-talk="${d.id}">聊这个</button></span>
+      <div class="d-sum" ${d.state === 'lit' && !p ? `contenteditable="plaintext-only" data-edit="${d.id}" spellcheck="false"` : ''}>${sum}</div>
+      ${d.state === 'lit' && S.chat === d.id ? `<div class="d-more"><span>${esc(d.about)}</span>${d.goals.length ? `<span class="g">目标</span><ul>${d.goals.map((g) => `<li>${esc(g)}</li>`).join('')}</ul>` : ''}</div>` : ''}
+      ${d.state === 'guess' ? `<div class="d-more"><span class="g">${esc(d.guess)}</span></div>` : ''}
+    </div>`;
+  };
+  const c = S.cond; const ph = pendingFor('invest'); const pw = pendingFor('wont');
+  return `
+    <header class="doc-h"><span class="eyebrow">我</span><h1>${isNew ? '你的档案还是空的' : '小念手里的这份「你」'}</h1><p>${isNew ? '右边跟小念说几句，这里会一行行长出来。' : '直接点文字就能改。每处改动，上面都会预览它对明天的卡有什么影响。'}</p></header>
+    <div class="grp"><div class="grp-h"><h2>方向</h2><span>${lit.length} / 7 聊过</span></div>
+      ${lit.map(dimRow).join('')}${empty.map(dimRow).join('')}</div>
+    <div class="grp"><div class="grp-h"><h2>牌面</h2><button class="link" data-talk="cond">聊聊更新</button></div>
+      <div class="b">${ph ? '<span class="pend">待保存</span>' : ''}<span class="b-k">能投入的</span><div class="b-v num">${c.invest.hours ? (ph ? `<span><del class="p">每周 ${c.invest.hours} 小时</del> <ins class="p">${esc(ph.next)}</ins></span>` : `<span>每周 ${c.invest.hours} 小时</span>`) + `<span>每月 ¥${c.invest.budget}</span>` : '<span style="color:var(--ink-4)">还没说</span>'}</div><span></span></div>
+      <div class="b"><span class="b-k">你有的</span><div class="b-v">${c.have.length ? c.have.map((x) => `<span>${esc(x.text)}${x.src === 'auto' ? '<sup>小念补</sup>' : ''}</span>`).join('') : '<span style="color:var(--ink-4)">还没说</span>'}</div><span></span></div>
+      <div class="b">${pw ? '<span class="pend">待保存</span>' : ''}<span class="b-k">不做的</span><div class="b-v">${c.wont.map((x) => `<span>${esc(x.text)}<small>挡 ${x.blocked}</small></span>`).join('')}${pw ? `<span><ins class="p">${esc(pw.next)}</ins></span>` : ''}${!c.wont.length && !pw ? '<span style="color:var(--ink-4)">还没说</span>' : ''}</div><span></span></div>
+      <div class="b"><span class="b-k">限制的</span><div class="b-v">${c.limits.length ? c.limits.map((x) => `<span>${esc(x.text)}</span>`).join('') : '<span style="color:var(--ink-4)">还没说</span>'}</div><span></span></div>
+    </div>`;
+}
+
+function threadHtml() {
+  return S.msgs.map((m) => {
+    if (m.who === 'disc') {
+      const x = m.d;
+      return `<div class="card"><span class="k">从你的拍板里看出来的 · 改「${esc(x.target)}」</span><p>${esc(x.text)}</p><ul>${x.evidence.map((e) => `<li><span class="act ${e.act === '不做' ? 'no' : e.act === '试一下' ? 'yes' : ''}">${e.act}</span><span>${esc(e.card)}${e.reason ? `「${esc(e.reason)}」` : ''}</span></li>`).join('')}</ul>
+        ${m.state ? `<span class="done">${m.state === 'keep' ? '✓ 已放进档案，待保存' : '已跳过'}</span>` : `<div class="row"><button class="btn sm primary" data-keep="${x.id}">放进档案</button><button class="btn sm ghost" data-skip="${x.id}">不对</button></div>`}</div>`;
+    }
+    if (m.who === 'draft') return `<div class="card"><span class="k">要写进「${esc(m.name)}」</span><p>${esc(m.d.summary)}</p><span class="done">${m.state ? '✓ 已放进档案，待保存' : esc(m.d.about)}</span>${m.state ? '' : `<div class="row"><button class="btn sm primary" data-draft>放进档案</button><button class="btn sm ghost" data-more>再聊两句</button></div>`}</div>`;
+    return `<div class="bub ${m.who}">${esc(m.t)}</div>`;
+  }).join('') + (S.typing ? '<div class="bub nian"><span class="typing"><i></i><i></i><i></i></span></div>' : '') + (S.opts && !S.typing ? `<div class="opts">${S.opts.map((o, i) => `<button class="opt" data-opt="${i}">${esc(o)}</button>`).join('')}</div>` : '');
+}
+
+function quickHtml() {
+  if (S.chat) return '<button data-unctx>换个话题</button>';
+  const empty = S.dims.filter((d) => d.state === 'empty');
+  return [isNew ? '' : '<button data-review>从反馈找新认识</button>', ...empty.slice(0, 3).map((d) => `<button data-talk="${d.id}">聊聊${d.name}</button>`), '<button data-talk="cond">我的时间变了</button>'].join('');
+}
+
+/* ---------- 行为 ---------- */
+function push(m) { S.msgs.push(m); }
+async function nianSay(t, opts) { S.typing = true; render(); await sleep(800); S.typing = false; push({ who: 'nian', t }); S.opts = opts || null; render(); }
+
+async function startReview() {
+  push({ who: 'me', t: '从反馈找新认识' }); S.opts = null;
+  await nianSay('我重读了你近 14 天的 31 次拍板，有 3 件事想跟你对一下。放进档案前，上面会先预览影响。');
+  for (const d of N.DISCOVERIES) { await sleep(350); push({ who: 'disc', d }); render(); }
+}
+async function startTalk(id) {
+  S.chat = id; S.tab = 'side';
+  if (id === 'cond') { push({ who: 'me', t: '我的时间变了' }); await nianSay('好。现在每周大概能挤出多少？', ['还是 8 小时左右', '多了，10 小时左右', '少了，只有 4 小时']); return; }
+  const d = S.dims.find((x) => x.id === id); S.round = 0;
+  push({ who: 'me', t: `聊聊${d.name}` });
+  await nianSay(d.state === 'empty' ? (d.prompt || `「${d.name}」这块，你现在更接近哪种？`) : d.state === 'guess' ? '我猜你在攒「用 AI 做 3D」这项本事——对吗？' : `接着聊「${d.name}」。最近有什么变化？`, d.state === 'guess' ? ['对，为了以后做叙事游戏', '只是好奇看看', '不对'] : d.options);
+}
+async function answer(text) {
+  push({ who: 'me', t: text }); S.opts = null;
+  if (S.chat === 'cond') {
+    if (text.includes('10')) { addPending({ key: 'invest', next: '每周 10 小时', fx: 'd2' }); await nianSay('改成每周 10 小时，已放进档案。上面能看到：可以同时开两个试做了。'); }
+    else await nianSay('好，那就不动。');
+    S.chat = null; render(); return;
+  }
+  const d = S.dims.find((x) => x.id === S.chat); if (!d) { await nianSay('收到。要我把这句记到哪个方向？', ['兴趣', '职业', '其他']); return; }
+  S.round = (S.round || 0) + 1;
+  if (d.state === 'guess') {
+    if (text === '不对') { d.state = 'empty'; S.chat = null; await nianSay('好，划掉这个猜测。'); return; }
+    S.round = 3;
+  }
+  const r = N.chatScript(d, text, S.round);
+  S.typing = true; render(); await sleep(850); S.typing = false;
+  push({ who: 'nian', t: r.reply });
+  if (r.draft) push({ who: 'draft', name: d.name, dimId: d.id, d: r.draft });
+  S.opts = r.options || null; render();
+}
+function addPending(p) { S.pending = S.pending.filter((x) => x.key !== p.key); S.pending.push(p); }
+
+function bind() {
+  main.onclick = async (e) => {
+    const t = e.target.closest('button'); if (!t) return; const d = t.dataset;
+    if (d.tab) { S.tab = d.tab; render(); return; }
+    if (d.review !== undefined) return startReview();
+    if (d.talk) return startTalk(d.talk);
+    if (d.unctx !== undefined) { S.chat = null; S.opts = null; render(); return; }
+    if (d.opt) return answer(S.opts[+d.opt]);
+    if (d.keep || d.skip) {
+      const m = S.msgs.find((x) => x.who === 'disc' && x.d.id === (d.keep || d.skip)); m.state = d.keep ? 'keep' : 'skip';
+      if (d.keep) {
+        const x = m.d;
+        if (x.kind === 'wont') addPending({ key: 'wont', next: x.add, fx: 'd1', apply: () => S.cond.wont.push({ text: x.add, src: 'auto', blocked: 5 }) });
+        if (x.kind === 'invest') addPending({ key: 'invest', next: '每周 10 小时', fx: 'd2', apply: () => (S.cond.invest.hours = 10) });
+        if (x.kind === 'dim') { const dim = S.dims.find((y) => y.id === x.targetDim); addPending({ key: 'dim:' + dim.id, old: dim.summary, next: '偏爱能当场演示的小工具，其次是 AI 短片', fx: 'd3', apply: () => (dim.summary = '偏爱能当场演示的小工具，其次是 AI 短片') }); }
+        if (innerWidth <= 1023) toast('已放进档案，切到「档案」能看到改动');
+      }
+      render(); return;
+    }
+    if (d.draft !== undefined) {
+      const m = [...S.msgs].reverse().find((x) => x.who === 'draft' && !x.state); m.state = 'keep';
+      const dim = S.dims.find((y) => y.id === m.dimId);
+      addPending({ key: 'dim:' + dim.id, old: dim.state === 'lit' ? dim.summary : '', next: m.d.summary, fx: isNew ? 'newbie' : dim.id === 'finance' ? 'finance' : 'edit', apply: () => Object.assign(dim, { state: 'lit', clarity: 2, updated: '刚刚', summary: m.d.summary, about: m.d.about, goals: m.d.goals, impact: { cards: 0 } }) });
+      S.chat = null; render(); return;
+    }
+    if (d.more !== undefined) return nianSay('好，还想补什么？', ['目标再具体一点', '补充一下现状', '差不多了']);
+    if (d.commit !== undefined) {
+      const n = S.pending.length; S.pending.forEach((p) => p.apply && p.apply()); S.pending = [];
+      if (isNew) BASE.cards = ['周末用 AI 搭一个自己的小产品原型'];
+      render(); toast(`已保存 ${n} 处改动，明早 06:00 起按新的你挑卡`, () => {}); return;
+    }
+    if (d.discard !== undefined) { S.pending = []; S.msgs.forEach((m) => { if (m.state === 'keep') m.state = null; }); render(); toast('改动都放弃了'); return; }
+  };
+  main.querySelector('#say').onsubmit = (e) => { e.preventDefault(); const v = e.target.querySelector('input').value.trim(); if (!v) return; if (!S.chat && !isNew) { push({ who: 'me', t: v }); S.chat = 'interest'; S.round = 2; nianSay('听起来跟「兴趣」有关，我先记在那。还有一个问题：', ['需要露脸或天天发内容的我不做', '需要先投一大笔钱的不做', '没有特别排斥的']); return; } if (!S.chat && isNew) { S.chat = 'other'; S.round = 0; } answer(v); };
+  main.querySelectorAll('[data-edit]').forEach((el) => {
+    const id = el.dataset.edit; const before = el.textContent;
+    el.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } if (e.key === 'Escape') { el.textContent = before; el.blur(); } };
+    el.onblur = () => { const v = el.textContent.trim(); if (v && v !== before) { const dim = S.dims.find((x) => x.id === id); addPending({ key: 'dim:' + id, old: before, next: v, fx: 'edit', apply: () => (dim.summary = v) }); render(); } };
+  });
+}
+
+/* 开场 */
+if (isNew) {
+  S.msgs.push({ who: 'nian', t: '你好，我是小念。我每天替你看几百条 AI 圈的变化，只把值得你拍板的挑出来。' });
+  S.msgs.push({ who: 'nian', t: '为了挑得准，先认识一下你——你平时是做什么的？' });
+  S.opts = ['产品 / 设计', '写代码的', '做内容的', '学生'];
+  S.chat = 'career';
+} else {
+  S.msgs.push({ who: 'nian', t: '早。这周你拍了 9 张卡，我从里面看出 3 件关于你的事，要一起过一下吗？' });
+  S.opts = ['好，过一下', '先聊聊金融（还没聊过）'];
+}
+const _answer = answer;
+answer = async function (text) {
+  if (!isNew && !S.chat && text === '好，过一下') { S.opts = null; S.msgs.push({ who: 'me', t: text }); await nianSay('我重读了你近 14 天的 31 次拍板。放进档案前，上面会先预览影响。'); for (const d of N.DISCOVERIES) { await sleep(350); push({ who: 'disc', d }); render(); } return; }
+  if (!isNew && !S.chat && text.startsWith('先聊聊金融')) { S.opts = null; return startTalk('finance'); }
+  return _answer(text);
+};
+render();
+</script>
+</body>
+</html>

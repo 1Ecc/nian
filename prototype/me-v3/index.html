@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>「我」v3 · 三版效果图</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+body { background: var(--surface-2); }
+.hub { display: grid; grid-template-columns: 340px minmax(0, 1fr); height: 100vh; }
+.info { padding: 24px 22px; overflow: auto; display: grid; gap: 22px; align-content: start; background: var(--bg); border-right: 1px solid var(--line); }
+.info h1 { font: 700 var(--fs-xl)/1.3 var(--font-serif); }
+.info .lede { font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.7; }
+.vs { display: grid; gap: 8px; }
+.v { text-align: left; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); display: grid; gap: 4px; transition: all .15s var(--ease); }
+.v:hover { border-color: var(--line-strong); }
+.v.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.v b { font: 700 var(--fs-md) var(--font-serif); display: flex; gap: 8px; align-items: baseline; }
+.v b i { font-style: normal; font: 800 var(--fs-lg) var(--font-sans); color: var(--accent); }
+.v span { font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.55; }
+.ctrls { display: grid; gap: 10px; }
+.seg { display: flex; padding: 3px; border-radius: 10px; background: var(--surface-2); gap: 2px; }
+.seg button { flex: 1; height: 30px; border: 0; border-radius: 8px; background: none; font-size: var(--fs-sm); color: var(--ink-3); }
+.seg button.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-card); }
+.detail { display: grid; gap: 14px; font-size: var(--fs-sm); line-height: 1.7; }
+.detail h3 { font-size: var(--fs-xs); color: var(--ink-3); letter-spacing: .06em; margin-bottom: 4px; }
+.detail ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; color: var(--ink-2); }
+.detail p { color: var(--ink-2); }
+.try { padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); }
+.try ol { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.stage { display: grid; place-items: center; overflow: auto; padding: 18px; }
+.frame { width: 100%; height: 100%; border: 0; border-radius: 14px; background: var(--bg); box-shadow: var(--shadow-modal); transition: width .35s var(--ease), height .35s var(--ease); }
+.frame.mobile { width: 390px; height: 844px; max-height: 100%; border-radius: 36px; border: 10px solid #111; }
+.open { font-size: var(--fs-xs); }
+@media (max-width: 900px) { .hub { grid-template-columns: 1fr; height: auto; } .stage { height: 90vh; padding: 0; } .frame { border-radius: 0; } }
+</style>
+</head>
+<body>
+<div class="hub">
+  <aside class="info">
+    <div style="display:grid;gap:8px">
+      <span class="eyebrow">小念 Nian · 「我」板块 v3 · 2026-12-11</span>
+      <h1>「我」效果图 · 第 3 轮</h1>
+      <p class="lede">第 3 轮：结构沿用你认可的 B2（人设卡 + 可收起 / 隐藏 / 处理完自动消失的新认识），只重做美感，并对齐已经迭代好的纸墨版今日 / 跟进 / 信号。<b>B2-1 走信号的晨报风，B2-2 走跟进的活页手帐风。</b>A / B / C / B2 留作对照。</p>
+    </div>
+    <div class="vs" id="vs"></div>
+    <div class="ctrls">
+      <div class="seg" id="dev"><button data-v="desktop" class="on">桌面</button><button data-v="mobile">手机</button></div>
+      <div class="seg" id="theme"><button data-v="light" class="on">亮</button><button data-v="dark">暗</button></div>
+      <div class="seg" id="state"><button data-v="returning" class="on">老用户</button><button data-v="new">新用户</button></div>
+      <a class="link open" id="open" target="_blank">在新标签页打开这一版 ↗</a>
+    </div>
+    <div class="detail" id="detail"></div>
+  </aside>
+  <main class="stage"><iframe class="frame" id="frame" title="效果图"></iframe></main>
+</div>
+<script>
+const V = {
+  b21: {
+    label: 'B2-1', name: '人物志', tag: '晨报风 · 和「信号」同一套纸墨语言', star: true,
+    one: '把「我」做成一份关于你的人物志：报头、数字栏、头版人设、页边批注、索引卡、分栏方向、账本牌面。和信号页的「THE DAILY SIFT」晨报是一家人。',
+    idea: '信息结构完全沿用 B2（人设卡在上、新认识可收起可隐藏、处理完自动消失、拍板写回人设），只重做视觉：宋体大字报头 + 双线、英文小标签、朱红印章、斜体金色编号。人设卡变成「头版」，右侧页边是「最近写进」的记录；新认识是带红线的索引卡，拍板盖「记 / 否」章；7 个方向排成报纸分栏，还没聊的收成一行；条件做成 2×2 账本。',
+    solve: ['<b>顶部</b>：「PROFILE · 人物志 / 关于你」报头 + 01–04 数字栏（认识 22 天 · 长谈 4 次 · 拍板 31 次 · 替你挡掉），一眼有分量', '<b>人设</b>：头版大字定性 + 关键词 + 渐隐画像，「读全文」后每句可点', '<b>新认识</b>：索引卡 No.01 / 05，依据用小印章标出每次拍板是「放 / 试 / 等」', '收起 / 隐藏后，提醒挪到头版页边「● N 条新认识等你看」', '牌面：64px 小时数 + 一周柱子，不碰的用点线引到「挡 N」'],
+    cost: ['最有「杂志感」，和信号页气质最近', '版面元素多，手机上报头、分栏都要降级成单列'],
+    try: ['在索引卡上点「对，记下」看盖章，再看头版「刚写进」', '点「收起」→「不想看这个」，看页边提醒', '点「读全文」，再点画线的句子', '点分栏里的「成长」或「还没聊：金融」', '切暗色、手机、新用户'],
+  },
+  b22: {
+    label: 'B2-2', name: '档案手帐', tag: '活页风 · 和「跟进」同一套纸墨语言', star: true,
+    one: '把「我」做成小念给你建的一页档案：活页孔、红色页边线、证件照位盖着「你」字印、档案表一栏一栏写着你。和跟进页的活页、便签、印章是一家人。',
+    idea: '同样沿用 B2 的结构，换成手帐的亲手感。人设卡 = 一页档案：左边是证件照位（DAY 22 认识第 22 天），右边一句定性 + 档案表（身份 / 着迷 / 不碰 / 节奏 / 在攒），每一格都是画线的句子，点开能看来源、能改。小念写的那段话收进「读小念写的那段话」。新认识是贴着胶带的便签，盖邮戳「12·11 看出」，后面两张斜着露出来；有未看的新认识又被隐藏时，档案右上角垂下一根红色书签带。',
+    solve: ['<b>顶部</b>：和跟进一样的问候式大字「关于你，小念一笔一笔记着」+ 把握度细条', '<b>人设</b>：档案表一眼扫完，比一段话更好读；猜的句子带蓝色「猜」章', '<b>新认识</b>：便签扇形叠放，拍板盖「记 / 否」章，下方一排小方章记录已拍结果', '隐藏后：档案上垂下红色书签带写着数字，点它把便签拿回来', '下面两个页签：<b>七个方向</b>（目录式，斜体编号 + 记 / 猜 / 空 章，没聊的收成一行）、<b>你的牌面</b>（每格 1 小时的印谱周历、藏书票式「手里的牌」、「禁」字章的不碰）'],
+    cost: ['最温暖、最像「它在认真记我」，档案表结构也最好实现（直接按 ref 分组）', '档案表要求每句画像都带 ref 分类，和 B2 的数据结构一致，无额外成本'],
+    try: ['在便签上点「对，记下」，看档案表里亮起的那一行', '点「收起」→「不想看这个」，看右上角红书签带，点它', '点档案表里任意画线的句子', '切到「你的牌面」，点 + / −', '切暗色、手机、新用户'],
+  },
+  b2: {
+    label: 'B2', name: '关于你', tag: '第 2 轮 · B 为骨架 + A 的人设卡（结构基准）',
+    one: '顶部换成「关于你」+ 一张「小念眼里的你」人设卡（参考豆包的记忆摘要，但每句话都能点开看来源）；下面的新认识卡组可以收起、可以隐藏，处理完会自动消失。',
+    idea: '首屏先让你看到「它眼里的我」：一句定性标题、几个关键词、三行画像摘要（渐隐，点「展开全部」看全文），底部一行数字说明它看过你多少、替你挡了多少。新认识卡组不再常驻占位，它是「待办」，办完就走。你在卡上拍板记下的东西，会立刻写进上面的画像并亮一下，让你看见卡组和画像是连着的。',
+    solve: ['<b>卡组处理完</b>：出现一行「这一轮认识完了，记下 N 条」，约 3 秒后整块收走', '<b>不想点</b>：「收起」变成一行预览；「不想看这个」整块隐藏并记住，之后新认识只在人设卡右上角用「N 条新认识」小红点提醒，点它才展开；「···」菜单里可以再打开', '<b>人设卡</b>：标题 + 关键词 + 三行摘要渐隐，展开后每句可点（来源 / 影响 / 对·改一下·删掉），「猜」字句可以直接确认', '<b>卡组拍板后写回人设卡</b>：显示「刚写进：…」，对应那句高亮', '新用户：人设卡是「还是一张白纸」，每答一张卡，上面就多写一句'],
+    cost: ['顶部更有「被读懂」的感觉，同时保留 B 的拍板效率', '人设卡的标题、关键词、画像要靠「我」的归纳 Prompt 输出，需要扩一下输出结构（headline / tags / parts 含 ref 来源）'],
+    try: ['点「展开全部」，再点画线的「不想露脸」', '在卡组上「对，记下」，看人设卡里「刚写进」和高亮的那一句', '点「收起」，再点「不想看这个」，看人设卡右上角的小红点', '把卡组全部处理完，等 3 秒看它消失', '点人设卡右上角「···」', '切到「新用户」答几张卡'],
+  },
+  a: {
+    name: '画像', tag: '读 · 一封小念写给你的信',
+    one: '把「我」从表单变成一段小念写的人话画像。每句画线的话都标着来源和影响，点一下就能纠正。',
+    idea: '「我」页最打动人的不是格子，而是被读懂的感觉。所以首屏就是一段宋体画像，像编辑写的人物小传。7 个方向和 4 项条件退到下面做目录和牌面。',
+    solve: ['画像里每一句都能点：<b>来自哪次对话或拍板</b>、<b>让几张卡进了今日 / 挡掉几条</b>，可以「对 / 改一下 / 删掉」', '「从反馈找新认识」变成右边栏的<b>批注</b>，附依据和记下后的效果，像编辑在页边留言', '小念猜的内容（如「成长：用 AI 做 3D」）用虚线和「猜」字标出，等你确认才生效', '对话不再另开分栏，直接在方向里展开聊三句，聊完画像里会多一句', '新用户只要填一句话的三个空就能开始'],
+    cost: ['最有温度，也最贴近今日卡的编辑风格', '画像要靠模型写，句子和来源要对得上，Prompt 和数据结构改动最大', '信息密度偏低，看全 7 个方向要往下滚'],
+    try: ['点画像里画线的「不想露脸」', '右边栏批注点「依据」，再点「记下」', '点画像里带「猜」字的那句', '「七个方向」里点「金融」聊三句', '切到「新用户」'],
+  },
+  b: {
+    name: '认识卡组', tag: '拍 · 和今日一样的拍板手感',
+    one: '把认识你这件事做成和「今日」一样的卡组：每张卡是一条新认识或一个问题，记下 / 不太对 / 跳过。',
+    idea: '小念最核心的动作就是拍板。「我」页沿用同一套手感：从反馈里看出的认识、小念的猜测、还没聊的方向，都做成待拍板的卡。下面用把握度圆环和格子把 7 个方向一次铺开。',
+    solve: ['顶部<b>把握度</b>圆环，直接点出哪些方向没聊过、哪些只是猜的', '<b>认识卡</b>带依据（哪几次拍板）和「记下后」的效果，拍完盖章飞走', '7 个方向做成格子，圈越满越清楚；点开是抽屉，含「它让这些卡进了今日」', '牌面能直接调：时间加减立刻显示「够开几个试做」，不做的每条都显示本周挡了多少', '新用户就是 7+1 张提问卡，1 分钟建完档'],
+    cost: ['上手最快，和今日、跟进的手感统一', '最「产品化」，好拆成组件；圆环把握度要定一个说得通的算法', '画像式的温度少一些，偏工具'],
+    try: ['在卡组上按 Y / N / →，或点按钮', '把「猜的」那张拍掉，看下面「成长」格子的变化', '牌面里点 + / −，看「够开几个试做」', '点「金融」格子，在抽屉里聊', '切到「新用户」，用 1 / 2 / 3 键答完'],
+  },
+  c: {
+    name: '工作台', tag: '调 · 一边聊一边看明天的卡怎么变',
+    one: '左边是档案，右边一直开着对话，顶上实时预览每处改动会让明天的卡怎么变，确认无误再保存。',
+    idea: '用户最想知道的是：我说的话到底有没有用？C 版把因果摆到最上面。任何改动（聊出来的、从反馈记下的、直接改字）先进入「待保存」，顶部预览 +/− 哪些卡、多挡几条，再一起保存。',
+    solve: ['顶部常驻<b>影响预览</b>：214 条 → 3 张卡；有改动时显示 + 进卡、− 掉卡、多挡几条', '对话常驻右侧，「从反馈找新认识」是快捷按钮，发现以卡片形式出现在对话里', '档案文字<b>直接点就能改</b>，改动以增删痕迹标出，统一保存或放弃', '每个方向都有「聊这个」，对话会带上这个方向的上下文', '新用户一进来就是对话，档案在左边一行行长出来'],
+    cost: ['因果最透明、最「Agent」，也最贴近 ecc 自己调档案的场景', '需要后端支持「试算」：拿改动后的档案重排昨天的信号，有额外模型成本', '信息多、偏专业，手机上要切两个 Tab'],
+    try: ['右侧点「好，过一下」，把 3 条认识放进档案，看顶部预览', '直接点左边「职业」那行文字改几个字，按回车', '点「保存 N 处改动」', '点「聊聊金融」聊完，放进档案', '切到「新用户」'],
+  },
+};
+const st = { v: 'b21', dev: 'desktop', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', state: 'returning' };
+const $ = (s) => document.querySelector(s);
+function draw() {
+  document.documentElement.dataset.theme = st.theme;
+  $('#vs').innerHTML = Object.entries(V).map(([k, x]) => `<button class="v ${st.v === k ? 'on' : ''}" data-k="${k}"><b><i>${x.label || k.toUpperCase()}</i>${x.name}${x.star ? ' <span style="font:600 11px var(--font-sans);color:var(--accent)">· 推荐</span>' : ''}</b><span>${x.tag}</span></button>`).join('');
+  const x = V[st.v];
+  $('#detail').innerHTML = `<p><b>${x.one}</b></p>
+    <div><h3>思路</h3><p>${x.idea}</p></div>
+    <div><h3>解决了什么</h3><ul>${x.solve.map((s) => `<li>${s}</li>`).join('')}</ul></div>
+    <div><h3>取舍</h3><ul>${x.cost.map((s) => `<li>${s}</li>`).join('')}</ul></div>
+    <div class="try"><h3>建议这样试</h3><ol>${x.try.map((s) => `<li>${s}</li>`).join('')}</ol></div>`;
+  const src = `${st.v}.html?theme=${st.theme}&state=${st.state}`;
+  if ($('#frame').getAttribute('src') !== src) $('#frame').src = src;
+  $('#frame').className = 'frame ' + st.dev;
+  $('#open').href = src;
+  for (const k of ['dev', 'theme', 'state']) $('#' + k).querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === st[k]));
+}
+$('#vs').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { st.v = b.dataset.k; draw(); } };
+for (const k of ['dev', 'theme', 'state']) $('#' + k).onclick = (e) => { const b = e.target.closest('button'); if (b) { st[k] = b.dataset.v; draw(); } };
+const h = location.hash.slice(1); if (V[h]) st.v = h;
+draw();
+</script>
+</body>
+</html>
