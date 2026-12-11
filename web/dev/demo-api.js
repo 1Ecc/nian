@@ -266,10 +266,12 @@ export function createDemoBackend(options = demoOptions()) {
       ['POST', /^\/api\/drops$/, (_m, b) => {
         const text = String(b.text || '');
         const id = `dr-${Date.now()}`;
-        follow().drops.unshift({ id, text, status: 'new', createdAt: '刚刚' });
+        const wish = b.dest === 'wish';
+        if (wish) follow().waits.unshift({ id: `wait-${Date.now()}`, origin: 'wish', title: text.slice(0, 60), waitFor: '等待匹配到更低成本的成熟配方', sinceDays: 0, lastChecked: '', readyItems: [], missingItems: [], cardId: '', status: 'waiting', hit: false });
+        else follow().drops.unshift({ id, text, status: 'new', createdAt: '刚刚' });
         const url = text.match(/https?:\/\/\S+/)?.[0];
         const read = url ? demoRead(url) : null;
-        db.state.drops = [{ id, text, status: 'new', dest: 'daily', at: stamp(), title: read?.title || null, quality: read ? read.quality : null, chars: read?.chars ?? null }, ...(db.state.drops || [])].slice(0, 20);
+        db.state.drops = [{ id, text, status: wish ? '已放进「在等」。' : 'new', dest: wish ? 'wish' : 'daily', at: stamp(), title: read?.title || null, quality: read ? read.quality : null, chars: read?.chars ?? null }, ...(db.state.drops || [])].slice(0, 20);
         return state();
       }],
     ];
@@ -511,12 +513,13 @@ export function createDemoBackend(options = demoOptions()) {
     ['POST', /^\/api\/admin\/wechat-catalog\/toggle$/, (_m, b) => {
       const name = String(b.name || '');
       const at = db.state.sources.findIndex((x) => x.kind === 'wechat-mp' && x.name === name);
-      if (at >= 0) db.state.sources.splice(at, 1);
-      else db.state.sources.push(demoSource({ id: `wx-${Date.now()}`, kind: 'wechat-mp', name, desc: 'Wechat2RSS 目录', public: true, origin: 'catalog', removable: true, watch: 1 }));
+      const next = typeof b.enabled === 'boolean' ? b.enabled : at < 0;
+      if (at >= 0 && !next) db.state.sources.splice(at, 1);
+      else if (at < 0 && next) db.state.sources.push(demoSource({ id: `wx-${Date.now()}`, kind: 'wechat-mp', name, desc: 'Wechat2RSS 目录', public: true, origin: 'catalog', removable: true, watch: 1 }));
       refreshSources();
       const catalog = catalogList();
       db.state.sourcesView.catalog = { total: catalog.total, enabled: catalog.enabled, syncedAt: catalog.syncedAt };
-      return { enabled: at < 0, catalog, ...state() };
+      return { enabled: next, catalog, ...state() };
     }],
     ['POST', /^\/api\/admin\/source-requests\/([\w-]+)\/(approve|reject)$/, ([id, action], b) => {
       const r = db.state.sourcesView.requests.review.find((x) => x.id === id);

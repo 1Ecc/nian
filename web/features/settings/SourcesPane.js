@@ -310,7 +310,7 @@ function CatalogTab({ canManage }) {
     </div>
     <div class="sp-cat-grid">
       ${shown.map((i) => canManage ? html`
-        <button type="button" key=${i.name} class=${cx('sp-wx', i.enabled && 'is-on')} aria-pressed=${i.enabled} disabled=${sourceBusy === `wx:${i.name}`} onClick=${() => toggleCatalogItem(i.name)}>
+        <button type="button" key=${i.name} class=${cx('sp-wx', i.enabled && 'is-on')} aria-pressed=${i.enabled} disabled=${sourceBusy === `wx:${i.name}`} onClick=${() => toggleCatalogItem(i.name, !i.enabled)}>
           <span class="sp-ck">${i.enabled ? html`<${Icon} name="check" />` : null}</span><span class="sp-n">${i.name}</span>${i.related ? html`<span class="sp-star" title="和做东西相关">★</span>` : null}
         </button>
       ` : html`

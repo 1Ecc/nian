@@ -214,7 +214,7 @@ export const client = {
   approveRequest: (id) => api('POST', `/api/admin/source-requests/${enc(id)}/approve`, {}),
   rejectRequest: (id, reason) => api('POST', `/api/admin/source-requests/${enc(id)}/reject`, { reason }),
   wechatCatalog: () => api('GET', '/api/wechat-catalog'),
-  toggleCatalog: (name) => api('POST', '/api/admin/wechat-catalog/toggle', { name }),
+  toggleCatalog: (name, enabled) => api('POST', '/api/admin/wechat-catalog/toggle', { name, enabled }),
   testXBridge: () => api('POST', '/api/admin/bridges/x/test', {}),
   toggleSource: (id) => api('POST', `/api/sources/${enc(id)}/toggle`, {}),
   testSource: (id) => api('POST', `/api/sources/${enc(id)}/test`, {}),
@@ -222,7 +222,7 @@ export const client = {
   importOpml: (opml) => api('POST', '/api/sources/import-opml', { opml }),
   exportOpml: () => api('GET', '/api/sources/export.opml'),
 
-  addDrop: (text, { sub = false } = {}) => api('POST', '/api/drops', { text, sub }),
+  addDrop: (text, { sub = false, dest = 'daily' } = {}) => api('POST', '/api/drops', { text, sub, dest }),
   readDrop: (url) => api('POST', '/api/drops/read', { url }),
   glanceDrop: (url) => api('POST', '/api/drops/glance', { url }),
   putProfile: (payload) => api('PUT', '/api/profile', payload),

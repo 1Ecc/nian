@@ -36,12 +36,8 @@ export async function glanceLink(url) {
 export async function submitDrop(text, dest) {
   try {
     if (dest === 'wish') {
-      applyServerState(await client.addWish({
-        title: text.slice(0, 60),
-        waitFor: '等待匹配到更低成本的成熟配方',
-        readyItems: [],
-        missingItems: ['低门槛工具链信号'],
-      }));
+      // 走投递接口：站长读到的全文随这条一起存下，同时在「在等」里种一条。
+      applyServerState(await client.addDrop(text, { dest: 'wish' }));
       toast('已直接种进「跟进 → 在等」');
     } else {
       applyServerState(await client.addDrop(text, { sub: dest === 'sub' }));

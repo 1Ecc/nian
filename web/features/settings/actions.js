@@ -119,8 +119,9 @@ async function busy(key, fn) {
   try { await fn(); } catch (err) { report(err); } finally { set({ sourceBusy: null }); }
 }
 
-export const toggleCatalogItem = (name) => busy(`wx:${name}`, async () => {
-  const res = await client.toggleCatalog(name);
+/** enabled 写明目标状态，重复点击或重试不会反转结果。 */
+export const toggleCatalogItem = (name, enabled) => busy(`wx:${name}`, async () => {
+  const res = await client.toggleCatalog(name, enabled);
   applyServerState(res);
   set({ wechatCatalog: res.catalog });
   toast(res.enabled ? `「${name}」上架：下一轮开始抓，所有人可开关` : `「${name}」已下架`);

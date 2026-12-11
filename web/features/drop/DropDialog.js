@@ -46,9 +46,9 @@ function RecentDrops() {
 }
 
 function statusText(status) {
-  if (!status || status === 'new') return '等明早筛选';
-  if (status === 'queued') return '正在读';
-  return status;
+  if (!status || status === 'new' || status.startsWith('收到。')) return '等明早筛选';
+  if (status === 'queued' || status === '正在读。') return '正在读';
+  return status.replace(/。$/, '');
 }
 
 function Trace({ read }) {
