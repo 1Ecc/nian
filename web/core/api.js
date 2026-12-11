@@ -146,12 +146,6 @@ export async function* streamSSE(path, { method = 'POST', body, signal } = {}) {
   }
 }
 
-function stripCliCommand(payload) {
-  const out = { ...(payload || {}) };
-  delete out.cliCommand;
-  return out;
-}
-
 export const client = {
   getState: () => api('GET', '/api/state'),
   markTodaySeen: () => api('POST', '/api/today/seen', {}),
@@ -207,11 +201,12 @@ export const client = {
   exportSettingsData: () => api('GET', '/api/settings/export'),
 
   getModelConfig: () => api('GET', '/api/model-config'),
-  saveModelConnection: (payload) => api('PUT', '/api/model-config/connections', stripCliCommand(payload)),
-  activateModelConnection: (id) => api('PUT', '/api/model-config/active', { id }),
+  getModelUsage: () => api('GET', '/api/model-config/usage'),
+  connectModel: (payload) => api('POST', '/api/model-config/connect', payload),
+  checkModelConnection: (id) => api('POST', `/api/model-config/connections/${enc(id)}/check`, {}),
+  patchModelConnection: (id, payload) => api('PATCH', `/api/model-config/connections/${enc(id)}`, payload),
   deleteModelConnection: (id) => api('DELETE', `/api/model-config/connections/${enc(id)}`, {}),
-  testModelConnection: (payload) => api('POST', '/api/model-config/test', stripCliCommand(payload)),
-  listProviderModels: (payload) => api('POST', '/api/model-config/models', payload),
+  putModelRouting: (routing) => api('PUT', '/api/model-config/routing', routing),
 
   addSource: (text) => api('POST', '/api/sources', { text }),
   toggleSource: (id) => api('POST', `/api/sources/${enc(id)}/toggle`, {}),
@@ -237,9 +232,6 @@ export const client = {
   getAuthSessions: () => api('GET', '/api/auth/sessions'),
   revokeAuthSession: (id) => api('DELETE', `/api/auth/sessions/${enc(id)}`, {}),
 
-  getModelDevices: () => api('GET', '/api/model-devices'),
-  reviewDeviceAuth: (action, userCode) => api('POST', `/api/model-devices/authorize/${enc(action)}`, { userCode }),
-  revokeModelDevice: (id) => api('DELETE', `/api/model-devices/${enc(id)}`, {}),
   getAdminUsers: () => api('GET', '/api/admin/users'),
   setAdminUserStatus: (id, disabled) => api('PUT', `/api/admin/users/${enc(id)}/status`, { disabled: Boolean(disabled) }),
 };

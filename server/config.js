@@ -75,7 +75,6 @@ export function loadConfig(overrides = {}) {
       provider: env.NIAN_LLM || 'none',
       apiKey: '',
       baseUrl: '',
-      cliCommand: '',
       siftModel: env.NIAN_MODEL_SIFT || 'claude-opus-5-5',
       translateModel: env.NIAN_MODEL_TRANSLATE || 'claude-opus-5-5',
       // 模型因安全策略拒答时，由服务端换模型重跑。设为 off 关闭。

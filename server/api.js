@@ -3,11 +3,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as follow from './follow.js';
 import { UserError } from './follow.js';
-import { clientIp } from './auth.js';
-import { createLlm, LlmError, LlmPending } from './llm/index.js';
+import { LlmError, LlmPending } from './llm/index.js';
 import { publicSettings, saveSettings } from './llm/settings.js';
-import { activateConnection, hasConnectionsFile, prepareConnection, publicConnections, removeConnection, saveConnection } from './llm/connections.js';
-import { listProviderModels } from './llm/model-list.js';
+import { connect, checkConnection, hasConnectionsFile, patchConnection, publicConnections, removeConnection, setRouting } from './llm/connections.js';
+import { modelUsage } from './llm/usage.js';
+import { withCallLog } from './llm/calls.js';
 import { userContext, userModels } from './user-context.js';
 import { visibleSources } from './visibility.js';
 import { z } from 'zod';
@@ -41,21 +41,21 @@ function pathParam(value) {
 
 export function createApi({ db, config, llm, ctx = {}, now = () => new Date() }) {
   const base = { db, config, llm: userModels(config, llm, ctx.llmDeps) };
-  return async (method, pathname, query, body, { user, req } = {}) => {
+  return async (method, pathname, query, body, { user } = {}) => {
     if (!user) throw new UserError('请先登录', 401);
-    const ip = req ? clientIp(req, config) : '';
-    return userApi({ ...userContext(base, user), ctx, now, ip })(method, pathname, query, body);
+    return userApi({ ...userContext(base, user), ctx, now })(method, pathname, query, body);
   };
 }
 
-function userApi({ db, config, llm, ctx, now, user, ip }) {
+function userApi({ db, config, llm, ctx, now, user }) {
   const today = () => dayOf(now(), config.tz);
   const state = () => buildState({ db, config, llm, day: today() });
   const sourceCtx = { ...sourceContext(config, ctx), allowFakeIp: !config.allowRemote };
 
   const range = q => signalRange(q, today);
 
-  const meContext = () => ({ db, config, llm, day: today() });
+  const logged = withCallLog(llm, db);
+  const meContext = () => ({ db, config, llm: logged, day: today() });
   const meResult = (extra = {}) => {
     const snapshot = state();
     return { ...extra, me: snapshot.me, state: snapshot };
@@ -65,18 +65,14 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
     return meResult({ dimension: dimension(db, id) });
   };
 
-  const modelAction = (fn) => {
-    try { return fn(); } catch (err) { if (err instanceof UserError) throw err; throw new UserError(err.message); }
+  const changed = () => {
+    llm.reload?.();
+    return { config: publicConnections(config), state: state() };
   };
 
   /** 路由表：[方法, 路径正则, 处理函数]。处理函数返回要序列化的对象。 */
   const routes = [
     ['GET', /^\/api\/state$/, () => state()],
-    ['GET', /^\/api\/model-devices$/, () => ({ devices: config.deviceModels.list(user.id) })],
-    // 设备授权：电脑终端显示短码，本人在网页上查看并允许或拒绝。
-    ['POST', /^\/api\/model-devices\/authorize\/(lookup|approve|deny)$/, ([action], body) =>
-      config.deviceModels.review(action, user.id, ip, body.userCode)],
-    ['DELETE', /^\/api\/model-devices\/([\w-]+)$/, ([id]) => config.deviceModels.revoke(user.id, id)],
     ['GET', /^\/api\/settings$/, () => getSettings(db, config)],
     ['PUT', /^\/api\/settings$/, (_m, body) => {
       saveAppSettings(db, config, body);
@@ -95,7 +91,7 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
     ['POST', /^\/api\/cards\/([\w-]+)\/decide$/, ([id], body) => { follow.decide(db, id, body.v, today()); return state(); }],
     ['POST', /^\/api\/cards\/([\w-]+)\/undo$/, ([id]) => { follow.undo(db, id); return state(); }],
     ['POST', /^\/api\/cards\/([\w-]+)\/reason$/, ([id], body) => { follow.setReason(db, id, String(body.reason || '')); return state(); }],
-    ['POST', /^\/api\/cards\/([^/]+)\/refine$/, ([id], body) => refineCard({ db, config, llm, day: today() }, pathParam(id), body)],
+    ['POST', /^\/api\/cards\/([^/]+)\/refine$/, ([id], body) => refineCard(meContext(), pathParam(id), body)],
     ['POST', /^\/api\/cards\/([^/]+)\/forge$/, ([id], body) => {
       const card = forgeCard(db, pathParam(id), body);
       return { card, state: state() };
@@ -269,7 +265,7 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
       const text = clip(String(body.text || ''), 6000);
       if (text.length < 10) throw new UserError('多写几句，它才整理得出来');
       try {
-        const out = await llm.json({ day: today(), step: 'profile-draft', model: config.llm.translateModel, effort: 'low', system: DRAFT_PROMPT, user: text, schema: ProfileDraft });
+        const out = await logged.json({ day: today(), step: 'profile-draft', model: config.llm.translateModel, effort: 'low', system: DRAFT_PROMPT, user: text, schema: ProfileDraft });
         return { draft: cleanProfile(out.data, getProfile(db, config)), questions: out.data.questions.slice(0, 3) };
       } catch (err) {
         if (err instanceof LlmPending) throw new UserError('还没接模型，这一步先手动填', 503);
@@ -277,49 +273,30 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
       }
     }],
 
-    // 连接的保存、测试和启用分开：测试草稿绝不切换正在运行的连接。
     ['GET', /^\/api\/model-config$/, () => publicConnections(config)],
-    ['PUT', /^\/api\/model-config\/connections$/, (_m, body) => modelAction(() => {
-      const id = saveConnection(config, body);
+    ['GET', /^\/api\/model-config\/usage$/, () => modelUsage(db, today(), config.tz)],
+    ['POST', /^\/api\/model-config\/connect$/, async (_m, body) => {
+      const result = await connect(config, body, ctx.llmDeps);
+      if (!result.ok) return result;
       llm.reload?.();
-      return { ...publicConnections(config), savedId: id, state: state() };
-    })],
-    ['PUT', /^\/api\/model-config\/active$/, (_m, body) => modelAction(() => {
-      if (body.id !== null && typeof body.id !== 'string') throw new Error('请选择连接，或传入 null 暂停');
-      activateConnection(config, body.id);
+      return { ...result, config: publicConnections(config) };
+    }],
+    ['POST', /^\/api\/model-config\/connections\/([\w-]+)\/check$/, async ([id]) => {
+      const result = await checkConnection(config, id, ctx.llmDeps);
       llm.reload?.();
-      return { ...publicConnections(config), state: state() };
-    })],
-    ['DELETE', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id]) => modelAction(() => {
+      return { ...result, config: publicConnections(config) };
+    }],
+    ['PATCH', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id], body) => {
+      patchConnection(config, id, body);
+      return changed();
+    }],
+    ['DELETE', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id]) => {
       removeConnection(config, id);
-      return publicConnections(config);
-    })],
-    // 拉取服务商的可用模型：草稿 {providerId, baseUrl, apiKey} 或 {connectionId}；永不返回密钥。
-    ['POST', /^\/api\/model-config\/models$/, (_m, body) => listProviderModels(config, body, { fetchImpl: ctx.llmDeps?.fetchImpl })],
-    ['POST', /^\/api\/model-config\/test$/, async (_m, body) => {
-      const runtime = modelAction(() => prepareConnection(config, body));
-      const candidate = createLlm({ ...config, llm: runtime }, ctx.llmDeps || {});
-      const started = Date.now();
-      const checks = [];
-      const models = new Map();
-      for (const [purpose, name] of [['写卡', runtime.translateModel], ['归并', runtime.siftModel], ['改一改', runtime.refineModel], ['归纳', runtime.learnModel]]) {
-        const model = name || runtime.translateModel;
-        const purposes = models.get(model) ?? [];
-        purposes.push(purpose);
-        models.set(model, purposes);
-      }
-      for (const [model, purposes] of models) {
-        const purpose = purposes.join('与');
-        try {
-          const out = await candidate.json({ day: today(), step: 'test', model, effort: 'low', maxTokens: 2000,
-            system: '这是一次连通性测试。只按给定结构返回 JSON。', user: '把 ok 设为 true。', schema: z.object({ ok: z.literal(true) }) });
-          checks.push({ purpose, model: out.model, ok: out.data.ok === true });
-        } catch (err) {
-          // 不把服务商返回的原文、CLI 日志或凭据带回页面。
-          checks.push({ purpose, model, ok: false, error: err instanceof LlmError ? err.message.replaceAll(runtime.apiKey || '\0', '***') : '连接测试失败，请检查接口地址、密钥或订阅登录状态' });
-        }
-      }
-      return { ok: checks.every((c) => c.ok), checks, ms: Date.now() - started };
+      return changed();
+    }],
+    ['PUT', /^\/api\/model-config\/routing$/, (_m, body) => {
+      setRouting(config, body);
+      return changed();
     }],
 
     // 兼容旧客户端；新连接落盘后拒绝旧写入，避免产生两套配置。
@@ -338,7 +315,7 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
     ['POST', /^\/api\/llm\/test$/, async (_m, body) => {
       const started = Date.now();
       try {
-        const out = await llm.json({
+        const out = await logged.json({
           day: today(), step: 'test', model: config.llm.translateModel, effort: 'low', maxTokens: 2000,
           system: '这是一次连通性测试。按要求的结构回答。', user: '把 ok 设为 true，在 say 里用中文说一句不超过 12 个字的问候。',
           schema: z.object({ ok: z.boolean(), say: z.string() }),

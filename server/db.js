@@ -194,7 +194,7 @@ const additions = {
     prioritized: 'INTEGER NOT NULL DEFAULT 0', sent_to_wait_id: 'TEXT', created_at: 'TEXT',
     sift_scope: "TEXT CHECK(sift_scope IN ('public','private'))" },
   drops: { rescue_item_id: 'TEXT' },
-  llm_calls: { reasoning: 'INTEGER', attempts: 'INTEGER' },
+  llm_calls: { provider: 'TEXT', reasoning: 'INTEGER', attempts: 'INTEGER' },
   me_dimension_events: { added_goal: "TEXT NOT NULL DEFAULT ''", added_summary: "TEXT NOT NULL DEFAULT ''" },
   waits: { origin: "TEXT NOT NULL DEFAULT 'card'", ready_items_json: "TEXT NOT NULL DEFAULT '[]'",
     missing_items_json: "TEXT NOT NULL DEFAULT '[]'", last_checked_at: 'TEXT', awakened_card_id: 'TEXT' },
@@ -227,11 +227,6 @@ CREATE TABLE IF NOT EXISTS sessions (
   remember INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS sessions_user_active ON sessions(user_id, revoked_at, expires_at);
-CREATE TABLE IF NOT EXISTS model_devices (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS model_devices_user ON model_devices(user_id);
 CREATE TABLE IF NOT EXISTS auth_audit_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, username TEXT NOT NULL DEFAULT '',
   event TEXT NOT NULL, ip TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
@@ -250,6 +245,7 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   error_code TEXT, created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS llm_calls_user_day ON llm_calls(user_id,day);
+CREATE INDEX IF NOT EXISTS llm_calls_user_time ON llm_calls(user_id,created_at);
 CREATE TABLE IF NOT EXISTS llm_cache (
   user_id TEXT NOT NULL, k TEXT NOT NULL, step TEXT NOT NULL, model TEXT NOT NULL,
   data TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(user_id,k)

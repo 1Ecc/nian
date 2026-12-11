@@ -8,7 +8,6 @@
     "node": ">=24"
   },
   "scripts": {
-    "device": "node scripts/device.mjs",
     "start": "node server/index.js",
     "daily": "node server/cli.js daily",
     "status": "node server/cli.js status",

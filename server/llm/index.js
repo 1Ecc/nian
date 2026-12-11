@@ -6,11 +6,9 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { createAnthropicLlm } from './anthropic.js';
-import { createCliLlm } from './cli.js';
 import { createPublicModelFetch } from './public-fetch.js';
 import { createOpenAiLlm } from './openai.js';
-import { activeRuntime } from './connections.js';
-import { createSubscriptionLlm } from './subscription-cli.js';
+import { effectiveRouting, inactiveRuntime, readConnections, runtimeFor } from './connections.js';
 
 /** 这一步现在做不了，要等模型：没接模型，或手动模式下结果还没放回来。不算失败。 */
 export class LlmPending extends Error {
@@ -123,27 +121,23 @@ export function createPublicLlm({ baseUrl, model, apiKey }, deps) {
 }
 
 export function createLlm(config, deps = {}) {
-  const { provider, deviceId } = config.llm;
-  if (config.user && ['cli', 'codex'].includes(provider)) {
-    return {
-      name: provider, live: true,
-      async json(req) {
-        if (!config.deviceModels) throw new LlmPending('本机订阅需要由运行中的 Nian 服务派发');
-        return config.deviceModels.json(config.user.id, deviceId, provider, req);
-      },
-    };
-  }
+  const { provider } = config.llm;
   if (config.user) deps = { fetchImpl: createPublicModelFetch({ allowFakeIp: !config.allowRemote }), ...deps };
   switch (provider) {
     case 'anthropic': return createAnthropicLlm(config, deps);
     case 'openai': return createOpenAiLlm(config, deps);
-    case 'codex': return createSubscriptionLlm(config, deps);
-    case 'cli': return config.llm.credentialSource === 'subscription' ? createSubscriptionLlm(config, deps) : createCliLlm(config, deps);
     case 'manual': return createManualLlm(config);
-    case 'fixture': // 仅由测试显式注入实际适配器。
+    case 'fixture': return deps.fixtureLlm || createNoLlm();
     case 'none': return createNoLlm();
     default: throw new Error(`不认识的模型接入方式：${config.llm.provider}`);
   }
+}
+
+function workFor(step) {
+  if (step === 'sift' || step === 'rank') return 'sift';
+  if (step === 'refine' || step === 'me-dialog') return 'refine';
+  if (step === 'learn' || step === 'portrait') return 'learn';
+  return 'write';
 }
 
 /**
@@ -156,22 +150,29 @@ export function createSwitchableLlm(config, deps = {}) {
     let current;
     const reload = () => {
       const scoped = user ? { ...config, user } : config;
-      const runtime = activeRuntime(scoped);
-      const next = createLlm({ ...scoped, llm: { ...runtime } }, deps);
-      // 每次调用捕获这套配置，进行中的请求不会读到后来切换的密钥。
-      const models = new Map([['sift', runtime.siftModel], ['rank', runtime.siftModel], ['learn', runtime.learnModel], ['portrait', runtime.learnModel],
-        ['me-dialog', runtime.refineModel], ['refine', runtime.refineModel]]);
-      const resolveModel = step => models.get(step) || runtime.translateModel;
+      const state = readConnections(scoped);
+      const routes = effectiveRouting(state);
+      const adapters = new Map();
+      const byWork = new Map();
+      for (const [work, r] of Object.entries(routes)) {
+        if (!r) continue;
+        if (!adapters.has(r.connectionId)) {
+          const runtime = runtimeFor(scoped, state, r.connectionId);
+          adapters.set(r.connectionId, createLlm({ ...scoped, llm: runtime }, deps));
+        }
+        const c = state.connections.find(c => c.id === r.connectionId);
+        byWork.set(work, { adapter: adapters.get(c.id), identity: { model: r.model, provider: c.providerId, baseUrl: c.baseUrl } });
+      }
+      const resolve = step => byWork.get(workFor(step));
+      const inactive = createLlm({ ...scoped, llm: inactiveRuntime(scoped, state) }, deps);
       current = {
-        ...next,
-        json: req => next.json({ ...req, model: resolveModel(req.step) }),
-        identity(step) {
-          const model = resolveModel(step);
-          if (next.live && model && runtime.baseUrl) {
-            return { model, provider: runtime.provider, baseUrl: runtime.baseUrl };
-          }
-          return null;
+        name: (resolve('write')?.adapter || adapters.values().next().value || inactive).name,
+        live: byWork.size > 0 || inactive.live,
+        json(req) {
+          const selected = resolve(req.step);
+          return selected ? selected.adapter.json({ ...req, model: selected.identity.model }) : inactive.json(req);
         },
+        identity: step => resolve(step)?.identity || null,
       };
     };
     const get = () => { if (!current) reload(); return current; };

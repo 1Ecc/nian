@@ -3,20 +3,17 @@
 //   &onboarding=1      没建档，走三步首次建档
 //   &onboarding=hours  只差投入时间，走补全页
 //   &auth=1            未登录，显示登录屏（任意账号密码都能登录；&auth=register 打开注册）
-//   #/devices?code=WDJB-MJHT  电脑授权确认（BBBB-BBBB 无效码，ZZZZ-ZZZZ 试错过多）
 // 获取模型列表时 Key 含 bad / money / down 分别演示 Key 不对、余额不足、连不上。
 // 主要读写接口都有最小的内存实现；没实现的写操作提示「演示模式不会提交」。
 import { ApiError, setTransport } from '../core/api.js';
 import { COPY } from '../copy.js';
 import { buildPromptMarkdown, slugifyFilename } from '../share-card.js';
-import { createDemoFixtures } from './fixtures.js';
+import { createDemoFixtures, DEMO_MODELS } from './fixtures.js';
 
 const clone = (v) => structuredClone(v);
-const DEMO_MODEL_FAILURES = [
-  ['bad', 'invalid_key', 'Key 无效，请检查是否复制完整、是否属于这家服务商'],
-  ['money', 'insufficient_balance', '余额不足，请到服务商控制台充值后再试'],
-  ['down', 'network', '网络不通，连不上这个地址'],
-];
+const demoFailure = (code, title, tip) => ({ ok: false, code, title, tip });
+const invalidKey = demoFailure('invalid_key', 'Key 不对', '检查是否复制完整、是不是这家服务商的 Key');
+const badEndpoint = demoFailure('bad_endpoint', '接口地址不对，或服务暂时不可用', '核对接口地址');
 
 /** 按地址参数调整演示数据的起始状态。 */
 export function demoOptions(search = globalThis.location?.search || '') {
@@ -345,36 +342,62 @@ export function createDemoBackend(options = demoOptions()) {
     return { user: db.user };
   };
 
-  /* 获取模型列表：Key 里带 bad / money / down 演示三种失败，其余返回目录 + 两个目录外的模型。 */
-  function listModels(b) {
-    const conn = b.connectionId ? db.modelConfig.connections.find((c) => c.id === b.connectionId) : null;
-    if (b.connectionId && !conn) throw new ApiError('找不到这条连接', { status: 404 });
-    if (conn?.mode === 'subscription') return { ok: true, subscription: true, models: [] };
-    const providerId = conn?.providerId || b.providerId;
-    const key = String(b.apiKey || '');
-    if (!conn && !key && providerId === 'anthropic') throw new ApiError('请先填写 API 密钥', { status: 400 });
-    for (const [word, code, error] of DEMO_MODEL_FAILURES) if (key.includes(word)) return { ok: false, code, error };
-    const p = db.modelConfig.providers.find((x) => x.id === providerId);
-    const known = Object.entries(p?.modelInfo || {}).map(([id, meta]) => ({ id, inCatalog: true, ...meta }));
-    const extra = [`${providerId}-experimental`, `${providerId}-legacy-chat`].map((id) => ({ id, name: id, inCatalog: false }));
-    return { ok: true, subscription: false, providerId, count: known.length + 2, models: [...known, ...extra], catalogSyncedAt: db.modelConfig.catalogSyncedAt };
+  const model = db.modelConfig;
+  function findConnection(id) {
+    const c = model.connections.find(c => c.id === id);
+    if (!c) throw new ApiError('找不到这条连接', { status: 404 });
+    return c;
   }
-
-  /* 电脑授权：BBBB-BBBB 演示无效码，ZZZZ-ZZZZ 演示试错过多；处理过的码再用即失效。 */
-  const usedCodes = new Set();
-  function reviewDevice(action, input) {
-    const code = String(input || '').toUpperCase().replace(/[^A-Z]/g, '');
-    if (code === 'ZZZZZZZZ') throw new ApiError('操作过于频繁，请 15 分钟后再试', { status: 429 });
-    if (code.length !== 8 || code === 'BBBBBBBB' || usedCodes.has(code)) throw new ApiError('授权码无效或已过期', { status: 404 });
-    const userCode = `${code.slice(0, 4)}-${code.slice(4)}`;
-    const createdAt = new Date(Date.now() - 40e3);
-    if (action === 'lookup') {
-      return { request: { userCode, name: 'ecc-mbp-2026', ip: '203.0.113.24', createdAt: createdAt.toISOString(), expiresAt: new Date(createdAt.getTime() + 600e3).toISOString() } };
+  function changedModels() {
+    const usable = r => r && model.connections.some(c => c.id === r.connectionId && c.enabled && c.check?.ok !== false);
+    for (const work of Object.keys(model.effective)) {
+      const r = model.routing[work];
+      model.effective[work] = usable(r) ? r : usable(model.routing.default) ? model.routing.default : null;
     }
-    if (action === 'approve' && db.devices.length >= 10) throw new ApiError('最多授权 10 台电脑，请先移除闲置设备', { status: 409 });
-    usedCodes.add(code);
-    if (action === 'approve') db.devices.push({ id: `dev-${Date.now()}`, name: 'ecc-mbp-2026', createdAt: stamp(), online: true });
-    return { ok: true, status: action === 'approve' ? 'approved' : 'denied' };
+    const first = Object.values(model.effective).find(Boolean);
+    model.live = !!first;
+    db.state.llm = { provider: first ? findConnection(first.connectionId).providerId : 'none', live: model.live };
+    return { config: config(), state: state() };
+  }
+  function demoBase(value) {
+    try {
+      const u = new URL(value);
+      if (u.protocol === 'https:' && !u.username && !u.password && !u.search && !u.hash) return u.href.replace(/\/+$/, '');
+    } catch { /* 演示使用和正式接口相同的错误文案。 */ }
+    return '';
+  }
+  function checkModel(c) {
+    const at = stamp();
+    c.models = clone(DEMO_MODELS[c.providerId]);
+    if (!c.models.length) c.models = [{ id: 'demo-chat', name: 'demo-chat', inCatalog: false,
+      contextWindow: null, inputCostPerM: null, outputCostPerM: null, structuredOutput: null }];
+    c.updatedAt = at;
+    c.check = { at, ok: true, code: '', message: '', ms: 312, count: c.models.length };
+  }
+  function connectModel(b) {
+    const p = model.providers.find(p => p.id === b.providerId);
+    if (!p) return demoFailure('unknown', '没能连上', '检查 Key 和接口地址');
+    const key = String(b.apiKey || '').trim();
+    if (!key || key.includes('bad')) return invalidKey;
+    if (key.includes('money')) return demoFailure('insufficient_balance', '账户余额不足', '到服务商控制台充值后再检查一次');
+    if (key.includes('down')) return demoFailure('network', '连不上这个地址', '检查网络或换个地址');
+    const baseUrl = demoBase(b.baseUrl || p.baseUrl);
+    if (!baseUrl) return badEndpoint;
+    const prev = model.connections.find(c => c.providerId === p.id);
+    const c = prev || { id: crypto.randomUUID(), name: p.name, providerId: p.id };
+    const keyHint = key.length < 12 ? '••••' : (key.match(/^sk-(?:ant-|or-|proj-)?/)?.[0] || key.slice(0, 3)) + '••••' + key.slice(-4);
+    Object.assign(c, { baseUrl, keyHint, enabled: true });
+    checkModel(c);
+    if (!prev) model.connections.push(c);
+    if (!model.routing.default) {
+      model.routing.default = { connectionId: c.id, model: p.picks.cheap || c.models[0].id };
+      if (p.picks.write && p.picks.write !== p.picks.cheap) {
+        const write = { connectionId: c.id, model: p.picks.write };
+        model.routing.write ??= write;
+        model.routing.learn ??= write;
+      }
+    }
+    return { ok: true, connectionId: c.id, replaced: !!prev, config: changedModels().config };
   }
 
   /* 通知地址：只认 schan / ntfy(s) / bark(s) / 企业微信，返回打码后的列表。 */
@@ -471,24 +494,40 @@ export function createDemoBackend(options = demoOptions()) {
     ['DELETE', /^\/api\/sources\/([\w-]+)$/, ([id]) => { db.state.sources = db.state.sources.filter((s) => s.id !== id); refreshSources(); return state(); }],
 
     ['GET', /^\/api\/model-config$/, config],
-    ['PUT', /^\/api\/model-config\/connections$/, (_m, b) => {
-      const { apiKey, ...conn } = b;
-      const id = conn.id || `conn-${Date.now()}`;
-      const prev = db.modelConfig.connections.find((c) => c.id === id);
-      const next = { ...prev, ...conn, id, hasKey: Boolean(apiKey || prev?.hasKey), test: prev?.test || null };
-      db.modelConfig.connections = prev ? db.modelConfig.connections.map((c) => (c.id === id ? next : c)) : [...db.modelConfig.connections, next];
-      return { ...config(), savedId: id, state: state() };
+    ['GET', /^\/api\/model-config\/usage$/, () => clone(db.modelUsage)],
+    ['POST', /^\/api\/model-config\/connect$/, (_m, b) => connectModel(b)],
+    ['POST', /^\/api\/model-config\/connections\/([\w-]+)\/check$/, ([id]) => {
+      checkModel(findConnection(id));
+      return { ok: true, config: changedModels().config };
     }],
-    ['PUT', /^\/api\/model-config\/active$/, (_m, b) => { db.modelConfig.activeConnectionId = b.id || null; db.state.llm.live = Boolean(b.id); return { ...config(), state: state() }; }],
-    ['DELETE', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id]) => { db.modelConfig.connections = db.modelConfig.connections.filter((c) => c.id !== id); return config(); }],
-    ['POST', /^\/api\/model-config\/test$/, (_m, b) => ({
-      ok: true, ms: 420,
-      checks: [{ purpose: '写卡', model: b.translateModel || '订阅默认模型', ok: true }],
-    })],
-    ['POST', /^\/api\/model-config\/models$/, (_m, b) => listModels(b)],
-    ['GET', /^\/api\/model-devices$/, () => ({ devices: db.devices })],
-    ['POST', /^\/api\/model-devices\/authorize\/(lookup|approve|deny)$/, ([action], b) => reviewDevice(action, b.userCode)],
-    ['DELETE', /^\/api\/model-devices\/([\w-]+)$/, ([id]) => { db.devices = db.devices.filter((d) => d.id !== id); return { ok: true }; }],
+    ['PATCH', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id], b) => {
+      const c = findConnection(id);
+      const base = 'baseUrl' in b ? demoBase(b.baseUrl) : c.baseUrl;
+      if (!base || ('enabled' in b && typeof b.enabled !== 'boolean') ||
+          ('name' in b && (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 60))) throw new ApiError('连接参数无效', { status: 400 });
+      if (base !== c.baseUrl) Object.assign(c, { baseUrl: base, check: null });
+      Object.assign(c, { enabled: b.enabled ?? c.enabled, name: b.name?.trim() || c.name, updatedAt: stamp() });
+      return changedModels();
+    }],
+    ['DELETE', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id]) => {
+      findConnection(id);
+      model.connections = model.connections.filter(c => c.id !== id);
+      for (const [work, r] of Object.entries(model.routing)) if (r?.connectionId === id) model.routing[work] = null;
+      return changedModels();
+    }],
+    ['PUT', /^\/api\/model-config\/routing$/, (_m, b) => {
+      const routing = {};
+      for (const work of Object.keys(model.routing)) {
+        const r = b[work];
+        if (r !== null) {
+          if (typeof r?.model !== 'string' || !r.model.trim() || r.model.length > 160 || /[\r\n\0]/.test(r.model)) throw new ApiError('请填写模型名称', { status: 400 });
+          findConnection(r.connectionId);
+        }
+        routing[work] = r && { connectionId: r.connectionId, model: r.model.trim() };
+      }
+      model.routing = routing;
+      return changedModels();
+    }],
 
     ['GET', /^\/api\/public\/signals\/summary$/, () => ({
       brand: 'nian',

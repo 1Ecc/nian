@@ -108,7 +108,7 @@ test('空实例仅认证白名单公开，首个注册账号进入普通用户�
   assert.deepEqual(status.body, { authenticated: false, allowRemote: false, user: null });
   for (const [method, route] of [
     ['GET', '/api/state'], ['POST', '/api/cards/unknown/decide'], ['GET', '/api/settings/export'],
-    ['PUT', '/api/model-config/connections'], ['GET', '/api/admin/users'], ['GET', '/api/auth/me'],
+    ['POST', '/api/model-config/connect'], ['GET', '/api/admin/users'], ['GET', '/api/auth/me'],
     ['GET', '/api/auth/sessions'], ['GET', '/api/unlisted'],
   ]) {
     const result = await app.call(method, route, { body: method === 'GET' ? undefined : {} });
@@ -386,19 +386,21 @@ const connection = (key, overrides = {}) => ({
   mode: 'byok', providerId: 'deepseek', apiKey: key, translateModel: 'writer', siftModel: 'sifter',
   refineModel: 'editor', learnModel: 'learner', ...overrides,
 });
-const subscription = { mode: 'subscription', providerId: 'openai', translateModel: 'gpt-model' };
-
 async function useConnection(session, input) {
-  const saved = await session.send('PUT', '/api/model-config/connections', input);
-  assert.equal(saved.status, 200, JSON.stringify(saved.body));
-  const active = await session.send('PUT', '/api/model-config/active', { id: saved.body.savedId });
-  assert.equal(active.status, 200, JSON.stringify(active.body));
-  return saved.body.savedId;
+  const saved = await session.send('POST', '/api/model-config/connect', { providerId: input.providerId, apiKey: input.apiKey });
+  assert.equal(saved.body.ok, true, JSON.stringify(saved.body));
+  const connectionId = saved.body.connectionId;
+  const route = model => ({ connectionId, model });
+  const update = await session.send('PUT', '/api/model-config/routing', { default: route(input.translateModel), write: null,
+    sift: route(input.siftModel), refine: route(input.refineModel), learn: route(input.learnModel) });
+  assert.equal(update.status, 200, JSON.stringify(update.body));
+  return connectionId;
 }
 
 test('两个账号共用模型入口，个人 BYOK 独立且不读取服务进程密钥', async t => {
   const calls = [];
   const fetchImpl = async (_url, init) => {
+    if (init.method === 'GET') return Response.json({ data: ['writer'] });
     calls.push([init.headers.Authorization, JSON.parse(init.body).model]);
     return Response.json({ choices: [{ message: { content: '{"ok":true,"say":"你好"}' } }] });
   };
@@ -411,12 +413,10 @@ test('两个账号共用模型入口，个人 BYOK 独立且不读取服务进�
   fs.writeFileSync(path.join(oldRoot, 'llm.json'), JSON.stringify({ ...app.config.llm, apiKey: 'another-host-key' }));
   const empty = await member.send('GET', '/api/model-config');
   assert.deepEqual(empty.body.connections, []);
-  assert.equal(empty.body.subscriptionAdapters.length, 2);
+  assert.equal(empty.body.live, false);
   assert.equal((await member.send('GET', '/api/llm')).body.hasKey, false);
   assert.equal((await owner.send('GET', '/api/llm')).body.hasKey, false);
   assert.equal((await member.send('POST', '/api/run', {})).body.run.stage, 'wait_model');
-  assert.equal((await member.send('PUT', '/api/model-config/connections', subscription)).status, 400);
-  assert.equal((await owner.send('POST', '/api/model-config/test', subscription)).status, 400);
   assert.deepEqual(calls, []);
   const ownerConnection = await useConnection(owner, connection('owner-byok-test-key', { translateModel: 'owner-writer' }));
   const memberConnection = await useConnection(member, connection('member-byok-test-key', { translateModel: 'member-writer' }));
@@ -425,12 +425,18 @@ test('两个账号共用模型入口，个人 BYOK 独立且不读取服务进�
   const storedMember = JSON.parse(fs.readFileSync(memberFile, 'utf8'));
   assert.equal(storedMember.credentials[memberConnection].apiKey, 'member-byok-test-key');
   if (process.platform !== 'win32') assert.equal(fs.statSync(memberFile).mode & 0o777, 0o600);
-  assert.equal(JSON.parse(fs.readFileSync(ownerFile, 'utf8')).activeConnectionId, ownerConnection);
+  assert.equal(JSON.parse(fs.readFileSync(ownerFile, 'utf8')).routing.default.connectionId, ownerConnection);
   assert.doesNotMatch(JSON.stringify(storedMember), /owner-byok|host-reserved|another-host|subscription-adapter/);
   assert.throws(() => userSecretsRoot(app.config, '../outside'), /用户目录标识无效/);
   assert.equal((await member.send('POST', '/api/llm/test', {})).body.ok, true);
   assert.equal((await owner.send('POST', '/api/llm/test', {})).body.ok, true);
-  assert.equal((await member.send('PUT', '/api/model-config/active', { id: null })).status, 200);
+  const target = '/api/model-config/connections/' + ownerConnection;
+  for (const [method, url] of [['POST', target + '/check'], ['PATCH', target], ['DELETE', target]]) {
+    assert.equal((await member.send(method, url, {})).status, 404);
+  }
+  assert.equal((await member.send('PATCH', '/api/model-config/connections/' + memberConnection, { enabled: false },
+    { origin: 'https://foreign.example' })).status, 403);
+  assert.equal((await member.send('PATCH', '/api/model-config/connections/' + memberConnection, { enabled: false })).status, 200);
   assert.equal((await member.send('POST', '/api/llm/test', {})).body.ok, false);
   assert.equal((await owner.send('POST', '/api/llm/test', {})).body.ok, true);
   assert.deepEqual(calls, [
@@ -442,171 +448,9 @@ test('两个账号共用模型入口，个人 BYOK 独立且不读取服务进�
   assert.doesNotMatch(JSON.stringify(exposed.body), /member-byok-test-key|owner-byok-test-key|host-reserved-key/);
 });
 
-test('设备经网页允许后接入，设备和模型任务只对所属账号开放；旧配对码接口已移除', async t => {
-  const app = fixture(t);
-  const owner = await app.owner();
-  const member = await app.member();
-  async function pair(user, name) {
-    const grant = await startDeviceGrant(app, name);
-    assert.equal((await review(user, 'approve', grant.userCode)).status, 200);
-    const issued = await redeem(app, grant.deviceCode);
-    assert.equal(issued.status, 200);
-    assert.equal((await redeem(app, grant.deviceCode)).body.error, 'expired_token');
-    const { body: { devices } } = await user.send('GET', '/api/model-devices');
-    assert.equal(devices.length, 1);
-    assert.equal(devices[0].name, name);
-    assert.equal(app.db.get('SELECT token_hash FROM model_devices WHERE id=?', devices[0].id).token_hash, SHA(issued.body.token));
-    const send = (action, body = {}) => app.call('POST', '/api/model-device/' + action, {
-      headers: { authorization: 'Bearer ' + issued.body.token }, body,
-    });
-    return { id: devices[0].id, send };
-  }
-
-  assert.equal((await member.send('POST', '/api/model-devices/pair', {})).status, 404);
-  assert.equal((await app.call('POST', '/api/model-device/pair', { body: { code: 'x'.repeat(43), name: '旧电脑' } })).status, 401);
-  const laptop = await pair(member, '个人电脑');
-  const adminLaptop = await pair(owner, '管理者的电脑');
-  assert.equal((await owner.send('DELETE', '/api/model-devices/' + laptop.id, {})).status, 404);
-  assert.equal((await owner.send('PUT', '/api/model-config/connections', { ...subscription, deviceId: laptop.id })).status, 400);
-  assert.equal((await member.send('PUT', '/api/model-config/connections', { ...subscription, deviceId: adminLaptop.id })).status, 400);
-  await useConnection(member, { ...subscription, deviceId: laptop.id });
-
-  const testing = member.send('POST', '/api/llm/test', {});
-  let task;
-  for (let i = 0; i < 50 && !task; i += 1) {
-    ({ task } = (await laptop.send('poll')).body);
-    if (!task) await new Promise(resolve => setTimeout(resolve, 5));
-  }
-  assert.ok(task);
-  assert.equal(task.provider, 'codex');
-  assert.equal((await adminLaptop.send('poll')).body.task, null);
-  const result = { id: task.id, ok: true, data: { ok: true, say: '你好' } };
-  assert.equal((await adminLaptop.send('result', result)).status, 409);
-  assert.equal((await laptop.send('result', result)).status, 200);
-  assert.equal((await testing).body.ok, true);
-
-  assert.equal((await member.send('DELETE', '/api/model-devices/' + laptop.id, {})).status, 200);
-  assert.equal((await laptop.send('poll')).status, 401);
-  assert.equal((await member.send('POST', '/api/llm/test', {})).body.ok, false);
-});
-
-async function startDeviceGrant(app, name = '工作站') {
-  const started = await app.call('POST', '/api/model-device/authorize', { body: { name } });
-  assert.equal(started.status, 200, JSON.stringify(started.body));
-  return started.body;
-}
-const redeem = (app, deviceCode) => app.call('POST', '/api/model-device/token', { body: { deviceCode } });
-const review = (user, action, userCode) => user.send('POST', '/api/model-devices/authorize/' + action, { userCode });
-
-test('设备授权：轮询等待、本人允许后一次性领取令牌，令牌只归属允许者', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(NOW) });
-  const app = fixture(t);
-  const owner = await app.owner();
-  const member = await app.member();
-  const grant = await startDeviceGrant(app, '  我的\u0007笔记本  ');
-  assert.match(grant.deviceCode, /^[\w-]{43}$/);
-  assert.match(grant.userCode, /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
-  assert.equal(grant.verificationUri, 'http://localhost:4180/#/devices');
-  assert.equal(grant.verificationUriComplete, 'http://localhost:4180/#/devices?code=' + grant.userCode);
-  assert.deepEqual([grant.expiresIn, grant.interval], [600, 5]);
-
-  assert.deepEqual((await redeem(app, grant.deviceCode)).body, { error: 'authorization_pending' });
-  assert.deepEqual((await redeem(app, grant.deviceCode)).body, { error: 'slow_down' });
-  t.mock.timers.tick(10_000);
-  assert.equal((await redeem(app, grant.deviceCode)).body.error, 'authorization_pending');
-
-  // 网页查看：短码不区分大小写与分隔符，只返回设备自报的信息。
-  const lookup = await review(member, 'lookup', grant.userCode.toLowerCase().replace('-', ' '));
-  assert.equal(lookup.status, 200);
-  assert.equal(lookup.body.request.userCode, grant.userCode);
-  assert.equal(lookup.body.request.name, '我的笔记本');
-  assert.doesNotMatch(JSON.stringify(lookup.body), new RegExp(grant.deviceCode));
-  assert.equal((await app.call('POST', '/api/model-devices/authorize/lookup', { body: { userCode: grant.userCode } })).status, 401);
-  assert.equal((await member.send('POST', '/api/model-devices/authorize/approve', { userCode: grant.userCode },
-    { origin: 'https://evil.example' })).status, 403);
-
-  assert.deepEqual((await review(member, 'approve', grant.userCode)).body, { ok: true, status: 'approved' });
-  // 已处理的短码对任何人都失效，别的账号无法改写归属。
-  assert.equal((await review(owner, 'lookup', grant.userCode)).status, 404);
-  assert.equal((await review(owner, 'approve', grant.userCode)).status, 404);
-  assert.equal((await review(member, 'deny', grant.userCode)).status, 404);
-
-  t.mock.timers.tick(10_000);
-  const issued = await redeem(app, grant.deviceCode);
-  assert.equal(issued.status, 200);
-  assert.match(issued.body.token, /^[\w-]{43}$/);
-  assert.equal((await redeem(app, grant.deviceCode)).body.error, 'expired_token');
-  t.mock.timers.tick(10_000);
-  assert.equal((await redeem(app, grant.deviceCode)).body.error, 'expired_token');
-
-  const row = app.db.get('SELECT * FROM model_devices WHERE token_hash=?', SHA(issued.body.token));
-  assert.equal(row.user_id, member.user.id);
-  assert.equal(row.name, '我的笔记本');
-  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM model_devices').n, 1);
-  assert.deepEqual((await member.send('GET', '/api/model-devices')).body.devices.map(d => d.id), [row.id]);
-  assert.deepEqual((await owner.send('GET', '/api/model-devices')).body.devices, []);
-  assert.equal((await owner.send('DELETE', '/api/model-devices/' + row.id, {})).status, 404);
-  const poll = () => app.call('POST', '/api/model-device/poll', { headers: { authorization: 'Bearer ' + issued.body.token }, body: {} });
-  assert.deepEqual((await poll()).body, { task: null });
-  assert.equal((await member.send('DELETE', '/api/model-devices/' + row.id, {})).status, 200);
-  assert.equal((await poll()).status, 401);
-});
-
-test('设备授权：拒绝与过期后电脑领不到令牌，过期短码也无法再允许', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(NOW) });
-  const app = fixture(t);
-  const member = await app.member();
-  const denied = await startDeviceGrant(app);
-  assert.deepEqual((await review(member, 'deny', denied.userCode)).body, { ok: true, status: 'denied' });
-  assert.equal((await review(member, 'approve', denied.userCode)).status, 404);
-  assert.deepEqual((await redeem(app, denied.deviceCode)).body, { error: 'access_denied' });
-  assert.equal((await redeem(app, denied.deviceCode)).body.error, 'expired_token');
-
-  const stale = await startDeviceGrant(app);
-  t.mock.timers.tick(10 * 60_000 + 1);
-  assert.equal((await review(member, 'lookup', stale.userCode)).status, 404);
-  assert.equal((await review(member, 'approve', stale.userCode)).status, 404);
-  assert.equal((await redeem(app, stale.deviceCode)).body.error, 'expired_token');
-  assert.equal((await redeem(app, 'x'.repeat(43))).body.error, 'expired_token');
-
-  // 允许后账号被停用，令牌不予签发。
-  const owner = await app.owner();
-  const late = await startDeviceGrant(app);
-  await review(member, 'approve', late.userCode);
-  assert.equal((await owner.send('PUT', `/api/admin/users/${member.user.id}/status`, { disabled: true })).status, 200);
-  assert.deepEqual((await redeem(app, late.deviceCode)).body, { error: 'access_denied' });
-  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM model_devices').n, 0);
-});
-
-test('设备授权：猜短码按账号和 IP 限流', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(NOW) });
-  const app = fixture(t, { config: { trustProxy: true } });
-  const ip = address => ({ 'x-forwarded-for': address });
-  const register = (username, from) => app.session('register', { username, password: PASSWORD }, ip(from));
-  const member = await register('guesser', '203.0.113.1');
-  const other = await register('bystander', '203.0.113.2');
-  const grant = await startDeviceGrant(app);
-  for (let i = 0; i < 9; i += 1) {
-    assert.equal((await member.send('POST', '/api/model-devices/authorize/lookup', { userCode: 'BBBB-BBBB' }, ip(`192.0.2.${i}`))).status, 404);
-  }
-  assert.equal((await member.send('POST', '/api/model-devices/authorize/lookup', { userCode: 'nonsense' }, ip('192.0.2.50'))).status, 429);
-  // 即使拿到正确短码，被限流的账号在窗口内也无法继续尝试。
-  assert.equal((await review(member, 'approve', grant.userCode)).status, 429);
-  assert.equal((await review(other, 'lookup', grant.userCode)).status, 200);
-
-  for (let i = 0; i < 29; i += 1) {
-    const user = await register('ip-guesser-' + i, '203.0.113.' + (10 + i));
-    assert.equal((await user.send('POST', '/api/model-devices/authorize/lookup', { userCode: 'CCCC-CCCC' }, ip('198.51.100.7'))).status, 404);
-  }
-  const last = await register('ip-guesser-last', '203.0.113.99');
-  assert.equal((await last.send('POST', '/api/model-devices/authorize/lookup', { userCode: 'CCCC-CCCC' }, ip('198.51.100.7'))).status, 429);
-  assert.equal((await last.send('POST', '/api/model-devices/authorize/lookup', { userCode: grant.userCode }, ip('198.51.100.7'))).status, 429);
-  t.mock.timers.tick(15 * 60_000 + 1);
-  assert.equal((await review(member, 'approve', grant.userCode)).status, 404, '短码已在限流期间过期');
-});
-
 function modelTransport(calls) {
   return async (_url, init) => {
+    if (init.method === 'GET') return Response.json({ data: ['writer', 'sifter', 'editor', 'learner'] });
     const { model, messages } = JSON.parse(init.body);
     const key = init.headers.Authorization;
     const input = messages.at(-1).content;
