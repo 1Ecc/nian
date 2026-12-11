@@ -1367,6 +1367,20 @@ function createSeedState() {
           { text: '暂不考虑需要线下跑腿或重资产交付的事' },
         ],
       },
+      portrait: {
+        headline: '一个想用 AI 亲手把念头做出来的产品人。',
+        tags: ['原型派', '独立游戏迷', '周末创作者'],
+        lines: [
+          { text: '你有 8 年产品底子，比起画 PPT，更信能当场跑起来的 Demo。', ref: 'career' },
+          { text: '业余时间，你对独立游戏和 AI 叙事短片着迷，偏爱一个周末就能见真章的小切口。', ref: 'interest' },
+          { text: '你手里有 Claude Code / Codex 和两台能联调的智能硬件。', ref: 'have' },
+          { text: '工作日晚上精力有限，主要靠周末整块时间，每周大概 10 小时。', ref: 'limits' },
+          { text: '你不碰信息差搬运和矩阵洗稿，也不做只套一层 Prompt 的小工具。', ref: 'wont' },
+        ],
+        writtenAt: new Date(now - 3 * 3600 * 1000).toISOString(),
+        stale: false,
+      },
+      stats: { since: new Date(now - 21 * 86400 * 1000).toISOString(), talks: 4, decisions: 31 },
       pendingDiscoveries: [
         {
           id: 'disc-1',
@@ -1499,6 +1513,37 @@ function sourcesOf(seedSources) {
   }));
 }
 
+const DEMO_DAY = '2026-11-27';
+const shiftDemoDay = (day, n) => {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+/** 周历翻回去能看到的已结算试做（与战绩里的成了 / 停掉对应）。 */
+const DEMO_HISTORY = [
+  { id: 'trial-weekly-radar', title: '团队周报自动拆解出跨部门卡点雷达', startDay: '2026-11-11', endDay: '2026-11-18', result: 'go' },
+  { id: 'trial-xhs-bot', title: '全自动小红书图文批量起号脚本', startDay: '2026-11-13', endDay: '2026-11-15', result: 'stop' },
+];
+/** 印谱：最近 35 天每天拍了哪几块板，按固定规律生成，演示稳定。 */
+const DEMO_SEALS = Array.from({ length: 35 }, (_, i) => {
+  const day = shiftDemoDay(DEMO_DAY, i - 34);
+  const pattern = ['', 'try', 'wait,pass', '', 'pass', 'try,wait', 'wait', '', 'try,pass,wait'][i % 9];
+  return { day, verdicts: pattern ? pattern.split(',') : [] };
+}).filter((d) => d.verdicts.length);
+
+/** 未登录预览用真实的今天：把演示跟进数据里的日子整体平移到 day，周历和印谱才对得上。 */
+export function rebaseDemoFollow(follow, day) {
+  const delta = Math.round((new Date(`${day}T00:00:00Z`) - new Date(`${DEMO_DAY}T00:00:00Z`)) / 864e5);
+  if (!delta || Number.isNaN(delta)) return follow;
+  const move = (d) => (d ? shiftDemoDay(d, delta) : d);
+  return {
+    ...follow,
+    trials: follow.trials.map((t) => ({ ...t, startDay: move(t.startDay) })),
+    history: follow.history.map((h) => ({ ...h, startDay: move(h.startDay), endDay: move(h.endDay) })),
+    seals: follow.seals.map((x) => ({ ...x, day: move(x.day) })),
+  };
+}
+
 function followOf(f, drops = []) {
   const L = f.ledger;
   const works = L.wins.map((w) => ({ id: w.id, ledgerId: w.id, cardId: '', serial: w.serial, title: w.title, date: w.date, impact: w.impact, svgIcon: w.svgIcon || '' }));
@@ -1514,7 +1559,11 @@ function followOf(f, drops = []) {
       maxSlots: f.slots.maxSlots, usedSlots: f.trials.length, weeklyBudgetHours: f.slots.weeklyBudgetHours,
       usedWeeklyHours, remainingWeeklyHours: Math.max(0, f.slots.weeklyBudgetHours - usedWeeklyHours),
     },
-    trials: f.trials.map(({ blueprint, cardSnapshot, result, notes, ...t }) => ({ ...t, notes: [...(notes || [])].reverse(), cardId: '', due: t.day >= t.total })),
+    trials: f.trials.map(({ blueprint, cardSnapshot, result, notes, ...t }) => ({
+      ...t, startDay: shiftDemoDay(DEMO_DAY, 1 - t.day), notes: [...(notes || [])].reverse(), cardId: '', due: t.day >= t.total,
+    })),
+    history: DEMO_HISTORY,
+    seals: DEMO_SEALS,
     waits: f.waits.map(({ cardSnapshot, awakened, ...w }) => ({ ...w, cardId: '', status: awakened ? 'awakened' : 'waiting', hit: Boolean(awakened) })),
     drops: drops.map((d) => ({ id: d.id, text: d.text, status: d.status.startsWith('已排入') ? 'new' : d.status, createdAt: d.when })),
     stats: L.stats,

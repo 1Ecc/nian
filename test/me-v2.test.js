@@ -258,3 +258,38 @@ test('建档缺口：已有方向只缺投入时间时，只报告 hours，就�
   state = await read('/api/state');
   assert.deepEqual(state.profileMissing, ['direction', 'hours', 'confirm']);
 });
+
+test('「小念眼里的你」：按点亮的维度写人设卡，只留有依据的句子，档案变了标成过时', async () => {
+  let seen;
+  const portrait = (req) => {
+    seen = JSON.parse(req.user);
+    return { headline: '一个喜欢自己动手做小工具的人。', tags: ['动手派', '周末创作'],
+      lines: [{ text: '你喜欢自己做小工具', ref: 'career' }, { text: '你在健康上很自律', ref: 'health' }, { text: '你每周能挤出 8 小时', ref: 'invest' }] };
+  };
+  const { db, put, post, read } = app({ portrait });
+  await read('/api/me');
+  db.run('UPDATE me_dimensions SET lit=0');
+  await assert.rejects(post('/api/me/portrait'), /先和小念聊一个方向/);
+  assert.equal((await read('/api/me')).portrait, null);
+  await put('/api/me/dimensions/career', draft);
+  const res = await post('/api/me/portrait');
+  assert.deepEqual(seen.dimensions.map(d => d.id), ['career']);
+  assert.equal(res.portrait.headline, '一个喜欢自己动手做小工具的人。');
+  assert.deepEqual(res.portrait.lines.map(l => l.ref), ['career', 'invest'], '没点亮的维度不能当依据');
+  assert.equal(res.portrait.stale, false);
+  assert.deepEqual(res.state.me.portrait, res.portrait);
+  await put('/api/me/conditions', { wont: ['露脸'] });
+  assert.equal((await read('/api/me')).portrait.stale, true);
+});
+
+test('「我」带上认识天数、聊过次数与拍板次数', async () => {
+  const { db, read, post } = app({ 'me-dialog': answer });
+  const before = (await read('/api/me')).stats;
+  assert.equal(before.talks, 0);
+  const s = await post('/api/me/dialog', { mode: 'dimension', dimId: 'interest', message: '做工具' });
+  await post('/api/me/dialog/commit', { sessionId: s.session.id });
+  const { stats } = await read('/api/me');
+  assert.equal(stats.talks, 1);
+  assert.equal(stats.decisions, db.get('SELECT COUNT(*) AS n FROM decisions').n);
+  assert.ok(stats.since);
+});

@@ -26,7 +26,7 @@ function statusFields(status) {
 /** 未登录时拉取公共只读信号摘要，并用示例数据填充今日/跟进/我预览，同时应用本机外观偏好。 */
 export async function loadGuestState() {
   const base = createEmptyServerState();
-  const { createDemoFixtures } = await import('../../dev/fixtures.js');
+  const { createDemoFixtures, rebaseDemoFollow } = await import('../../dev/fixtures.js');
   const sample = createDemoFixtures().state;
   const guestAppearance = readGuestAppearance();
   let summary = null;
@@ -45,7 +45,7 @@ export async function loadGuestState() {
     day,
     run: summary?.run || null,
     today: { ...sample.today, day, scannedCount, dueTrials: [] },
-    follow: sample.follow,
+    follow: rebaseDemoFollow(sample.follow, day),
     me: { ...sample.me, pendingDiscoveries: [] },
     sources,
     signals: {

@@ -1,71 +1,94 @@
+// 详情侧页：变化（以前 / 现在、别人怎么拼出来的、原始依据）、预告（还缺的那块拼图）、历史卡预览。
 import { COPY } from '../../copy.js';
 import { cardDecision } from '../../core/cards.js';
 import { formatAt, safeUrl } from '../../core/format.js';
-import { html } from '../../core/html.js';
+import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { Dialog } from '../../ui/Dialog.js';
 import { closeSignalDialogs, goFollow, openCardFromSignal, prioritizeShift, promoteEmerging } from './actions.js';
+import { Kind, humanReason, itemOrigin, kindClass, kindMeta, splitShift } from './parts.js';
+
+const OUT = html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4" /></svg>`;
+const PIECE = html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4v2.5a1.5 1.5 0 1 0 3 0V3h4v7h-2.5a1.5 1.5 0 1 0 0 3H21v8h-7v-2.5a1.5 1.5 0 1 0-3 0V21H3v-8h2.5a1.5 1.5 0 1 0 0-3H3V3h7Z" /></svg>`;
+
+function Sec({ n, title, sub, children }) {
+  return html`
+    <section class="sig-dt-sec">
+      <h3><em class="sig-en">${n}</em>${title}${sub ? html`<small>${sub}</small>` : null}</h3>
+      ${children}
+    </section>
+  `;
+}
 
 function Evidence({ list, empty }) {
   if (!list.length) return html`<p class="dialog-empty">${empty}</p>`;
   return html`
-    <div class="sig-ev-list">
-      ${list.map((ev, i) => html`
-        <a key=${`${i}-${ev.url}`} class="sig-ev-row" href=${safeUrl(ev.url)} target="_blank" rel="noopener noreferrer">
-          <span class="sig-ev-src">${ev.source || ev.from || '来源'}</span>
-          <span class="sig-ev-title">${ev.title}</span>
-          <span class="sig-ev-when">${formatAt(ev.at)} ↗</span>
-        </a>
-      `)}
+    <ul class="sig-evi">
+      ${list.map((ev, i) => {
+        const o = itemOrigin(ev);
+        return html`
+          <li key=${`${i}-${ev.url}`}>
+            <a href=${safeUrl(ev.url)} target="_blank" rel="noopener noreferrer">
+              <span class="sig-evi-t">${ev.title}</span>
+              <span class="sig-evi-m">${[o.src, o.by, formatAt(ev.at)].filter(Boolean).join(' · ')}</span>
+              <span class="sig-evi-go">${OUT}</span>
+            </a>
+          </li>
+        `;
+      })}
+    </ul>
+  `;
+}
+
+function Recipe({ recipe }) {
+  const tools = recipe?.tools || [];
+  if (!tools.length) return html`<div class="sig-recipe is-empty">还没人公开拼法。这类变化通常是“能力”或“规则”先动了，配方要等第一批人跑通。</div>`;
+  return html`
+    <div class="sig-recipe">
+      <div class="sig-recipe-sum"><span>投入 <b>${recipe.effort || '—'}</b></span><span>成本 <b>${recipe.cost || '—'}</b></span></div>
+      <ul>${tools.map((t) => html`<li key=${t.name}><b>${t.name}</b><span>${t.role}</span></li>`)}</ul>
     </div>
   `;
 }
 
 function ShiftBody({ shift, loading }) {
   const { authenticated } = slices.session.value;
-  const kindMeta = COPY.signalKinds.find((k) => k.id === shift.kind);
+  const meta = kindMeta(shift.kind);
   const isCard = authenticated && shift.fate === 'card' && shift.cardId;
   const server = slices.server.value;
   const todayDay = server.today?.day || server.day;
   const isTodayCard = isCard && ((server.today?.cards || []).some((c) => c.id === shift.cardId) || shift.day === todayDay);
   const evidence = shift.evidence || [];
+  const [before, after] = splitShift(shift.contrast || shift.shift);
   return html`
-    <div class="ui-dialog-body">
-      <p class="sig-modal-k"><span class="sig-modal-kind">${shift.kind || '变化'}</span>${kindMeta?.sub ? html`<span class="faint">· ${kindMeta.sub}</span>` : null}</p>
-      <section class="dialog-sec">
-        <h3 class="dialog-k">什么变得可能了</h3>
-        <p class="dialog-text">${shift.contrast || shift.shift || ''}</p>
-      </section>
-      ${shift.recipe?.tools?.length ? html`
-        <section class="dialog-sec">
-          <div class="sig-modal-sec-head">
-            <h3 class="dialog-k">用到的东西</h3>
-            <span class="dialog-sub">${shift.recipe.effort || '—'} · ${shift.recipe.cost || '—'}</span>
-          </div>
-          <div class="sig-recipe-list">
-            ${shift.recipe.tools.map((t) => html`
-              <div key=${t.name} class="sig-recipe-row"><span class="sig-recipe-name">${t.name}</span><span class="sig-recipe-role">${t.role}</span></div>
-            `)}
-          </div>
-        </section>
-      ` : null}
-      <section class="dialog-sec">
-        <h3 class="dialog-k">原始依据（${evidence.length} 条）</h3>
+    <div class=${cx('ui-dialog-body', 'sig-dt', kindClass(shift.kind))}>
+      <div class="sig-dt-kick">
+        <${Kind} kind=${shift.kind} en=${true} />${meta ? html`<span>${meta.sub}</span>` : null}
+        <span>· ${shift.count ?? evidence.length} 条依据${shift.day ? ` · ${String(shift.day).slice(5)}` : ''}</span>
+      </div>
+      ${shift.who ? html`<p class="sig-dt-who">受影响的人：${shift.who}</p>` : null}
+      <${Sec} n="01" title="什么变得可能了">
+        ${before
+          ? html`<div class="sig-ba"><div><small>以前</small>${before}</div><div><small>现在</small>${after}</div></div>`
+          : html`<p class="sig-dt-text">${after}</p>`}
+      </${Sec}>
+      <${Sec} n="02" title="别人怎么拼出来的" sub="客观配方"><${Recipe} recipe=${shift.recipe} /></${Sec}>
+      <${Sec} n="03" title="原始依据" sub=${`${evidence.length} 条 · 点开核对原文`}>
         <${Evidence} list=${evidence} empty=${loading ? '正在读取依据…' : '暂无关联条目'} />
-      </section>
+      </${Sec}>
     </div>
-    <div class="ui-dialog-foot">
+    <div class="ui-dialog-foot sig-dt-foot">
       ${!authenticated ? html`
-        <p class="sig-modal-fate faint">登录后可结合你的方向，将这条变化写成今日卡</p>
-        <${Button} size="sm" variant="primary" onClick=${() => prioritizeShift(shift.id)}>登录并标记优先</${Button}>
+        <p>登录后，小念会拿它碰一碰你的方向，写成你的卡。</p>
+        <${Button} size="sm" variant="primary" onClick=${() => prioritizeShift(shift.id)}>登录并标记想看</${Button}>
       ` : isCard ? html`
-        <p class="sig-modal-fate">已写成推荐卡：<strong>${shift.cardTitle || '已推卡'}</strong></p>
-        <${Button} size="sm" variant="primary" onClick=${() => openCardFromSignal(shift.cardId, isTodayCard)}>去看这张卡 →</${Button}>
+        <p>写成了你的卡 <b>《${shift.cardTitle || '查看卡片'}》</b></p>
+        <${Button} size="sm" variant="primary" onClick=${() => openCardFromSignal(shift.cardId, isTodayCard)}>${isTodayCard ? '去今日看这张卡 →' : '去看这张卡 →'}</${Button}>
       ` : html`
-        <p class="sig-modal-fate faint">${shift.reason || '未写入本次推荐卡'}</p>
+        <p>${shift.prioritized ? '你标了想看：明天写卡时排在前面。' : `今天没写成卡：${humanReason(shift.reason) || '排在后面'}`}</p>
         <${Button} size="sm" variant=${shift.prioritized ? 'primary' : undefined} onClick=${() => prioritizeShift(shift.id)}>
-          ${shift.prioritized ? '已标记为明日优先 ✓' : '这条我想看，明天优先'}
+          ${shift.prioritized ? '✓ 明天先看它' : '这条我想看，明天优先'}
         </${Button}>
       `}
     </div>
@@ -79,7 +102,7 @@ export function ShiftDialog() {
     : null;
   const open = Boolean(shiftDialogId) && (Boolean(shift) || shiftLoading);
   return html`
-    <${Dialog} open=${open} onClose=${closeSignalDialogs} title=${shift?.title || '读取变化详情…'} titleId="sig-shift-title" class="sig-detail-dialog">
+    <${Dialog} open=${open} onClose=${closeSignalDialogs} title=${shift?.title || '读取变化详情…'} titleId="sig-shift-title" class="sig-sheet">
       ${shift
         ? html`<${ShiftBody} shift=${shift} loading=${shiftLoading} />`
         : html`<div class="ui-dialog-body"><p class="dialog-empty">正在加载依据…</p></div>`}
@@ -92,25 +115,21 @@ export function EmergingDialog() {
   const em = emergingDialogId ? sd.emerging.find((x) => x.id === emergingDialogId) : null;
   const evidence = em?.evidence || [];
   return html`
-    <${Dialog} open=${Boolean(em)} onClose=${closeSignalDialogs} title=${em?.title || ''} titleId="sig-emerging-title" class="sig-detail-dialog">
+    <${Dialog} open=${Boolean(em)} onClose=${closeSignalDialogs} title=${em?.title || ''} titleId="sig-emerging-title" class="sig-sheet">
       ${em ? html`
-        <div class="ui-dialog-body">
-          <p class="sig-modal-k"><span class="sig-modal-kind">预告</span><span class="faint">· 观察第 ${em.daysSeen || 1} 天</span></p>
-          ${em.contrast || em.shift ? html`<p class="dialog-text">${em.contrast || em.shift}</p>` : null}
-          <div class="sig-em-gap-box">
-            <div class="dialog-k">还缺的关键拼图</div>
-            <p>${em.missingEvidence || '还缺实测样本或关键能力解锁'}</p>
-          </div>
-          <section class="dialog-sec">
-            <h3 class="dialog-k">已攒到的零星线索（${evidence.length} 条）</h3>
-            <${Evidence} list=${evidence} empty="暂未关联原始条目" />
-          </section>
+        <div class=${cx('ui-dialog-body', 'sig-dt', kindClass(em.kind))}>
+          <div class="sig-dt-kick"><em class="sig-en">预告</em><span>观察第 ${em.daysSeen || 1} 天 · 已攒 ${em.count ?? evidence.length} 条线索</span>${em.kind ? html`<${Kind} kind=${em.kind} />` : null}</div>
+          ${em.contrast || em.shift ? html`<${Sec} n="01" title="它看到的苗头"><p class="sig-dt-text">${em.contrast || em.shift}</p></${Sec}>` : null}
+          <${Sec} n="02" title="还缺的那块拼图">
+            <div class="sig-missing">${PIECE}${em.expired ? (em.expiredNote || '7 天内没等到关键证据') : (em.missingEvidence || '还缺实测样本或关键能力解锁')}</div>
+          </${Sec}>
+          <${Sec} n="03" title="攒到的线索" sub=${`${evidence.length} 条`}><${Evidence} list=${evidence} empty="暂未关联原始条目" /></${Sec}>
         </div>
-        <div class="ui-dialog-foot">
-          <p class="sig-modal-fate faint">信号页只负责发现，长期盯守交给「跟进 · 在等」</p>
+        <div class="ui-dialog-foot sig-dt-foot">
+          <p>补齐这块证据，它会自己升成“变化”；一直没动静，就自然淡出。</p>
           ${em.sentToWaitId
-            ? html`<${Button} size="sm" onClick=${() => goFollow('waits')}>已放入「跟进 · 在等」→</${Button}>`
-            : html`<${Button} size="sm" variant="primary" onClick=${() => promoteEmerging(em.id)}>替我盯着这个 → 放进「在等」</${Button}>`}
+            ? html`<${Button} size="sm" onClick=${() => goFollow('waits')}>✓ 已放进「跟进 · 在等」→</${Button}>`
+            : html`<${Button} size="sm" variant="primary" onClick=${() => promoteEmerging(em.id)}>替我盯着 → 放进「在等」</${Button}>`}
         </div>
       ` : null}
     </${Dialog}>
@@ -124,12 +143,12 @@ export function CardPreviewDialog() {
   return html`
     <${Dialog} open=${Boolean(card)} onClose=${closeSignalDialogs} title=${card?.title || ''} titleId="sig-card-title" class="is-narrow">
       ${card ? html`
-        <div class="ui-dialog-body">
-          <p class="sig-modal-k"><span class="sig-modal-kind">${card.day}</span><span class="faint">· ${card.goal || '推荐卡'}</span></p>
-          <p class="dialog-text">小念当时建议：<strong>${COPY.decisionLabel[card.suggest] || card.suggest}</strong>（${card.cost}）— ${card.suggestWhy}</p>
+        <div class="ui-dialog-body sig-dt">
+          <div class="sig-dt-kick"><em class="sig-en">${card.day}</em><span>${card.goal || '推荐卡'}</span></div>
+          <p class="sig-dt-text">小念当时建议：<b>${COPY.decisionLabel[card.suggest] || card.suggest}</b>${card.cost ? `（${card.cost}）` : ''}${card.suggestWhy ? ` — ${card.suggestWhy}` : ''}</p>
         </div>
-        <div class="ui-dialog-foot">
-          <p class="sig-modal-fate">你的拍板：<strong>${dec ? (COPY.decisionLabel[dec] || dec) : '尚未拍板'}</strong></p>
+        <div class="ui-dialog-foot sig-dt-foot">
+          <p>你的拍板：<b>${dec ? (COPY.decisionLabel[dec] || dec) : '还没拍'}</b></p>
           <${Button} size="sm" onClick=${() => goFollow('ledger')}>去「跟进」看记录 →</${Button}>
         </div>
       ` : null}

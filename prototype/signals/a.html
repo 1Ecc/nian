@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>信号效果图 A · 晨报</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+.page { max-width: 1000px; margin: 0 auto; padding: 34px 40px 140px; }
+
+/* ---------- 报头 ---------- */
+.mast-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-3); animation: fadeIn .5s both; }
+.mast-top .issue { display: flex; gap: 14px; align-items: center; }
+.mast-top .issue i { width: 1px; height: 12px; background: var(--line-2); }
+.mast-top .tools { display: flex; gap: 8px; align-items: center; }
+.mast { display: grid; grid-template-columns: auto 1fr; align-items: end; gap: 26px; margin-top: 22px; padding-bottom: 18px; border-bottom: 3px double var(--ink); animation: rise .6s var(--ease) both; }
+.mast h1 { font: 800 64px/0.95 var(--serif); letter-spacing: .02em; }
+.mast h1 small { display: block; margin-bottom: 10px; font: 500 11px var(--mono); letter-spacing: .32em; color: var(--ink-3); }
+.mast p { justify-self: end; max-width: 380px; text-align: right; font: 400 15px/1.7 var(--serif); color: var(--ink-2); }
+.mast p em { font-style: normal; color: var(--ink); border-bottom: 1px solid var(--gold); }
+
+/* ---------- 导语 ---------- */
+/* ---------- 版面栏 + 悬停导语 ---------- */
+.toc-bar { position: relative; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 28px; animation: rise .6s .08s var(--ease) both; }
+.toc-bar .lbl { font-size: 12.5px; color: var(--ink-3); }
+.toc-bar .lbl .en { margin-right: 8px; }
+.brief { position: relative; }
+.brief > button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--ink-2); transition: background .2s, color .2s; }
+.brief > button svg { width: 14px; height: 14px; }
+.brief > button .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--gold); }
+.brief:hover > button, .brief.on > button { background: var(--paper-3); color: var(--ink); }
+.brief-pop {
+  position: absolute; right: 0; top: calc(100% + 10px); z-index: 40; width: min(460px, calc(100vw - 32px));
+  padding: 18px 20px 16px; border-radius: 16px; background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow-lift);
+  opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity .22s, transform .3s var(--ease);
+}
+.brief-pop::before { content: ''; position: absolute; left: 0; right: 0; top: -12px; height: 12px; }
+.brief-pop::after { content: ''; position: absolute; right: 26px; top: -6px; width: 11px; height: 11px; background: var(--paper); border-left: 1px solid var(--line); border-top: 1px solid var(--line); transform: rotate(45deg); }
+.brief:hover .brief-pop, .brief.on .brief-pop, .brief:focus-within .brief-pop { opacity: 1; transform: none; pointer-events: auto; }
+.brief-pop small { display: block; margin-bottom: 8px; font: 500 10.5px var(--mono); letter-spacing: .18em; color: var(--ink-4); }
+.brief-pop p { font: 400 15px/1.95 var(--serif); color: var(--ink-2); text-wrap: pretty; }
+.brief-pop p button { font: inherit; color: var(--ink); font-weight: 700; border-bottom: 1.5px solid var(--gold); padding: 0 1px; border-radius: 2px; transition: background .2s; }
+.brief-pop p button:hover { background: var(--gold-soft-2); }
+.brief-pop p .q { color: var(--ink); }
+
+/* ---------- 版面目录：4 栏即 4 个页签 ---------- */
+.toc { display: grid; grid-template-columns: 1.25fr 1fr 1fr 1fr; margin: 10px 0 0; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line-2); animation: rise .6s .14s var(--ease) both; }
+.toc button { position: relative; display: grid; gap: 4px; align-content: start; text-align: left; padding: 16px 20px 16px; border-right: 1px solid var(--line); transition: background .25s; }
+.toc button:last-child { border-right: 0; }
+.toc button::before { content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 4px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform .45s var(--ease); }
+.toc button.on::before { transform: scaleX(1); }
+.toc button:hover { background: rgba(255, 255, 255, .6); }
+.toc .en { margin: 0; }
+.toc b { font: 800 40px/1 var(--serif); color: var(--ink-4); transition: color .3s; font-variant-numeric: lining-nums tabular-nums; }
+.toc button.on b, .toc button:hover b { color: var(--ink); }
+.toc span.l { font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.toc span.s { font-size: 12px; color: var(--ink-3); line-height: 1.5; }
+.toc button:not(:last-child)::after { content: '›'; position: absolute; right: -7px; top: 34px; z-index: 1; width: 14px; height: 20px; background: var(--bg); color: var(--ink-4); font-size: 18px; line-height: 18px; text-align: center; }
+.sieve { display: flex; height: 6px; margin-top: 6px; border-radius: 3px; overflow: hidden; gap: 2px; }
+.sieve i { display: block; height: 100%; background: var(--ink-4); opacity: .45; transition: flex-grow .6s var(--ease); }
+.sieve i.in { background: var(--gold); opacity: 1; }
+
+.pane { margin-top: 30px; }
+.pane.swap { animation: fadeUp .45s var(--ease) both; }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } }
+
+/* ---------- 头版：今天最值得你看的一件 ---------- */
+.front { display: grid; grid-template-columns: 1.55fr 1fr; gap: 34px; padding-bottom: 30px; border-bottom: 1px solid var(--line-2); }
+.lead-story { cursor: pointer; }
+.lead-story .kick { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--ink-3); }
+.lead-story h2 { margin-top: 12px; font: 800 34px/1.32 var(--serif); letter-spacing: -.01em; text-wrap: balance; transition: color .2s; }
+.lead-story:hover h2 { color: var(--gold-2); }
+.lead-story .deck { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin-top: 18px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.lead-story .deck div { padding: 14px 18px 14px 0; font: 400 15px/1.75 var(--serif); }
+.lead-story .deck div + div { padding: 14px 0 14px 18px; border-left: 1px solid var(--line); color: var(--ink); }
+.lead-story .deck div:first-child { color: var(--ink-3); }
+.lead-story .deck small { display: block; font: 500 10.5px var(--mono); letter-spacing: .18em; color: var(--ink-4); margin-bottom: 4px; }
+.lead-story .deck div + div small { color: var(--gold-2); }
+.lead-story .meta { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-top: 14px; font-size: 13px; color: var(--ink-2); }
+.lead-story .meta .rcp { font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+.srcl { font-size: 12.5px; color: var(--ink-3); }
+.also h3 { font: 500 11px var(--mono); letter-spacing: .2em; color: var(--ink-3); padding-bottom: 10px; border-bottom: 1px solid var(--ink); }
+.also li { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: start; padding: 16px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.also li:hover h4 { color: var(--gold-2); }
+.also h4 { font: 700 16.5px/1.5 var(--serif); transition: color .2s; }
+.also .k2 { margin-top: 6px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ink-3); }
+.also .to { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; line-height: 1.6; }
+.also .to b { color: var(--seal-red); font-weight: 600; }
+
+/* ---------- 版块导航：五类杠杆 ---------- */
+.desk { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 28px 0 6px; }
+.desk h3 { font: 700 20px var(--serif); }
+.desk h3 small { margin-left: 10px; font: 400 13px var(--sans); color: var(--ink-3); }
+.levs { display: flex; gap: 4px; flex-wrap: wrap; }
+.levs button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 9px; font-size: 13px; color: var(--ink-3); transition: all .2s; }
+.levs button .lev { color: inherit; font-weight: 500; }
+.levs button b { font: 500 11.5px var(--mono); color: var(--ink-4); }
+.levs button:hover { color: var(--ink); background: var(--paper-3); }
+.levs button.on { color: var(--paper); background: var(--ink); }
+.levs button.on b { color: rgba(255, 255, 255, .55); }
+.lev-def { min-height: 22px; font-size: 13px; color: var(--ink-3); font-family: var(--serif); }
+.lev-def b { color: var(--kc); }
+
+/* ---------- 正文栏：报纸分栏 ---------- */
+.cols { columns: 3 260px; column-gap: 30px; column-rule: 1px solid var(--line); margin-top: 14px; }
+.art { break-inside: avoid; padding: 16px 0 18px; border-bottom: 1px solid var(--line); cursor: pointer; animation: rise .5s var(--ease) both; }
+.art:hover h4 { text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 4px; text-decoration-thickness: 1.5px; }
+.art .k2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-3); }
+.art h4 { margin-top: 8px; font: 700 17px/1.5 var(--serif); text-wrap: pretty; }
+.art p { margin-top: 8px; font-size: 13.5px; line-height: 1.75; color: var(--ink-2); }
+.art .rcp { margin-top: 10px; font: 400 11.5px/1.6 var(--mono); color: var(--ink-3); }
+.art .why { margin-top: 10px; display: flex; gap: 6px; font-size: 12.5px; color: var(--ink-3); line-height: 1.6; }
+.art .why::before { content: '未成卡'; flex: none; font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-2); border-radius: 3px; height: fit-content; }
+.art.card-made { position: relative; }
+.art.card-made .seal { position: absolute; right: 2px; top: 34px; }
+.art.card-made h4 { padding-right: 54px; }
+.art.is-prio .why::before { content: '明天先看'; color: var(--gold-2); border-color: var(--gold); }
+.art.big h4 { font-size: 21px; }
+
+/* ---------- 来稿登记簿（今天它刷了） ---------- */
+.reg-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.reg-f { display: flex; gap: 2px; flex-wrap: wrap; }
+.reg-f button { height: 32px; padding: 0 11px; border-radius: 9px; font-size: 13px; color: var(--ink-3); display: inline-flex; align-items: center; gap: 6px; }
+.reg-f button b { font: 500 11.5px var(--mono); color: var(--ink-4); }
+.reg-f button:hover { background: var(--paper-3); color: var(--ink); }
+.reg-f button.on { background: var(--ink); color: var(--paper); }
+.reg-f button.on b { color: rgba(255, 255, 255, .55); }
+.search { position: relative; }
+.search input { width: 220px; height: 34px; padding: 0 12px 0 32px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--paper); font-size: 13px; outline: none; transition: border-color .2s, width .35s var(--ease); }
+.search input:focus { border-color: var(--gold); width: 260px; }
+.search svg { position: absolute; left: 10px; top: 9px; width: 15px; height: 15px; color: var(--ink-3); }
+.reg-note { margin-top: 10px; font-size: 12.5px; color: var(--ink-3); }
+.reg { margin-top: 14px; border-top: 1px solid var(--ink); }
+.reg-cols, .row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 248px 16px; gap: 0 22px; }
+.reg-cols { padding: 9px 4px 8px; border-bottom: 1px solid var(--line-2); font: 500 10.5px var(--mono); letter-spacing: .16em; color: var(--ink-4); }
+.reg-cols span:nth-child(3) { padding-left: 17px; }
+.row { align-items: start; padding: 17px 4px; border-bottom: 1px solid var(--line); cursor: pointer; transition: background .25s; }
+.row:hover { background: rgba(255, 255, 255, .6); }
+.row > time { font: 400 12.5px/1.5 var(--mono); color: var(--ink-2); padding-top: 1px; }
+.row > time small { display: block; font-size: 11px; color: var(--ink-4); }
+.row .meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--ink-3); }
+.row .meta .by { color: var(--ink-4); }
+.row .meta .by::before { content: '·'; margin-right: 6px; }
+.row .meta .mt { display: none; }
+.row .meta .drop { padding: 1px 7px; border-radius: 5px; background: var(--gold-soft); color: var(--gold-2); font-weight: 600; }
+.row h5 { margin-top: 4px; font: 600 15px/1.6 var(--sans); text-wrap: pretty; }
+.row h5 a { text-decoration: none; background: linear-gradient(var(--gold), var(--gold)) 0 100% / 0 1px no-repeat; transition: background-size .35s var(--ease); }
+.row h5 a:hover { background-size: 100% 1px; }
+.row h5 .out { display: inline-block; width: 12px; height: 12px; margin-left: 5px; vertical-align: -1px; color: var(--ink-4); }
+.row.dim h5 { color: var(--ink-2); font-weight: 500; }
+.row .ex { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .4s var(--ease); }
+.row .ex > div { overflow: hidden; }
+.row.open .ex { grid-template-rows: 1fr; }
+.row .ex p { margin-top: 10px; padding: 12px 15px; border-radius: 10px; background: var(--paper-2); font: 400 13.5px/1.85 var(--serif); color: var(--ink-2); }
+/* 右栏：处理意见，像编辑写在页边的批注 */
+.note { align-self: stretch; padding-left: 16px; border-left: 1px solid var(--line-2); }
+.note .nh { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+.note .fate { font-size: 12.5px; font-weight: 600; }
+.note .rs { margin-top: 5px; font: 400 13px/1.7 var(--serif); color: var(--ink-3); }
+.note .to { display: flex; gap: 7px; align-items: baseline; margin-top: 5px; text-align: left; font: 500 13px/1.6 var(--serif); color: var(--ink); }
+.note .to svg { flex: none; width: 9px; height: 9px; color: var(--kc); transform: translateY(-1px); }
+.note .to .t { text-decoration: underline; text-decoration-color: rgba(184, 134, 45, .45); text-underline-offset: 4px; transition: text-decoration-color .2s, color .2s; }
+.note .to:hover .t { color: var(--gold-2); text-decoration-color: var(--gold-2); }
+.note .to .t::after { content: ' ›'; color: var(--gold-2); text-decoration: none; display: inline-block; }
+.note .rescue { height: 24px; padding: 0 9px 0 20px; font-size: 12px; opacity: 0; transition: opacity .2s, color .2s, background .2s, border-color .2s; }
+.note .rescue::before { left: 8px; top: 6px; width: 6px; height: 10px; }
+.row:hover .note .rescue, .note .rescue:focus-visible, .note .rescue.on { opacity: 1; }
+.row .chev { width: 16px; height: 16px; margin-top: 2px; color: var(--ink-4); transition: transform .35s var(--ease), color .2s; }
+.row:hover .chev { color: var(--ink-2); }
+.row.open .chev { transform: rotate(180deg); color: var(--ink); }
+.row.is-rescued { background: linear-gradient(90deg, transparent 50%, var(--gold-soft)); }
+.row.is-rescued .note { border-left-color: var(--gold); }
+
+/* ---------- 致你的信（写成卡交给你） ---------- */
+.letters { display: grid; gap: 18px; }
+.letter { display: grid; grid-template-columns: 1fr 56px 1.15fr; align-items: stretch; cursor: pointer; }
+.clip { position: relative; padding: 18px 20px; background: var(--paper-2); border: 1px solid var(--line); border-radius: 4px; transform: rotate(-.6deg); box-shadow: 0 1px 0 var(--line); transition: transform .35s var(--ease); }
+.clip::after { content: ''; position: absolute; right: -1px; top: 0; bottom: 0; width: 8px; background: radial-gradient(circle at 100% 50%, var(--bg) 3px, transparent 3.5px) 0 0 / 8px 10px repeat-y; }
+.clip small { font-size: 11.5px; color: var(--ink-3); display: flex; gap: 8px; align-items: center; }
+.clip h5 { margin-top: 8px; font: 700 15px/1.5 var(--serif); color: var(--ink-2); }
+.clip p { margin-top: 6px; font-size: 12.5px; line-height: 1.7; color: var(--ink-3); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.yi { display: grid; place-items: center; position: relative; }
+.yi::before { content: ''; position: absolute; left: 6px; right: 6px; top: 50%; border-top: 1px dashed var(--line-2); }
+.yi span { position: relative; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--bg); border: 1px solid var(--gold); color: var(--gold-2); font: 700 13px var(--serif); }
+.yours { position: relative; padding: 20px 22px 18px; background: var(--paper); border-radius: 14px; box-shadow: var(--shadow); border: 1px solid var(--line); transition: transform .35s var(--ease), box-shadow .35s; }
+.letter:hover .yours { transform: translateY(-3px); box-shadow: var(--shadow-lift); }
+.letter:hover .clip { transform: rotate(-1.4deg) translateX(-4px); }
+.yours .g { font-size: 12px; color: var(--ink-3); display: flex; gap: 8px; align-items: center; }
+.yours .g .wild { color: var(--k-chan); font-weight: 600; }
+.yours h4 { margin-top: 8px; padding-right: 60px; font: 800 20px/1.45 var(--serif); }
+.yours p { margin-top: 8px; font-size: 13px; color: var(--ink-2); line-height: 1.7; }
+.yours .ft { margin-top: 12px; display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: var(--ink-3); }
+.yours .ft b { color: var(--ink); font-weight: 600; }
+.yours .ft .go { color: var(--gold-2); font-weight: 600; display: inline-flex; gap: 4px; align-items: center; }
+.yours .ft .go svg { width: 14px; height: 14px; transition: transform .3s var(--ease); }
+.letter:hover .go svg { transform: translateX(3px); }
+.yours .seal { position: absolute; right: 18px; top: 16px; }
+.yours .todo { position: absolute; right: 18px; top: 18px; padding: 4px 9px; border-radius: 6px; border: 1px dashed var(--seal-red); color: var(--seal-red); font-size: 12px; font-weight: 600; }
+
+/* ---------- 下期预告 ---------- */
+.next-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.nx { position: relative; padding: 18px 20px 16px; border: 1.5px dashed var(--line-2); border-radius: 14px; cursor: pointer; transition: border-color .25s, background .25s, transform .3s var(--ease); background: rgba(255, 254, 251, .4); }
+.nx:hover { border-color: var(--gold); background: var(--paper); transform: translateY(-2px); }
+.nx .k2 { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); }
+.nx h4 { margin-top: 10px; font: 700 17px/1.5 var(--serif); }
+.nx .miss { margin-top: 10px; display: grid; grid-template-columns: 18px 1fr; gap: 8px; font-size: 13px; color: var(--ink-2); line-height: 1.65; }
+.nx .miss svg { width: 16px; height: 16px; margin-top: 2px; color: var(--gold-2); }
+.nx .ft { margin-top: 14px; display: flex; justify-content: space-between; align-items: center; }
+.nx .days { gap: 3px; }
+.nx.watched { border-style: solid; border-color: var(--seal-wait); }
+.nx.watched::after { content: '在等'; position: absolute; right: 16px; top: -10px; padding: 1px 8px; border-radius: 6px; background: var(--seal-wait); color: #fff; font-size: 11.5px; font-weight: 600; }
+.sec-h { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+.sec-h h3 { font: 700 20px var(--serif); }
+.sec-h p { font-size: 13px; color: var(--ink-3); }
+
+@media (max-width: 1023px) {
+  .page { padding: 22px 18px 120px; }
+  .mast { grid-template-columns: 1fr; gap: 10px; }
+  .mast h1 { font-size: 46px; }
+  .mast p { justify-self: start; text-align: left; font-size: 14px; }
+  .toc { grid-template-columns: 1fr 1fr; }
+  .toc button { padding: 14px 14px; border-bottom: 1px solid var(--line); }
+  .toc button:nth-child(2) { border-right: 0; }
+  .toc button::after { display: none; }
+  .toc b { font-size: 32px; }
+  .front { grid-template-columns: 1fr; gap: 20px; }
+  .lead-story h2 { font-size: 26px; }
+  .lead-story .deck { grid-template-columns: 1fr; }
+  .lead-story .deck div + div { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; }
+  .reg-cols { display: none; }
+  .row { grid-template-columns: minmax(0, 1fr) 16px; gap: 0 10px; padding: 15px 2px; }
+  .row > time { display: none; }
+  .row .meta .mt { display: inline; }
+  .row .meta .mt::before { content: '·'; margin-right: 6px; }
+  .row .chev { grid-column: 2; grid-row: 1; }
+  .note { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-top: 10px; padding: 10px 0 0; border-left: 0; border-top: 1px dashed var(--line-2); }
+  .note .rs, .note .to { flex: 1 1 100%; margin-top: 2px; }
+  .note .nh { flex: 1 1 100%; }
+  .note .rescue { opacity: 1; }
+  .toc-bar .lbl { display: none; }
+  .toc-bar { justify-content: flex-end; }
+  .search input, .search input:focus { width: 100%; }
+  .search { flex: 1 1 100%; }
+  .letter { grid-template-columns: 1fr; gap: 0; }
+  .clip { transform: none; margin: 0 14px; border-radius: 10px 10px 0 0; }
+  .yi { height: 30px; } .yi::before { left: 50%; right: auto; top: 0; bottom: 0; border-top: 0; border-left: 1px dashed var(--line-2); }
+  .next-grid { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <main class="page" id="page">
+    <div class="mast-top">
+      <div class="issue"><span>第 <b id="no"></b> 期</span><i></i><span id="date"></span><i></i><span>06:00 筛完 · 下一期明早 06:00</span></div>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="时间范围"><button data-range="today" class="on">今天</button><button data-range="week">近 7 天</button></div>
+        <span id="src"></span>
+      </div>
+    </div>
+    <header class="mast">
+      <h1><small>THE DAILY SIFT</small>信号</h1>
+      <p>它替你读完了今天所有的来稿。<br>留下什么、扔掉什么、为什么，<em>每一条都能查</em>。</p>
+    </header>
+    <div class="toc-bar">
+      <span class="lbl"><em class="en">CONTENTS</em>今日版面 · 点数字切换</span>
+      <div class="brief" id="brief">
+        <button type="button" aria-expanded="false" aria-controls="briefPop"><span class="dot"></span>一句话读懂今天<svg class="svg-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button>
+        <div class="brief-pop" id="briefPop" role="note"><small>小念的导语</small><p id="briefText"></p></div>
+      </div>
+    </div>
+    <nav class="toc" id="toc" role="tablist" aria-label="筛选阶段"></nav>
+    <section class="pane" id="pane"></section>
+  </main>
+</div>
+<script src="data.js"></script>
+<script src="shared.js"></script>
+<script>
+const D = S.data();
+const st = { tab: 'shifts', range: 'today', lev: '全部', fate: 'all', q: '', open: null };
+S.chrome('A');
+S.bindTips();
+document.getElementById('no').textContent = S.DAY.no;
+document.getElementById('date').textContent = S.DAY.label;
+document.getElementById('src').innerHTML = S.sourcesHtml(D.sources);
+const $ = (s) => document.querySelector(s);
+const F = () => D.funnel[st.range];
+const shiftsNow = () => (st.range === 'today' ? D.shifts : D.weekShifts);
+const cardsNow = () => (st.range === 'today' ? D.cards : D.weekCards);
+
+function renderLede() {
+  const f = F(); const big = [...shiftsNow()].sort((a, b) => b.n - a.n)[0];
+  const day = st.range === 'today' ? '今天' : '这 7 天';
+  $('#briefText').innerHTML = `${day}它刷了 <button data-go="items">${S.num(f.scanned)}</button> 条。${S.num(f.off)} 条和你无关，${S.num(f.weak)} 条分量不够，${S.num(f.dup)} 条别处说过。剩下的 ${S.num(f.in)} 条，合成了 <button data-go="shifts">${f.shifts} 个变化</button>——依据最多的是<span class="q">「${S.esc(big.title)}」</span>，${big.n} 个来源在说同一件事。其中 <button data-go="cards">${f.cards} 个</button>被写成了你的卡；另有 <button data-go="emerging">${f.emerging} 条苗头</button>证据还不够，先记着。`;
+}
+function renderToc() {
+  const f = F();
+  const t = [
+    ['items', '01 · READ', S.num(f.scanned), st.range === 'today' ? '今天它刷了' : '近 7 天它刷了', `<div class="sieve" aria-hidden="true"><i class="in" style="flex-grow:${f.in}"></i><i style="flex-grow:${f.off}"></i><i style="flex-grow:${f.weak}"></i><i style="flex-grow:${f.dup}"></i></div><span class="s">金色是留下的 ${f.in} 条</span>`],
+    ['shifts', '02 · SIFTED', f.shifts, '筛出的变化', `<span class="s">谁的墙变薄了、门开了</span>`],
+    ['cards', '03 · FOR YOU', f.cards, '写成卡交给你', `<span class="s">碰过你的条件，变成你的版本</span>`],
+    ['emerging', '04 · NEXT', f.emerging, '预告', `<span class="s">刚冒头，还差一块证据</span>`],
+  ];
+  $('#toc').innerHTML = t.map(([id, en, n, l, extra]) => `<button role="tab" aria-selected="${st.tab === id}" class="${st.tab === id ? 'on' : ''}" data-go="${id}"><em class="en">${en}</em><b>${n}</b><span class="l">${l}</span>${extra}</button>`).join('');
+}
+
+/* ---------- 变化 ---------- */
+function artHtml(s, i) {
+  const prio = S.acts.prio.has(s.id);
+  return `<article class="art k-${s.kind}${s.cardObj ? ' card-made' : ''}${prio ? ' is-prio' : ''}" data-shift="${s.id}" style="animation-delay:${Math.min(i, 12) * 30}ms">
+    <div class="k2">${S.lev(s.kind)}<span>${s.n} 条依据${st.range === 'week' ? ` · ${s.day}` : ''}</span></div>
+    <h4>${S.esc(s.title)}</h4>
+    ${s.cardObj ? '<span class="seal" style="--s:42px">卡</span>' : ''}
+    <p>${S.esc(s.shift)}</p>
+    <div class="rcp">配方 · ${S.esc(S.recipeLine(s.recipe))}</div>
+    ${s.cardObj ? '' : `<div class="why">${S.esc(prio ? '你标了想看，明天写卡时排在前面' : s.why)}</div>`}
+  </article>`;
+}
+function renderShifts() {
+  const list = shiftsNow();
+  const lead = list.find((s) => s.cardObj) || list[0];
+  const others = list.filter((s) => s.cardObj && s !== lead).slice(0, 3);
+  const [b, a] = S.splitShift(lead.shift);
+  const counts = Object.fromEntries(S.LEVERS.map((l) => [l.k, list.filter((s) => s.kind === l.k).length]));
+  const filt = st.lev === '全部' ? list.filter((s) => s !== lead && !others.includes(s)) : list.filter((s) => s.kind === st.lev);
+  const def = st.lev === '全部' ? '按“行动的杠杆从哪来”分五栏，不按行业分。悬停类别看它是什么意思。' : `<b>${st.lev}</b>：${S.LEV[st.lev].long}`;
+  $('#pane').innerHTML = `
+    ${st.lev === '全部' ? `<div class="front">
+      <article class="lead-story k-${lead.kind}" data-shift="${lead.id}">
+        <div class="kick"><em class="en" style="margin:0">头版</em>${S.lev(lead.kind)}<span>${lead.n} 条依据 · 写成了你的第 1 张卡</span></div>
+        <h2>${S.esc(lead.title)}</h2>
+        <div class="deck"><div><small>以前</small>${S.esc(b || '')}</div><div><small>现在</small>${S.esc(a)}</div></div>
+        <div class="meta"><span class="srcl">${lead.ev.length} 个来源 · ${lead.ev.map((e) => e.by || e.src).filter((v, i, x) => x.indexOf(v) === i).slice(0, 4).map(S.esc).join('、')}</span><span class="rcp">配方 · ${S.esc(S.recipeLine(lead.recipe))}</span></div>
+      </article>
+      <aside class="also"><h3>另外写成卡的</h3><ul>${others.map((s) => `<li data-shift="${s.id}" class="k-${s.kind}"><div><h4>${S.esc(s.title)}</h4><div class="k2">${S.lev(s.kind)}<span>${s.n} 条依据</span></div><p class="to">→ 你的版本 <b>《${S.esc(s.cardObj.title)}》</b></p></div><span class="mini-seal">卡</span></li>`).join('')}</ul></aside>
+    </div>` : ''}
+    <div class="desk"><h3>${st.lev === '全部' ? '其余变化' : `${st.lev}版`}<small>${st.lev === '全部' ? `${filt.length} 件 · 没写成卡的，也写清了为什么` : `${filt.length} 件`}</small></h3>
+      <div class="levs" role="group" aria-label="五类杠杆"><button class="${st.lev === '全部' ? 'on' : ''}" data-lev="全部">全部 <b>${list.length}</b></button>${S.LEVERS.map((l) => `<button class="k-${l.k}${st.lev === l.k ? ' on' : ''}" data-lev="${l.k}">${S.lev(l.k)}<b>${counts[l.k]}</b></button>`).join('')}</div>
+    </div>
+    <p class="lev-def k-${st.lev}">${def}</p>
+    <div class="cols">${filt.map(artHtml).join('') || '<p class="empty-note"><b>这一栏今天是空的</b>没有人改这类规矩。</p>'}</div>`;
+}
+
+/* ---------- 刷了 ---------- */
+const FATE_TABS = [['all', '全部'], ['shift', '归进变化'], ['off', '和你无关'], ['weak', '分量不够'], ['dup', '别处说过'], ['drop', '你丢的']];
+function rowHtml(it) {
+  const f = S.FATES[it.fk]; const r = S.acts.rescued.has(it.id); const sh = it.shiftObj;
+  let note;
+  if (it.fk === 'shift') note = `<div class="nh"><span class="fate ${f.cls}" data-tip="${f.label}|${f.tip}"><i>${f.seal}</i>${f.label}</span></div><button class="to k-${sh.kind}" data-shift-open="${it.shift}" title="打开这个变化">${S.glyph(sh.kind, 9)}<span class="t">${S.esc(sh.title)}</span></button>`;
+  else if (r) note = `<div class="nh"><span class="fate f-shift"><i>捞</i>已捞回 · 明早重筛</span>BTN</div><p class="rs">原判「${f.label}」：${S.esc(it.why)}</p>`;
+  else note = `<div class="nh"><span class="fate ${f.cls}" data-tip="${f.label}|${f.tip}"><i>${f.seal}</i>${f.label}</span>BTN</div><p class="rs">${S.esc(it.why)}</p>`;
+  note = note.replace('BTN', `<button class="rescue${r ? ' on' : ''}" data-act="rescue" data-item="${it.id}">${r ? '放回去' : '捞回来'}</button>`);
+  return `<div class="row${it.fk !== 'shift' ? ' dim' : ''}${st.open === it.id ? ' open' : ''}${r ? ' is-rescued' : ''}" data-row="${it.id}">
+    <time>${S.esc(it.at.slice(6))}<small>${S.esc(it.at.slice(0, 5))}</small></time>
+    <div class="main">
+      <div class="meta">${it.drop ? '<span class="drop">你丢的</span>' : `<span>${S.esc(it.src)}</span>`}${it.by ? `<span class="by">${S.esc(it.by)}</span>` : ''}<span class="mt">${S.esc(it.at)}</span></div>
+      <h5><a href="${S.esc(it.url)}" target="_blank" rel="noopener">${S.esc(it.t)}</a><svg class="out svg-ico" viewBox="0 0 24 24" aria-hidden="true">${S.ICON.out}</svg></h5>
+      <div class="ex"><div><p>${S.esc(it.sum)}</p></div></div>
+    </div>
+    <div class="note">${note}</div>
+    <svg class="chev svg-ico" viewBox="0 0 24 24" aria-hidden="true">${S.ICON.down}</svg>
+  </div>`;
+}
+function renderItems() {
+  const f = F();
+  const n = { all: f.scanned, shift: f.in, off: f.off, weak: f.weak, dup: f.dup, drop: 1 };
+  const q = st.q.trim().toLowerCase();
+  const list = D.items.filter((it) => (st.fate === 'all' || (st.fate === 'drop' ? it.drop : it.fk === st.fate)) && (!q || `${it.t}${it.src}${it.by}`.toLowerCase().includes(q)));
+  $('#pane').innerHTML = `
+    <div class="reg-head"><div class="reg-f" role="group" aria-label="按去向筛">${FATE_TABS.map(([id, l]) => `<button class="${st.fate === id ? 'on' : ''}" data-fate="${id}">${l} <b>${S.num(n[id])}</b></button>`).join('')}</div>
+      <label class="search">${S.svg('search')}<input id="q" placeholder="搜标题或来源…" value="${S.esc(st.q)}"></label></div>
+    <p class="reg-note">每一条都有去处。点标题看原文，点一行展开摘要；觉得判错了，就捞回来。效果图里放了 ${D.items.length} 条样本。</p>
+    <div class="reg"><div class="reg-cols" aria-hidden="true"><span>TIME</span><span>来稿</span><span>去向与理由</span><span></span></div>${list.map(rowHtml).join('') || '<p class="empty-note"><b>没搜到</b>换个关键词试试。</p>'}</div>`;
+}
+
+/* ---------- 写成卡 ---------- */
+function renderCards() {
+  const list = cardsNow();
+  $('#pane').innerHTML = `
+    <div class="sec-h"><h3>致你的 ${list.length} 封信</h3><p>左边是世界上发生的事，右边是小念碰过你的目标、时间和预算后，写给你的版本。</p></div>
+    <div class="letters">${list.map((c) => {
+      const s = c.shiftObj;
+      return `<div class="letter" data-card="${c.id}">
+        <div class="clip k-${s.kind}"><small>${S.lev(s.kind, { tip: false })}<span>${s.n} 条依据 · 变化</span></small><h5>${S.esc(s.title)}</h5><p>${S.esc(s.shift)}</p></div>
+        <div class="yi"><span>译</span></div>
+        <div class="yours"><div class="g">${S.esc(c.goal)}${c.slot === 'wild' ? '<span class="wild">· 野卡</span>' : ''}${c.day ? ` · ${c.day}` : ''}</div>
+          <h4>${S.esc(c.title)}</h4>
+          ${c.suggestWhy ? `<p>${S.esc(c.suggestWhy)}</p>` : ''}
+          <div class="ft"><span>小念建议 <b>试一下</b> · ${S.esc(c.cost)}</span><span class="go">去今日 ${S.svg('arrow')}</span></div>
+          ${c.state.s === 'todo' ? '<span class="todo">待你拍板</span>' : `<span class="seal${c.state.s === 'pass' ? ' v-pass' : ''}" style="--s:46px">${c.state.s === 'pass' ? '放' : '试'}</span>`}
+        </div></div>`;
+    }).join('')}</div>`;
+}
+
+/* ---------- 预告 ---------- */
+function renderEmerging() {
+  $('#pane').innerHTML = `
+    <div class="sec-h"><h3>下期预告</h3><p>只有一两条线索，还不够格叫“变化”。补齐了会自己升上来，没动静就淡出。</p></div>
+    <div class="next-grid">${D.emerging.map((e) => `<article class="nx k-${e.kind}${S.acts.watched.has(e.id) ? ' watched' : ''}" data-em="${e.id}">
+      <div class="k2"><span class="radar"></span>观察第 ${e.days} 天 · 攒了 ${e.clues.length} 条 · ${S.lev(e.kind)}</div>
+      <h4>${S.esc(e.title)}</h4>
+      <div class="miss">${S.svg('piece')}<span><b style="color:var(--ink)">还差：</b>${S.esc(e.missing)}</span></div>
+      <div class="ft"><span class="k">点开看线索</span><button class="btn sm${S.acts.watched.has(e.id) ? ' ink' : ''}" data-act="watch" data-em="${e.id}">${S.acts.watched.has(e.id) ? '✓ 在等里了' : '替我盯着'}</button></div>
+    </article>`).join('')}</div>`;
+}
+
+function render(anim = true) {
+  renderLede(); renderToc();
+  ({ shifts: renderShifts, items: renderItems, cards: renderCards, emerging: renderEmerging })[st.tab]();
+  const p = $('#pane'); if (anim) { p.classList.remove('swap'); void p.offsetWidth; p.classList.add('swap'); }
+}
+render(false);
+
+const shiftById = (id) => D.weekShifts.find((s) => s.id === id);
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  if (t.closest('[data-act]') && !t.closest('.sheet')) {
+    // 列表上的动作在 shared 里处理，这里只刷新
+    setTimeout(() => render(false), 0); return;
+  }
+  const go = t.closest('[data-go]'); if (go) { st.tab = go.dataset.go; render(); if (go.closest('.brief')) $('#brief').classList.remove('on'); return; }
+  const bf = t.closest('.brief > button'); if (bf) { const on = $('#brief').classList.toggle('on'); bf.setAttribute('aria-expanded', on); return; }
+  if (!t.closest('.brief')) $('#brief').classList.remove('on');
+  const r = t.closest('[data-range]'); if (r) { st.range = r.dataset.range; document.querySelectorAll('[data-range]').forEach((b) => b.classList.toggle('on', b === r)); render(); return; }
+  const lv = t.closest('[data-lev]'); if (lv) { st.lev = lv.dataset.lev; render(false); return; }
+  const fa = t.closest('[data-fate]'); if (fa) { st.fate = fa.dataset.fate; st.open = null; render(false); return; }
+  const so = t.closest('[data-shift-open]'); if (so) { S.openSheet(S.shiftDetail(shiftById(so.dataset.shiftOpen)), { mode: 'side' }); return; }
+  if (t.closest('a')) return;
+  const sh = t.closest('[data-shift]'); if (sh && !t.closest('.sheet')) { S.openSheet(S.shiftDetail(shiftById(sh.dataset.shift)), { mode: 'side', label: '变化详情' }); return; }
+  const em = t.closest('[data-em]'); if (em && !t.closest('.sheet')) { S.openSheet(S.emergingDetail(D.emerging.find((x) => x.id === em.dataset.em)), { mode: 'side', label: '预告详情' }); return; }
+  const cd = t.closest('[data-card]'); if (cd && !t.closest('.sheet')) { S.jumpToday(cd.dataset.card); return; }
+  const row = t.closest('[data-row]'); if (row) { st.open = st.open === row.dataset.row ? null : row.dataset.row; row.classList.toggle('open', st.open === row.dataset.row); document.querySelectorAll('.row.open').forEach((x) => x !== row && x.classList.remove('open')); }
+});
+document.addEventListener('input', (e) => { if (e.target.id === 'q') { st.q = e.target.value; const pos = e.target.selectionStart; renderItems(); const q = $('#q'); q.focus(); q.setSelectionRange(pos, pos); } });
+S.bindActions(() => setTimeout(() => render(false), 0));
+</script>
+</body>
+</html>

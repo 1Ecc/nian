@@ -8,7 +8,7 @@ import { Button } from '../../ui/Button.js';
 import { Dialog } from '../../ui/Dialog.js';
 import { closeGuestPreviewModal, openAuthDialog, openGuestPreviewModal } from './actions.js';
 
-const DEFAULT_ALLOW = 'a[href^="#/signals"], .deck-dot, .deck-nav, .follow-page .page-head [role="tab"]';
+const DEFAULT_ALLOW = 'a[href^="#/signals"], .deck-pi, .deck-nav, .follow-page .fl-tabs [role="tab"], .fl-week button, .fl-scope button, .fl-more, .fl-fold';
 
 export function GuestPreviewGuard({
   modal,
@@ -20,7 +20,7 @@ export function GuestPreviewGuard({
     const target = e.target?.closest ? e.target : null;
     if (allowSelector && target?.closest(allowSelector)) return;
     // 只拦截卡片或可交互元素上的点击，避免页面外缘空白误触
-    if (!target?.closest('button, a, input, textarea, select, article, .today-card, .deck-card, .trial-card, .compact-row, .album-card, .me-dim-row, .me-cond-row, .me-text-btn, .me-confirm-bar, .follow-toolbar, .due-line')) {
+    if (!target?.closest('button, a, input, textarea, select, article, .today-card, .deck-card, .fl-leaf, .fl-slip, .fl-panel, .fl-ex, .fl-hist-row, .me-dim-row, .me-cond-row, .me-text-btn, .me-confirm-bar, .fl-toolbar, .due-line')) {
       return;
     }
     e.preventDefault();

@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>今日卡效果图 B · 景深卡廊</title>
+<style>
+:root {
+  --bg: #F3F0E9;
+  --glass: rgba(255, 255, 255, 0.78);
+  --ink: #17171A;
+  --ink-2: #4A4B52;
+  --ink-3: #85868E;
+  --line: rgba(23, 23, 26, 0.08);
+  --line-2: rgba(23, 23, 26, 0.14);
+  --gold: #B8862D;
+  --gold-hi: #E2B862;
+  --gold-soft: rgba(184, 134, 45, 0.12);
+  --green: #2F8F5B;
+  --red: #C2412D;
+  --slate: #56627A;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --serif: "Songti SC", "STSong", "Noto Serif SC", Georgia, serif;
+  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --card-w: min(640px, calc(100vw - 48px));
+}
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--bg); }
+body { min-height: 100vh; font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; overflow-x: hidden; position: relative; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 8px; }
+
+/* 流动的暖色光斑背景 */
+.aura { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.aura i { position: absolute; border-radius: 50%; filter: blur(80px); opacity: .55; animation: drift 22s ease-in-out infinite alternate; }
+.aura i:nth-child(1) { width: 620px; height: 620px; left: -120px; top: -160px; background: #F5D9A0; }
+.aura i:nth-child(2) { width: 520px; height: 520px; right: -140px; top: 120px; background: #F3C9B8; animation-delay: -7s; }
+.aura i:nth-child(3) { width: 560px; height: 560px; left: 30%; bottom: -260px; background: #D8E3CF; animation-delay: -13s; }
+@keyframes drift { to { transform: translate(60px, 40px) scale(1.08); } }
+
+.page { width: var(--card-w); margin: 0 auto; padding: 52px 0 120px; }
+
+/* ---------- 页头 ---------- */
+.head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 26px; }
+.head > div > * { animation: up .7s var(--ease) both; }
+.head > div > :nth-child(2) { animation-delay: 70ms; }
+.eyebrow { font-size: 12.5px; color: var(--ink-3); display: flex; align-items: center; gap: 8px; letter-spacing: .02em; }
+.eyebrow b { font-weight: 600; color: var(--ink-2); }
+.live { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 rgba(47, 143, 91, .5); animation: live 1.8s infinite; }
+@keyframes live { 70% { box-shadow: 0 0 0 8px rgba(47, 143, 91, 0); } }
+.lead { margin-top: 8px; font-size: 32px; line-height: 1.2; font-weight: 700; letter-spacing: -0.02em; }
+.lead .num { display: inline-block; background: linear-gradient(135deg, #D9A443, #A8741C); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 1.15em; }
+.sub { margin-top: 8px; font-size: 14.5px; color: var(--ink-2); line-height: 1.6; }
+.how-link { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: 999px; background: rgba(255, 255, 255, .6); border: 1px solid rgba(255, 255, 255, .8); font-size: 13px; color: var(--ink-2); text-decoration: none; backdrop-filter: blur(10px); transition: all .2s; }
+.how-link:hover { background: #fff; color: var(--ink); }
+.how-link svg { width: 14px; }
+@keyframes up { from { opacity: 0; transform: translateY(12px); } }
+
+/* ---------- 扫描态：光环 + 一句话进度 ---------- */
+.scan { transition: opacity .5s var(--ease), transform .55s var(--ease); }
+.scan.is-leaving { opacity: 0; transform: scale(.94); }
+.scan-card { position: relative; border-radius: 30px; background: var(--glass); border: 1px solid rgba(255, 255, 255, .9); backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4); box-shadow: 0 30px 80px -40px rgba(80, 50, 10, .35); padding: 34px; display: grid; grid-template-columns: 220px 1fr; gap: 34px; align-items: center; animation: up .8s .1s var(--ease) both; }
+.orb { position: relative; width: 220px; height: 220px; display: grid; place-items: center; }
+.orb::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0 70%, rgba(184, 134, 45, .5) 96%, rgba(226, 184, 98, .9) 100%); animation: spin 2.4s linear infinite; -webkit-mask: radial-gradient(circle, transparent 0 34%, #000 35%); mask: radial-gradient(circle, transparent 0 34%, #000 35%); }
+.orb .ring { position: absolute; border-radius: 50%; border: 1px solid rgba(184, 134, 45, .18); }
+.orb .ring:nth-child(1) { inset: 0; }
+.orb .ring:nth-child(2) { inset: 34px; }
+.orb .ring:nth-child(3) { inset: 68px; border-style: dashed; }
+.orb-core { position: relative; z-index: 1; width: 120px; height: 120px; border-radius: 50%; background: #fff; box-shadow: 0 12px 30px -12px rgba(120, 80, 10, .4), inset 0 0 0 1px rgba(184, 134, 45, .15); display: grid; place-items: center; align-content: center; gap: 2px; }
+.orb-core b { font-size: 34px; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.orb-core span { font-size: 11.5px; color: var(--ink-3); }
+.blip { position: absolute; width: 30px; height: 30px; margin: -15px; border-radius: 50%; display: grid; place-items: center; font: 700 10px var(--sans); color: var(--ink-3); background: rgba(255, 255, 255, .9); box-shadow: 0 4px 12px -4px rgba(0, 0, 0, .18); transition: all .5s var(--spring); left: calc(50% + var(--x)); top: calc(50% + var(--y)); }
+.blip.is-run { color: #fff; background: var(--gold); transform: scale(1.18); box-shadow: 0 0 0 6px var(--gold-soft); }
+.blip.is-done { left: 50%; top: 50%; opacity: 0; transform: scale(.3); }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.scan-side { display: grid; gap: 16px; }
+.phase-k { font-size: 12px; color: var(--gold); font-weight: 600; letter-spacing: .08em; }
+.phase-t { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+.phase-d { font-size: 14px; color: var(--ink-2); line-height: 1.6; min-height: 22px; }
+.segs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 4px; }
+.seg { display: grid; gap: 7px; }
+.seg i { height: 5px; border-radius: 4px; background: var(--line); overflow: hidden; position: relative; }
+.seg i::after { content: ''; position: absolute; inset: 0; width: var(--p, 0%); background: linear-gradient(90deg, var(--gold-hi), var(--gold)); border-radius: 4px; }
+.seg span { font-size: 12px; color: var(--ink-3); }
+.seg.is-on span { color: var(--ink); font-weight: 600; }
+.ticker { height: 40px; border-radius: 12px; background: rgba(255, 255, 255, .7); border: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 14px; font-size: 13px; color: var(--ink-2); overflow: hidden; }
+.ticker em { font-style: normal; font: 600 11px var(--mono); color: var(--gold); flex: none; }
+.ticker span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: tick .35s var(--ease); }
+@keyframes tick { from { opacity: 0; transform: translateY(10px); } }
+.scan-foot { grid-column: 1 / -1; display: flex; justify-content: space-between; font-size: 12.5px; color: var(--ink-3); padding-top: 16px; border-top: 1px solid var(--line); }
+.scan-foot a { text-decoration: none; color: var(--ink-2); }
+
+/* ---------- 进度：故事条 ---------- */
+.prog { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+.bars { flex: 1; display: flex; gap: 6px; }
+.bar { flex: 1; height: 26px; display: grid; align-items: center; position: relative; }
+.bar.is-closing { flex: .45; }
+.bar i { height: 4px; border-radius: 4px; background: rgba(23, 23, 26, .1); overflow: hidden; position: relative; transition: height .3s var(--ease); }
+.bar i::after { content: ''; position: absolute; inset: 0; transform-origin: left; transform: scaleX(0); border-radius: 4px; background: var(--ink); transition: transform .5s var(--ease), background .3s; }
+.bar.is-cur i { height: 6px; }
+.bar.is-cur i::after { transform: scaleX(1); background: var(--ink); }
+.bar.is-done i::after { transform: scaleX(1); background: linear-gradient(90deg, var(--gold-hi), var(--gold)); }
+.bar.v-pass i::after { background: #A8A9AF; }
+.bar.v-wait i::after { background: linear-gradient(90deg, #8D9BB5, var(--slate)); }
+.bar:hover i { height: 6px; }
+.count { font: 600 13px var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; min-width: 42px; text-align: right; }
+.count b { color: var(--ink); }
+
+/* ---------- 景深卡廊 ---------- */
+.port { position: relative; width: 100vw; margin-left: calc(50% - 50vw); padding: 10px 0 70px; overflow-x: clip; cursor: grab; }
+.port.is-dragging { cursor: grabbing; }
+.port.is-dragging * { user-select: none; }
+.stage { position: relative; width: var(--card-w); margin: 0 auto; perspective: 1800px; transform-style: preserve-3d; transition: height .5s var(--ease); }
+.slide { position: absolute; top: 0; left: 0; width: 100%; transform-origin: 50% 30%; will-change: transform, filter; }
+.slide:not(.is-current) { cursor: pointer; }
+.slide::after { content: ''; position: absolute; inset: 0; border-radius: 30px; background: linear-gradient(90deg, rgba(243, 240, 233, var(--fl, 0)), rgba(243, 240, 233, var(--fr, 0))); pointer-events: none; }
+.stage.is-intro .slide > .card { animation: flyIn 1s var(--ease) both; animation-delay: calc(var(--k) * 120ms + 60ms); }
+@keyframes flyIn { from { opacity: 0; transform: translateY(60px) rotateX(18deg) scale(.92); } }
+
+.nav { position: absolute; top: 200px; z-index: 2000; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, .7); border: 1px solid rgba(255, 255, 255, .9); backdrop-filter: blur(16px); box-shadow: 0 10px 30px -12px rgba(60, 40, 10, .35); color: var(--ink); transition: transform .3s var(--spring), opacity .3s; }
+.nav svg { width: 22px; }
+.nav:hover { transform: scale(1.1); background: #fff; }
+.nav:active { transform: scale(.94); }
+.nav:disabled { opacity: 0; pointer-events: none; }
+.nav.prev { left: calc(50% - var(--card-w) / 2 - 96px); }
+.nav.next { right: calc(50% - var(--card-w) / 2 - 96px); }
+
+/* ---------- 卡面：玻璃 + 悬停微倾 ---------- */
+.card {
+  --rx: 0deg; --ry: 0deg; --gx: 50%; --gy: 0%;
+  position: relative;
+  border-radius: 30px;
+  background: rgba(255, 255, 255, .86);
+  border: 1px solid rgba(255, 255, 255, .95);
+  backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  box-shadow: 0 1px 1px rgba(0, 0, 0, .03), 0 30px 70px -34px rgba(70, 45, 10, .42), inset 0 1px 0 #fff;
+  padding: 26px 30px 0;
+  overflow: hidden;
+  transform: rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform .5s var(--ease), box-shadow .4s;
+}
+.slide.is-current .card { background: rgba(255, 255, 255, .97); }
+.card.is-tilting { transition: transform .12s linear; }
+.card::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(500px circle at var(--gx) var(--gy), rgba(255, 255, 255, .7), transparent 45%); opacity: 0; transition: opacity .4s; border-radius: inherit; }
+.card.is-tilting::before { opacity: 1; }
+.big-no { position: absolute; right: 22px; top: 38px; font-size: 130px; line-height: .8; font-weight: 800; letter-spacing: -0.06em; color: transparent; -webkit-text-stroke: 1px rgba(184, 134, 45, .18); pointer-events: none; user-select: none; }
+
+.card-top { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.chip-cat { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px 0 10px; border-radius: 999px; background: rgba(23, 23, 26, .045); font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+.chip-cat i { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); }
+.chip-cat.is-awaken { background: linear-gradient(90deg, rgba(226, 184, 98, .28), rgba(226, 184, 98, .08)); color: #7A5410; }
+.chip-cat.is-awaken i { animation: live 1.8s infinite; box-shadow: 0 0 0 0 rgba(184, 134, 45, .5); }
+.seg-tabs { position: relative; display: flex; padding: 3px; border-radius: 12px; background: rgba(23, 23, 26, .055); flex: none; }
+.seg-tabs button { position: relative; z-index: 1; height: 30px; padding: 0 14px; border-radius: 9px; font-size: 13px; color: var(--ink-2); transition: color .25s; }
+.seg-tabs button.is-active { color: var(--ink); font-weight: 600; }
+.seg-tabs .thumb { position: absolute; top: 3px; left: 0; height: 30px; border-radius: 9px; background: #fff; box-shadow: 0 2px 8px -2px rgba(0, 0, 0, .14), 0 0 0 .5px rgba(0, 0, 0, .04); width: var(--iw, 0); transform: translateX(var(--ix, 0)); transition: transform .45s var(--spring), width .45s var(--spring); }
+
+.face { position: relative; padding-top: 22px; }
+.face.face-enter > * { animation: faceIn .5s var(--ease) both; }
+.face.face-enter > :nth-child(2) { animation-delay: 40ms; }
+.face.face-enter > :nth-child(3) { animation-delay: 80ms; }
+.face.face-enter > :nth-child(4) { animation-delay: 120ms; }
+.face.face-enter > :nth-child(n+5) { animation-delay: 160ms; }
+.face.face-enter[data-dir="prev"] > * { animation-name: faceInPrev; }
+@keyframes faceIn { from { opacity: 0; transform: translateX(18px); } }
+@keyframes faceInPrev { from { opacity: 0; transform: translateX(-18px); } }
+
+.title { font-size: 28px; line-height: 1.3; font-weight: 700; letter-spacing: -0.02em; text-wrap: balance; max-width: 92%; }
+.title.is-sm { font-size: 18px; color: var(--ink-2); margin-bottom: 16px; }
+.hook { margin-top: 14px; font-size: 15px; line-height: 1.75; color: var(--ink-2); }
+.hook b { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; margin-right: 8px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #8A5E12; background: var(--gold-soft); vertical-align: 1px; }
+
+.tiles { display: grid; grid-template-columns: 1fr 1.2fr 1.3fr; gap: 10px; margin-top: 22px; }
+.tile { border-radius: 18px; padding: 14px 16px 16px; background: rgba(23, 23, 26, .035); display: grid; gap: 8px; align-content: start; transition: transform .3s var(--spring); }
+.tile:hover { transform: translateY(-2px); }
+.tile-k { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
+.tile-k svg { width: 14px; }
+.tile-v { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.35; }
+.tile-s { font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.tile.is-sug { position: relative; overflow: hidden; color: #fff; background: linear-gradient(140deg, #D4A04A 0%, #B8862D 55%, #9C6E1E 100%); box-shadow: 0 14px 30px -16px rgba(160, 110, 20, .8); }
+.tile.is-sug::after { content: ''; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, .28) 50%, transparent 65%); transform: translateX(-120%); animation: sheen 4.5s 1.2s ease-in-out infinite; }
+@keyframes sheen { 0%, 60% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+.tile.is-sug .tile-k, .tile.is-sug .tile-s { color: rgba(255, 255, 255, .86); }
+.tile.is-sug .tile-v { font-size: 19px; }
+
+.foot { position: relative; display: flex; align-items: center; gap: 10px; margin: 24px -30px 0; padding: 16px 30px 22px; border-top: 1px solid var(--line); }
+.chat { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; background: rgba(23, 23, 26, .05); color: var(--ink-2); transition: all .25s var(--spring); flex: none; position: relative; }
+.chat svg { width: 19px; }
+.chat:hover { background: rgba(23, 23, 26, .09); color: var(--ink); transform: scale(1.06); }
+.chat .tip { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translate(-50%, 4px); white-space: nowrap; font-size: 12px; padding: 5px 9px; border-radius: 8px; background: var(--ink); color: #fff; opacity: 0; pointer-events: none; transition: all .2s; }
+.chat:hover .tip { opacity: 1; transform: translate(-50%, 0); }
+.v { height: 46px; padding: 0 18px; border-radius: 14px; font-size: 14.5px; font-weight: 600; background: rgba(255, 255, 255, .9); border: 1px solid var(--line-2); transition: transform .3s var(--spring), box-shadow .3s, background .2s; display: inline-flex; align-items: center; gap: 8px; }
+.v:hover { transform: translateY(-2px); box-shadow: 0 10px 20px -12px rgba(0, 0, 0, .3); }
+.v:active { transform: scale(.95); }
+.v kbd { font: 600 10.5px var(--mono); color: var(--ink-3); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 5px; }
+.v.is-sug { flex: 1; justify-content: center; color: #fff; border: 0; background: linear-gradient(140deg, #232327, #0F0F11); box-shadow: 0 14px 26px -14px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 255, 255, .12); position: relative; overflow: hidden; }
+.v.is-sug kbd { color: rgba(255, 255, 255, .6); border-color: rgba(255, 255, 255, .2); }
+.v.is-sug .spark { width: 15px; color: var(--gold-hi); }
+.v.is-sug::after { content: ''; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .22) 50%, transparent 70%); transform: translateX(-110%); transition: transform .8s var(--ease); }
+.v.is-sug:hover::after { transform: translateX(110%); }
+
+/* 怎么做 / 为什么 */
+.f-k { font-size: 12px; font-weight: 600; letter-spacing: .06em; color: var(--ink-3); margin: 18px 0 10px; }
+.f-k:first-child { margin-top: 0; }
+.f-lead { font-size: 16px; line-height: 1.75; color: var(--ink); padding: 14px 16px; border-radius: 16px; background: rgba(23, 23, 26, .035); }
+.f-steps { list-style: none; padding: 0; display: grid; gap: 8px; counter-reset: s; }
+.f-step { width: 100%; display: grid; grid-template-columns: 30px 1fr; gap: 12px; align-items: center; text-align: left; padding: 10px 12px; border-radius: 14px; background: #fff; border: 1px solid var(--line); font-size: 14px; line-height: 1.55; color: var(--ink-2); transition: all .3s var(--spring); }
+.f-step:hover { transform: translateX(4px); border-color: rgba(184, 134, 45, .35); }
+.f-step-n { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; font: 700 12px var(--mono); background: var(--gold-soft); color: #8A5E12; transition: all .3s var(--spring); }
+.f-step.is-done { background: rgba(47, 143, 91, .06); border-color: rgba(47, 143, 91, .25); }
+.f-step.is-done .f-step-n { background: var(--green); color: #fff; font-size: 0; transform: rotate(-8deg) scale(1.05); }
+.f-step.is-done .f-step-n::after { content: '✓'; font-size: 13px; }
+.f-step.is-done .f-step-t { color: var(--ink-3); }
+.f-guards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.f-guard, .f-cheaper { border-radius: 16px; padding: 12px 14px; }
+.f-guard.is-pass { background: rgba(47, 143, 91, .07); }
+.f-guard.is-stop { background: rgba(194, 65, 45, .06); }
+.f-guard-k { font-size: 12px; font-weight: 700; }
+.f-guard.is-pass .f-guard-k { color: var(--green); }
+.f-guard.is-stop .f-guard-k { color: var(--red); }
+.f-guard p, .f-cheaper p { margin-top: 4px; font-size: 13.5px; line-height: 1.65; color: var(--ink-2); }
+.f-cheaper { margin-top: 10px; background: var(--gold-soft); }
+.f-cheaper .f-guard-k { color: #8A5E12; }
+.f-sigs { list-style: none; padding: 0; margin-top: 12px; display: grid; gap: 8px; }
+.f-sigs li { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 14px; background: #fff; border: 1px solid var(--line); font-size: 13.5px; }
+.f-sig-src { font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: rgba(23, 23, 26, .05); color: var(--ink-2); }
+.f-sig-t { text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-sig-t:hover { color: var(--gold); }
+.f-sig-when { font-size: 12px; color: var(--ink-3); }
+.f-debate { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.f-col { border-radius: 16px; padding: 14px 16px; }
+.f-col.is-pro { background: rgba(47, 143, 91, .07); }
+.f-col.is-con { background: rgba(194, 65, 45, .06); }
+.f-col h4 { font-size: 13px; margin-bottom: 8px; }
+.f-col.is-pro h4 { color: var(--green); }
+.f-col.is-con h4 { color: var(--red); }
+.f-col ul { padding-left: 16px; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.6; color: var(--ink-2); }
+
+/* ---------- 拍板：徽章弹出 + 彩屑 ---------- */
+.card.is-decided { padding-bottom: 0; }
+.badge { position: relative; width: 76px; height: 76px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: linear-gradient(140deg, #D9A84E, #A8741C); box-shadow: 0 16px 30px -12px rgba(160, 110, 20, .7), inset 0 2px 0 rgba(255, 255, 255, .3); }
+.badge svg { width: 34px; }
+.v-wait .badge { background: linear-gradient(140deg, #8E9CB8, #4F5B73); box-shadow: 0 16px 30px -12px rgba(60, 75, 105, .6); }
+.v-pass .badge { background: linear-gradient(140deg, #B7B8BD, #85868D); box-shadow: 0 16px 30px -12px rgba(0, 0, 0, .3); }
+.badge.pop { animation: pop .7s var(--spring) both; }
+.badge.pop svg path { stroke-dasharray: 40; stroke-dashoffset: 40; animation: draw .45s .25s var(--ease) forwards; }
+.badge.pop::before { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid currentColor; color: var(--gold-hi); animation: burst .8s .1s var(--ease) both; }
+@keyframes pop { 0% { transform: scale(0) rotate(-40deg); } 100% { transform: scale(1) rotate(0); } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes burst { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(2.2); } }
+.decided-head { display: flex; align-items: center; gap: 18px; padding-top: 18px; }
+.decided-k { font-size: 12.5px; font-weight: 700; color: #8A5E12; letter-spacing: .04em; }
+.v-wait .decided-k { color: var(--slate); }
+.v-pass .decided-k { color: var(--ink-3); }
+.decided-head .title { font-size: 21px; margin-top: 4px; max-width: none; }
+.v-pass .decided-head .title { color: var(--ink-3); text-decoration: line-through; text-decoration-color: rgba(0, 0, 0, .18); }
+.after { margin-top: 18px; padding: 12px 14px; border-radius: 14px; background: rgba(23, 23, 26, .035); font-size: 14px; color: var(--ink-2); line-height: 1.6; }
+.reasons { margin-top: 16px; display: grid; gap: 10px; }
+.reasons > span { font-size: 12px; color: var(--ink-3); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { height: 36px; padding: 0 14px; border-radius: 999px; background: #fff; border: 1px solid var(--line-2); font-size: 13px; color: var(--ink-2); transition: all .3s var(--spring); }
+.chip:hover { transform: translateY(-2px) scale(1.03); border-color: var(--gold); color: #8A5E12; }
+.reason-saved { margin-top: 16px; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #8A5E12; padding: 7px 12px; border-radius: 999px; background: var(--gold-soft); }
+.foot.is-decided { justify-content: space-between; }
+.undo { height: 38px; padding: 0 14px; border-radius: 12px; font-size: 13px; color: var(--ink-2); background: rgba(23, 23, 26, .05); }
+.undo:hover { background: rgba(23, 23, 26, .09); color: var(--ink); }
+.auto { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink-3); }
+.auto i { width: 54px; height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; position: relative; }
+.auto i::after { content: ''; position: absolute; inset: 0; background: var(--ink); transform-origin: left; animation: fill 1.2s linear both; }
+@keyframes fill { from { transform: scaleX(0); } }
+.confetti { position: absolute; left: 68px; top: 96px; z-index: 5; pointer-events: none; }
+.confetti i { position: absolute; width: 7px; height: 11px; border-radius: 2px; background: var(--c); animation: fly 1s var(--ease) forwards; opacity: 0; }
+@keyframes fly { 0% { opacity: 1; transform: translate(0, 0) rotate(0); } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(var(--r)); } }
+
+/* ---------- 收尾 ---------- */
+.closing { padding: 34px 30px 0; text-align: center; }
+.closing-ico { width: 64px; height: 64px; margin: 0 auto; border-radius: 20px; display: grid; place-items: center; background: linear-gradient(140deg, #D9A84E, #A8741C); color: #fff; box-shadow: 0 16px 30px -14px rgba(160, 110, 20, .7); }
+.closing-ico svg { width: 30px; }
+.closing .title { margin: 16px auto 0; max-width: none; }
+.closing-sub { margin-top: 8px; font-size: 14px; color: var(--ink-2); }
+.summary { list-style: none; padding: 0; margin: 24px 0 0; display: grid; gap: 8px; text-align: left; }
+.summary button { width: 100%; display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 16px; background: #fff; border: 1px solid var(--line); font-size: 14px; transition: transform .3s var(--spring); }
+.summary button:hover { transform: translateX(4px); }
+.mini { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; font: 700 12px var(--mono); background: rgba(23, 23, 26, .05); color: var(--ink-3); }
+.mini svg { width: 16px; }
+.mini.v-try { background: var(--gold); color: #fff; } .mini.v-wait { background: var(--slate); color: #fff; } .mini.v-pass { background: #A8A9AF; color: #fff; }
+.s-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s-v { font-size: 12.5px; color: var(--ink-3); }
+.closing .foot { justify-content: center; }
+.btn-dark { display: inline-flex; align-items: center; gap: 8px; height: 46px; padding: 0 24px; border-radius: 14px; color: #fff; background: linear-gradient(140deg, #232327, #0F0F11); font-weight: 600; font-size: 14.5px; text-decoration: none; transition: transform .3s var(--spring); }
+.btn-dark:hover { transform: translateY(-2px); }
+.btn-dark svg { width: 16px; }
+
+.hint { text-align: center; font-size: 12px; color: var(--ink-3); margin-top: -44px; display: flex; gap: 6px; justify-content: center; align-items: center; }
+.hint kbd { font: 600 10.5px var(--mono); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 5px; background: rgba(255, 255, 255, .6); }
+
+@media (max-width: 820px) {
+  :root { --card-w: calc(100vw - 40px); }
+  .page { padding-top: 28px; }
+  .lead { font-size: 26px; }
+  .nav, .v kbd, .hint kbd { display: none; }
+  .card { padding: 20px 20px 0; border-radius: 26px; }
+  .card-top { flex-wrap: wrap; }
+  .seg-tabs { width: 100%; }
+  .seg-tabs button { flex: 1; padding: 0 6px; }
+  .title { font-size: 23px; max-width: none; }
+  .tiles { grid-template-columns: 1fr 1fr; }
+  .tile.is-sug { grid-column: 1 / -1; }
+  .foot { margin: 20px -20px 0; padding: 14px 20px 18px; }
+  .v { padding: 0 12px; }
+  .scan-card { grid-template-columns: 1fr; justify-items: center; padding: 24px; }
+  .scan-side { width: 100%; }
+  .f-guards, .f-debate { grid-template-columns: 1fr; }
+  .big-no { font-size: 90px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="aura" aria-hidden="true"><i></i><i></i><i></i></div>
+<main class="page">
+  <header class="head" id="head"></header>
+  <section class="scan" id="scan" hidden></section>
+  <section class="deck" id="deck" hidden aria-label="今日卡片" aria-roledescription="卡组">
+    <nav class="prog" aria-label="卡片进度"><div class="bars" id="bars"></div><span class="count" id="count"></span></nav>
+    <div class="port" id="port">
+      <button type="button" class="nav prev" id="prev" aria-label="上一张"></button>
+      <div class="stage" id="stage"></div>
+      <button type="button" class="nav next" id="next" aria-label="下一张"></button>
+    </div>
+    <p class="hint">拖动卡片，或按 <kbd>←</kbd><kbd>→</kbd> 翻页 · <kbd>T</kbd><kbd>W</kbd><kbd>N</kbd> 直接拍板</p>
+  </section>
+</main>
+
+<script src="shared.js"></script>
+<script>
+(() => {
+  const M = window.Mock;
+  const { esc, ICON, LABEL, REASONS, AFTER, FACES, DAY, CARDS, SOURCES, PHASES, TITLES, pad2 } = M;
+  const $ = (s) => document.querySelector(s);
+  $('#prev').innerHTML = ICON.left;
+  $('#next').innerHTML = ICON.right;
+  const VICON = { try: ICON.check, wait: ICON.pause, pass: ICON.cross };
+  const KEY = { try: 'T', wait: 'W', pass: 'N' };
+
+  function setMode(mode) {
+    $('#head').innerHTML = mode === 'deck' ? `
+      <div>
+        <p class="eyebrow"><i class="live"></i><span>${DAY.short}</span><span>·</span><span>替你看了 <b>${DAY.scanned}</b> 条</span></p>
+        <h1 class="lead">今天 <span class="num">3</span> 件值得拍板</h1>
+      </div>
+      <a class="how-link" href="#" onclick="return false">怎么筛的 ${ICON.arrow}</a>` : `
+      <div>
+        <p class="eyebrow"><span>${DAY.long}</span></p>
+        <h1 class="lead">正在替你翻今天的信源</h1>
+        <p class="sub">抓完、归并后，再挑最值得你拍板的几件。</p>
+      </div>`;
+  }
+
+  /* ---------- 扫描 ---------- */
+  function mountScan(root) {
+    const n = SOURCES.length;
+    root.innerHTML = `
+      <div class="scan-card">
+        <div class="orb" aria-hidden="true">
+          <i class="ring"></i><i class="ring"></i><i class="ring"></i>
+          ${SOURCES.map((s, k) => {
+            const a = (k / n) * Math.PI * 2 - Math.PI / 2;
+            const r = k % 2 ? 92 : 76;
+            return `<span class="blip" style="--x:${(Math.cos(a) * r).toFixed(1)}px;--y:${(Math.sin(a) * r).toFixed(1)}px">${esc(s.name.replace(/^X · .*/, 'X').slice(0, 2))}</span>`;
+          }).join('')}
+          <div class="orb-core"><b data-num>0</b><span>条已过眼</span></div>
+        </div>
+        <div class="scan-side">
+          <p class="phase-k" data-k>STEP 1 / 4</p>
+          <p class="phase-t" data-t>抓取</p>
+          <p class="phase-d" data-d></p>
+          <div class="segs">${PHASES.map((p) => `<div class="seg"><i></i><span>${p.label}</span></div>`).join('')}</div>
+          <div class="ticker"><em>刚看到</em><span data-tk>…</span></div>
+        </div>
+        <div class="scan-foot"><span>不用守着，扫完卡会自己出来。</span><a href="#" onclick="return false">先去看原始信号 →</a></div>
+      </div>`;
+    const num = root.querySelector('[data-num]');
+    const k = root.querySelector('[data-k]');
+    const t = root.querySelector('[data-t]');
+    const d = root.querySelector('[data-d]');
+    let tk = root.querySelector('[data-tk]');
+    const blips = [...root.querySelectorAll('.blip')];
+    const segs = [...root.querySelectorAll('.seg')];
+    let lastPh = -1; let lastNote = ''; let lastTick = 0; let ti = 0;
+    return {
+      update(s) {
+        num.textContent = s.scanned;
+        if (s.phase !== lastPh) { k.textContent = `STEP ${s.phase + 1} / 4`; t.textContent = PHASES[s.phase].label; lastPh = s.phase; }
+        if (s.note !== lastNote) { d.textContent = s.note; lastNote = s.note; }
+        segs.forEach((el, i) => { el.classList.toggle('is-on', i === s.phase); el.querySelector('i').style.setProperty('--p', `${i < s.phase ? 100 : i === s.phase ? s.p * 100 : 0}%`); });
+        blips.forEach((b, i) => { b.className = `blip is-${s.sources[i].state}`; });
+        if (s.t - lastTick > 420) {
+          lastTick = s.t;
+          const span = document.createElement('span');
+          span.textContent = TITLES[ti++ % TITLES.length];
+          tk.replaceWith(span);
+          tk = span;
+        }
+      },
+    };
+  }
+
+  /* ---------- 卡面 ---------- */
+  function overview(card) {
+    return `
+      <h2 class="title">${esc(card.title)}</h2>
+      <p class="hook"><b>因为</b>${esc(card.hook)}</p>
+      <div class="tiles">
+        <div class="tile"><span class="tile-k">${ICON.clock}要投入</span><span class="tile-v">${esc(card.cost)}</span></div>
+        <div class="tile"><span class="tile-k">${ICON.target}怎么算成</span><span class="tile-s">${esc(card.pass)}</span></div>
+        <div class="tile is-sug"><span class="tile-k">${ICON.spark}它的建议</span><span class="tile-v">${LABEL[card.suggest]}</span><span class="tile-s">${esc(card.suggestWhy)}</span></div>
+      </div>`;
+  }
+  function renderFace(card, face) {
+    if (face === 'how') return `<h2 class="title is-sm">${esc(card.title)}</h2>${M.how(card)}`;
+    if (face === 'why') return `<h2 class="title is-sm">${esc(card.title)}</h2>${M.why(card)}`;
+    return overview(card);
+  }
+  const cat = (card) => `<span class="chip-cat ${card.slot === 'awaken' ? 'is-awaken' : ''}"><i></i>${esc(card.awaken || card.meta)}</span>`;
+
+  function renderSlide(s, i, A) {
+    if (s.type === 'closing') return closing(A);
+    const card = s.card;
+    const dec = A.decision(card.id);
+    if (dec) {
+      const fresh = A.fresh(card.id);
+      const reason = A.reason(card.id);
+      return `
+        <article class="card is-decided v-${dec}" data-card>
+          <span class="big-no" aria-hidden="true">${pad2(i + 1)}</span>
+          <div class="card-top">${cat(card)}</div>
+          <div class="decided-head">
+            <div class="badge ${fresh ? 'pop' : ''}" role="img" aria-label="已拍板：${LABEL[dec]}">${VICON[dec]}</div>
+            <div><p class="decided-k">已拍板 · ${LABEL[dec]}</p><h2 class="title">${esc(card.title)}</h2></div>
+          </div>
+          <p class="after">${AFTER[dec]}</p>
+          ${reason ? `<p class="reason-saved">${ICON.check.replace('<svg', '<svg width="14"')}${esc(reason)}</p>` : `
+            <div class="reasons"><span>留一句理由（可以跳过）</span>
+              <div class="chips">${REASONS[dec].map((r) => `<button type="button" class="chip" data-reason="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+            </div>`}
+          <footer class="foot is-decided">
+            <button type="button" class="undo" data-undo>改主意</button>
+            ${fresh ? '<span class="auto">翻到下一张<i></i></span>' : ''}
+          </footer>
+        </article>`;
+    }
+    const face = A.face(card.id);
+    return `
+      <article class="card" data-card>
+        <span class="big-no" aria-hidden="true">${pad2(i + 1)}</span>
+        <div class="card-top">
+          ${cat(card)}
+          <div class="seg-tabs" data-tabs role="tablist" aria-label="卡片面切换">
+            <i class="thumb" aria-hidden="true"></i>
+            ${FACES.map((f) => `<button type="button" role="tab" data-face="${f.id}" class="${f.id === face ? 'is-active' : ''}" aria-selected="${f.id === face}">${f.label}</button>`).join('')}
+          </div>
+        </div>
+        <div class="face" data-face-body>${renderFace(card, face)}</div>
+        <footer class="foot">
+          <button type="button" class="chat" data-chat aria-label="先聊两句">${ICON.chat}<span class="tip">先聊两句</span></button>
+          ${['try', 'wait', 'pass'].sort((a, b) => (b === card.suggest) - (a === card.suggest)).map((v) => `
+            <button type="button" class="v ${card.suggest === v ? 'is-sug' : ''}" data-verdict="${v}">
+              ${card.suggest === v ? `<span class="spark">${ICON.spark}</span>` : ''}${LABEL[v]}<kbd>${KEY[v]}</kbd>
+            </button>`).join('')}
+        </footer>
+      </article>`;
+  }
+
+  function closing(A) {
+    const n = A.decidedCount();
+    const all = n === CARDS.length;
+    return `
+      <article class="card closing" data-card>
+        <div class="closing-ico">${all ? ICON.check : ICON.clock}</div>
+        <h2 class="title">${all ? '今天的都拍完了' : `还有 ${CARDS.length - n} 件等你拍板`}</h2>
+        <p class="closing-sub">${all ? '明早 06:00 再替你翻一遍。' : '点一件回去看看，或者先放着。'}</p>
+        <ul class="summary">${CARDS.map((c, i) => {
+          const d = A.decision(c.id);
+          return `<li><button type="button" data-goto="${i}"><span class="mini ${d ? `v-${d}` : ''}">${d ? VICON[d] : pad2(i + 1)}</span><span class="s-t">${esc(c.title)}</span><span class="s-v">${d ? LABEL[d] : '未拍'}</span></button></li>`;
+        }).join('')}</ul>
+        <footer class="foot"><a class="btn-dark" href="#" onclick="return false">去跟进看看 ${ICON.arrow}</a></footer>
+      </article>`;
+  }
+
+  /* ---------- 景深卡廊 ---------- */
+  function place(el, d, w) {
+    const ad = Math.abs(d);
+    const near = Math.min(ad, 1.6);
+    const sgn = Math.sign(d);
+    const x = sgn * (Math.min(ad, 1) * w * 0.8 + Math.max(0, ad - 1) * w * 0.3);
+    const rot = -sgn * Math.min(ad, 1) * 20;
+    const z = -near * 280;
+    el.style.transform = `translate3d(${x}px, 0, ${z}px) rotateY(${rot}deg)`;
+    el.style.filter = ad > 0.02 ? `blur(${Math.min(ad, 1.5) * 1.4}px) saturate(${1 - Math.min(ad, 1) * 0.35})` : '';
+    el.style.opacity = ad > 1.4 ? String(Math.max(0, 1 - (ad - 1.4) * 1.6)) : '1';
+    const fade = Math.min(ad, 1) * 0.75;
+    el.style.setProperty('--fl', d < 0 ? (fade * 1.1).toFixed(3) : (fade * 0.25).toFixed(3));
+    el.style.setProperty('--fr', d > 0 ? (fade * 1.1).toFixed(3) : (fade * 0.25).toFixed(3));
+  }
+
+  function onChange(A) {
+    const idx = A.index();
+    const bars = $('#bars');
+    if (!bars.children.length) {
+      bars.innerHTML = A.slides.map((s, i) => `<button type="button" class="bar ${s.type === 'closing' ? 'is-closing' : ''}" data-go="${i}" aria-label="${s.type === 'closing' ? '收尾' : `第 ${i + 1} 张`}"><i></i></button>`).join('');
+      bars.onclick = (e) => { const b = e.target.closest('[data-go]'); if (b) A.go(Number(b.dataset.go)); };
+    }
+    [...bars.children].forEach((b, i) => {
+      const s = A.slides[i];
+      const dec = s.type === 'card' ? A.decision(s.card.id) : null;
+      b.className = `bar ${s.type === 'closing' ? 'is-closing' : ''} ${i === idx ? 'is-cur' : ''} ${dec ? `is-done v-${dec}` : ''}`;
+    });
+    $('#count').innerHTML = idx === A.last ? '收尾' : `<b>${idx + 1}</b> / ${A.cardTotal}`;
+    $('#prev').disabled = idx <= 0;
+    $('#next').disabled = idx >= A.last;
+  }
+
+  function onDecide(slideEl, v) {
+    if (v !== 'try' || M.reduced()) return;
+    const card = slideEl.querySelector('[data-card]');
+    const box = document.createElement('div');
+    box.className = 'confetti';
+    const colors = ['#E2B862', '#B8862D', '#F3C9B8', '#2F8F5B', '#17171A'];
+    box.innerHTML = Array.from({ length: 22 }, (_, k) => {
+      const a = (k / 22) * Math.PI * 2;
+      const r = 70 + Math.random() * 90;
+      return `<i style="--c:${colors[k % colors.length]};--dx:${(Math.cos(a) * r).toFixed(0)}px;--dy:${(Math.sin(a) * r - 30).toFixed(0)}px;--r:${(Math.random() * 540 - 270).toFixed(0)}deg;animation-delay:${(120 + Math.random() * 80).toFixed(0)}ms"></i>`;
+    }).join('');
+    slideEl.appendChild(box);
+    setTimeout(() => box.remove(), 1500);
+    void card;
+  }
+
+  /* 悬停微倾：只作用在当前卡 */
+  function bindTilt(port) {
+    port.addEventListener('pointermove', (e) => {
+      if (port.classList.contains('is-dragging') || e.pointerType !== 'mouse' || M.reduced()) return;
+      const card = e.target.closest('.slide.is-current [data-card]');
+      port.querySelectorAll('.card.is-tilting').forEach((c) => { if (c !== card) resetTilt(c); });
+      if (!card || card.style.height) return;
+      const r = card.getBoundingClientRect();
+      const px = (e.clientX - r.left) / r.width;
+      const py = (e.clientY - r.top) / r.height;
+      card.classList.add('is-tilting');
+      card.style.setProperty('--ry', `${((px - 0.5) * 5).toFixed(2)}deg`);
+      card.style.setProperty('--rx', `${((0.5 - py) * 4).toFixed(2)}deg`);
+      card.style.setProperty('--gx', `${(px * 100).toFixed(1)}%`);
+      card.style.setProperty('--gy', `${(py * 100).toFixed(1)}%`);
+    });
+    port.addEventListener('pointerleave', () => port.querySelectorAll('.card.is-tilting').forEach(resetTilt));
+  }
+  function resetTilt(c) { c.classList.remove('is-tilting'); c.style.setProperty('--rx', '0deg'); c.style.setProperty('--ry', '0deg'); }
+
+  let deckRef = null;
+  $('#prev').onclick = () => deckRef?.go(deckRef.A.index() - 1);
+  $('#next').onclick = () => deckRef?.go(deckRef.A.index() + 1);
+  bindTilt($('#port'));
+  window.addEventListener('keydown', (e) => {
+    if (!deckRef || e.metaKey || e.ctrlKey || e.altKey || document.documentElement.dataset.mode !== 'deck') return;
+    const v = { t: 'try', w: 'wait', n: 'pass' }[e.key.toLowerCase()];
+    if (!v) return;
+    document.querySelector(`.slide.is-current [data-verdict="${v}"]`)?.click();
+  });
+
+  M.boot({
+    variant: 'B',
+    scanEl: $('#scan'),
+    deckEl: $('#deck'),
+    setMode,
+    mountScan,
+    makeDeck() {
+      $('#bars').innerHTML = '';
+      deckRef = M.createDeck({ stage: $('#stage'), port: $('#port'), renderSlide, renderFace, place, onChange, onDecide });
+      return deckRef;
+    },
+  });
+})();
+</script>
+</body>
+</html>

@@ -34,7 +34,9 @@ const { describeEmptyState } = await web('core/empty-state.js');
 const { FollowPage } = await web('features/follow/FollowPage.js');
 const { FollowDialogs } = await web('features/follow/FollowDialogs.js');
 const followActions = await web('features/follow/actions.js');
+const followRecords = await web('features/follow/records.js');
 const { SignalsPage } = await web('features/signals/SignalsPage.js');
+const { humanReason, itemOrigin, splitShift } = await web('features/signals/parts.js');
 const { RunEmptyState } = await web('features/shared/RunEmptyState.js');
 const { MePage } = await web('features/me/MePage.js');
 const { MeChatPane } = await web('features/me/MeChatPane.js');
@@ -348,55 +350,103 @@ const renderFollow = (tab) => {
 };
 const renderFollowDialogs = () => renderToString(html`<${FollowDialogs} />`);
 
-test('跟进·在试：卡片只露标题、进度、下一步和剩几天（UX-08），不再平铺清单和日志', () => {
+test('跟进·在试：周历（本周、跨周虚线边、已排时间）+ 活页（步骤、算成立 / 止损线、随手记、结算）', () => {
   const fx = seed();
   const out = renderFollow('trials');
-  assert.ok(out.includes('在试 (2)') && out.includes('在等 (') && out.includes('战绩'));
-  assert.ok(out.includes('桌面文件与会议纪要语义索引本地 MCP 工具'));
-  assert.ok(out.includes('2/4 步'), '进度');
-  assert.ok(out.includes('让 2 位同事试用自然语言提问找出上周遗留风险'), '下一步');
-  assert.ok(out.includes('还剩 3 天') && out.includes('到期了，该验收'));
-  assert.ok(out.includes('验收结果') && out.includes('详情 ›'));
-  assert.ok(out.includes('这周在试') && out.includes('还余'));
-  for (const hidden of ['算成立', '止损线', 'PDF 扫描件解析偏慢', '记一笔', '开工指令']) assert.ok(!out.includes(hidden), `卡片不该露出「${hidden}」`);
-  assert.match(out, /<progress[^>]*aria-label="完成进度"/);
   assert.match(out, /role="tablist"[^>]*aria-label="跟进分类"/);
+  assert.ok(out.includes('拍过的板，小念替你') && out.includes('今天有'));
+  for (const text of ['在试', '在等', '战绩', 'TRYING']) assert.ok(out.includes(text), `页签缺少「${text}」`);
+  // 周历：演示的今天是 11-27（周五），本周 11-23 起；mcp 跨到下周，播客从上周开始
+  for (const text of ['11 月 23 日 – 29 日', '本周', '已排', '还余', '今天验收', '30 日验收 →', '← 21 日起']) {
+    assert.ok(out.includes(text), `周历缺少「${text}」`);
+  }
+  assert.match(out, /class="fl-bar[^"]*cont-r/);
+  assert.match(out, /class="fl-bar[^"]*is-due[^"]*cont-l/);
+  assert.match(out, /aria-label="只看 11-27 那天在做的"/);
+  // 活页：步骤全摊开，规则、随手记、三面页签都在
+  for (const text of ['桌面文件与会议纪要语义索引本地 MCP 工具', '2 / 4', '让 2 位同事试用自然语言提问找出上周遗留风险', '整理耗时对比与准确率录屏汇报',
+    '算成立', '止损线', 'PDF 扫描件解析偏慢', '记一句进展或卡点', '进展', '当初为什么', '开工指令', '还剩 3 天', '停掉', '成了',
+    '试满 7 天 · 该验收了', '再试几天', '本周在试']) {
+    assert.ok(out.includes(text), `在试缺少「${text}」`);
+  }
+  assert.match(out, /role="tablist"[^>]*aria-label="《桌面文件与会议纪要语义索引本地 MCP 工具》的三面"/);
   assert.doesNotMatch(out, /style="/);
   assert.equal(fx.state.follow.trials[0].notes[0].at > fx.state.follow.trials[0].notes[1].at, true, '日志最新的在前');
 });
 
+test('跟进·在试：翻到过往周看收尾的事，点日期 / 横条就是筛选', () => {
+  seed();
+  store.patch('follow', { week: '2026-11-09' });
+  const past = renderFollow('trials');
+  for (const text of ['11 月 9 日 – 15 日', '回到本周', '这一周做了 2 件 · 成 1 · 止 1', '团队周报自动拆解出跨部门卡点雷达', '全自动小红书图文批量起号脚本', '这一周收尾的事', '15 日收尾', '去「战绩」看复盘']) {
+    assert.ok(past.includes(text), `过往周缺少「${text}」`);
+  }
+  assert.match(past, /class="fl-bar[^"]*is-done[^"]*cont-r/, '跨到下周的已结算横条');
+  assert.ok(!past.includes('桌面文件与会议纪要语义索引本地 MCP 工具'), '那一周还没开始的事不出现');
+
+  store.patch('follow', { week: null, calFilter: { type: 'day', day: '2026-11-23' } });
+  const day = renderFollow('trials');
+  assert.ok(day.includes('那天在做的 · 1 件') && day.includes('看全部'));
+  assert.ok(day.includes('把长播客切成 AI 短视频') && !day.includes('id="leaf-trial-mcp-bridge"'));
+  assert.match(day, /class="fl-wk has-filter/);
+
+  store.patch('follow', { calFilter: { type: 'item', id: 'trial-mcp-bridge' } });
+  const item = renderFollow('trials');
+  assert.ok(item.includes('id="leaf-trial-mcp-bridge"') && !item.includes('id="leaf-trial-podcast"'));
+  assert.match(item, /class="fl-leaf[^"]*is-flash/);
+});
+
+test('跟进·在试：活页三面——当初为什么搬来今日卡的全部信息，开工指令可复制下载', () => {
+  const fx = seed();
+  const snap = fx.snapshots['trial:trial-mcp-bridge'];
+  store.patch('follow', { faces: { 'trial-mcp-bridge': 'why' }, snaps: { 'trial:trial-mcp-bridge': { loading: false, data: snap } } });
+  const why = renderFollow('trials');
+  for (const text of ['因为', snap.hook, '要投入', snap.suggest ? '它的建议' : '你拍的板', '你的版本', '发生了什么', '为什么是你', '反方意见', '更省的做法']) {
+    assert.ok(why.includes(text), `当初为什么缺少「${text}」`);
+  }
+  store.patch('follow', { faces: { 'trial-mcp-bridge': 'launch' } });
+  const launch = renderFollow('trials');
+  for (const text of ['一键复制指令', '下载', '.md', '分享长图', '## 分步动作']) assert.ok(launch.includes(text), `开工指令缺少「${text}」`);
+  assert.doesNotMatch(launch, /style="/);
+});
+
 test('跟进·在试：没有在试的事时用统一空状态说明原因', () => {
   seed();
-  store.setServerState({ ...server(), follow: { ...server().follow, trials: [] }, llm: { live: false } });
+  store.setServerState({ ...server(), follow: { ...server().follow, trials: [], history: [] }, llm: { live: false } });
   const out = renderFollow('trials');
   assert.match(out, /data-empty-kind="idle"/);
   assert.ok(out.includes('还没连上大模型') && out.includes('去配置模型'));
 });
 
-test('跟进·在等：筛选条、搜索框、种念头入口和三类来源', () => {
+test('跟进·在等：便签、筛选条、搜索框、种念头入口、当初为什么等', () => {
   seed();
   const out = renderFollow('waits');
-  for (const text of ['小念在盯', '我种下的', '随手丢的', '+ 种一个念头', '一个人做一款 3D 叙事独立游戏 Demo', '还在等：', '已备 3/5', '租房自带的杂牌智能家居']) {
+  for (const text of ['小念在盯', '我种下的', '随手丢的', '+ 种一个念头', '一个人做一款 3D 叙事独立游戏 Demo', '还差：', '已备 3/5', '租房自带的杂牌智能家居',
+    '当初为什么等', '你种下时写的', '改条件', '扫过']) {
     assert.ok(out.includes(text), `缺少「${text}」`);
   }
   assert.match(out, /type="search"[^>]*aria-label="搜念头或条件"/);
+  assert.doesNotMatch(out, /style="/);
   store.patch('follow', { waitQuery: '不存在的念头' });
   const empty = renderToString(html`<${FollowPage} />`);
   assert.match(empty, /data-empty-kind="filtered"/);
   assert.ok(empty.includes('没有搜到匹配的念头'));
 });
 
-test('跟进·战绩：汇总、卡册分页、过往记录与可捡回', () => {
+test('跟进·战绩：印谱、汇总、藏书票、勋章、过往记录与可捡回', () => {
   seed();
   const out = renderFollow('ledger');
-  for (const text of ['做成作品', '认真拍板', '我的卡册', '成就勋章', '作品卡册', '已点亮', '只看可捡回', '做成了', '停掉了', '放过了', '捡回来', '生成战绩长图', '第 1 页']) {
+  for (const text of ['印谱 · 最近五周', '做成作品', '认真拍板', '藏书票', 'EX LIBRIS', '下一件作品的位置', '团队周报自动拆解出跨部门卡点雷达',
+    '成就勋章 · 已点亮', '离点亮最近的', '看全部', '只看可捡回', '做成了', '停掉了', '放过了', '捡回来', '生成战绩长图']) {
     assert.ok(out.includes(text), `缺少「${text}」`);
   }
-  store.patch('follow', { albumTab: 'works' });
-  assert.ok(renderToString(html`<${FollowPage} />`).includes('团队周报自动拆解出跨部门卡点雷达'));
+  assert.match(out, /class="fl-mini-seal v-try"/, '印谱里有「试」');
+  const recs = followRecords.buildFollowRecords(server());
+  assert.ok(recs.some((r) => r.kind === 'win') && recs.some((r) => r.kind === 'stop'), '成了 / 停掉的记录按后端的 kind 归类');
+  assert.doesNotMatch(out, /style="/);
   store.patch('follow', { recordOnlyReopen: true });
   const only = renderToString(html`<${FollowPage} />`);
-  assert.ok(only.includes('基于浏览器插件的个人网页片段知识图谱') && !only.includes('全自动小红书图文批量起号脚本'));
+  assert.ok(only.includes('基于浏览器插件的个人网页片段知识图谱') && !only.includes('第 2 天发现平台限流特征明显'));
 });
 
 test('跟进·详情弹窗：清单、成立标准、时间线（最新一条可见）、原卡上下文收在详情里', () => {
@@ -455,26 +505,40 @@ const renderSignals = (tab) => {
   return renderToString(html`<${SignalsPage} />`);
 };
 
-test('信号·页头与漏斗：时间范围、信号源入口、四格数字用标签栏', () => {
+test('信号·报头与版面目录：时间范围、信号源入口、四格数字即页签、导语收进小标识', () => {
   seedSignals();
   const out = renderSignals('shifts');
-  for (const text of ['它替你刷的地方', '今天', '近 7 天', '信号源 ', '今天它刷了', '筛出的变化', '写成卡交给你', '预告']) assert.ok(out.includes(text), `缺少「${text}」`);
+  for (const text of ['THE DAILY SIFT', '每一条都能查', '今天', '近 7 天', '信号源 ', '今天它刷了', '筛出的变化', '写成卡交给你', '预告', '一句话读懂今天', '小念的导语', '金色是留下的']) {
+    assert.ok(out.includes(text), `缺少「${text}」`);
+  }
   assert.match(out, /role="tablist"[^>]*aria-label="信号筛选阶段"/);
   assert.match(out, /id="signals-tab-shifts"[^>]*aria-selected="true"/);
   assert.match(out, /role="tabpanel" id="signals-panel-shifts"/);
+  assert.match(out, /<svg class="sig-sieve"/, '第一格下面是筛子条');
+  assert.match(out, /aria-expanded="false" aria-controls="sig-brief-pop"/, '导语默认收起');
   assert.doesNotMatch(out, /style="/);
-  assert.doesNotMatch(out, /class="[^"]*\bmono\b/, '数字不再用等宽字体（VIS-03）');
 });
 
-test('信号·变化：分类筛选、整卡可点的标题按钮、状态与配方', () => {
-  seedSignals();
+test('信号·变化：头版、另外成卡的、五类杠杆带数量、未成卡写清理由', () => {
+  const fx = seedSignals();
   const out = renderSignals('shifts');
-  assert.ok(out.includes('按行动杠杆分类') && out.includes('AI 结合局域网探测，已可零接线逆向私有设备并重构控制界面'));
-  assert.ok(out.includes('已写进今日卡') && out.includes('条依据') && out.includes('用到的：'));
-  assert.match(out, /<button[^>]*class="sig-card-open"/);
-  store.patch('signals', { shiftFilter: '能力' });
-  store.patch('signals', { signalsData: { ...store.slices.signals.peek().signalsData, shifts: [] } });
+  const lead = fx.signals.shifts.find((x) => x.fate === 'card' && x.cardId);
+  assert.ok(out.includes('头版') && out.includes(lead.title), '头版是写成卡的那个变化');
+  assert.ok(out.includes('写成了你的第 1 张卡') && out.includes('配方 · '));
+  assert.ok(out.includes('按“行动的杠杆从哪来”分五栏'));
+  assert.match(out, /role="group" aria-label="按行动杠杆分类"/);
+  assert.match(out, /全部 <b>\d+<\/b>/);
+  assert.match(out, /<button[^>]*class="sig-open"/);
+  assert.match(out, /class="sig-kind sig-k-[^"]+ sig-tip" data-tip="/, '类别悬停出一句人话');
+  if (fx.signals.shifts.some((x) => x.fate !== 'card')) assert.ok(out.includes('未成卡'));
+
+  const kind = fx.signals.shifts.find((x) => x.kind)?.kind;
+  store.patch('signals', { shiftFilter: kind });
+  const filtered = renderToString(html`<${SignalsPage} />`);
+  assert.ok(filtered.includes(`${kind}版`) && !filtered.includes('头版'), '选了一类就不放头版');
+  store.patch('signals', { shiftFilter: '规则', signalsData: { ...store.slices.signals.peek().signalsData, shifts: fx.signals.shifts.filter((x) => x.kind !== '规则') } });
   assert.match(renderToString(html`<${SignalsPage} />`), /data-empty-kind="filtered"/);
+  store.patch('signals', { shiftFilter: 'all' });
 });
 
 test('信号·变化：没有数据时按原因给空状态与下一步', () => {
@@ -488,14 +552,23 @@ test('信号·变化：没有数据时按原因给空状态与下一步', () => 
   assert.ok(direct.includes('还没连上大模型'));
 });
 
-test('信号·原始条目：去向筛选带数量、搜索框、略过原因、捞回和加载更多', () => {
+test('信号·来稿登记簿：去向筛选带数量、搜索框、去向印与人话理由、捞回和加载更多', () => {
   const fx = seedSignals();
   const out = renderSignals('items');
-  for (const text of ['入了变化', '无关', '低分', '重复', '略过：', '归入变化：', '捞', '加载更多（已显示 ']) assert.ok(out.includes(text), `缺少「${text}」`);
+  for (const text of ['归进变化', '和你无关', '分量不够', '别处说过', '去向与理由', '捞回来', '加载更多（已显示 ']) assert.ok(out.includes(text), `缺少「${text}」`);
   assert.match(out, /type="search"[^>]*aria-label="搜标题或来源"/);
+  assert.match(out, /class="sig-fate is-(shift|offtopic|weak|dup) sig-tip"/);
+  assert.match(out, /class="sig-note-to/, '归进变化的条目直接点到那个变化');
   assert.ok(out.includes(fx.signals.items[0].title));
-  store.patch('signals', { openExcerpts: { [fx.signals.items[0].id]: true } });
-  assert.ok(renderToString(html`<${SignalsPage} />`).includes('收起摘要'));
+  const withSummary = fx.signals.items.find((x) => x.summary);
+  if (withSummary) {
+    store.patch('signals', { openExcerpts: { [withSummary.id]: true } });
+    assert.ok(renderToString(html`<${SignalsPage} />`).includes('aria-label="收起摘要"'));
+  }
+  const skipped = fx.signals.items.find((x) => x.fate !== 'shift');
+  store.patch('signals', { signalsData: { ...store.slices.signals.peek().signalsData, items: [{ ...skipped, rescued: true }] } });
+  const rescued = renderToString(html`<${SignalsPage} />`);
+  assert.ok(rescued.includes('已捞回 · 明早重筛') && rescued.includes('放回去'));
   store.patch('signals', { signalsData: { ...store.slices.signals.peek().signalsData, items: [], itemsTotal: 0 }, itemQuery: 'zzz' });
   const empty = renderToString(html`<${SignalsPage} />`);
   assert.match(empty, /data-empty-kind="filtered"/);
@@ -503,38 +576,50 @@ test('信号·原始条目：去向筛选带数量、搜索框、略过原因、
   assert.doesNotMatch(empty, /加载更多/);
 });
 
-test('信号·写成卡与预告：拍板状态、还缺什么', () => {
+test('信号·略过理由翻成人话、来源拆成出处与作者', () => {
+  assert.equal(humanReason('超过今日处理上限（220 条），暂未处理'), '今天排在第 220 条之后，没轮上细看');
+  assert.equal(humanReason('来源评分 30，低于 40'), '来源打分 30，没过 40 分线');
+  assert.equal(humanReason('今天没排进前 6'), '今天排在第 6 名之后，没轮上');
+  assert.equal(humanReason('偏运营技巧'), '偏运营技巧');
+  assert.deepEqual(itemOrigin({ source: 'x', from: 'X：某人 (@someone)', sourceName: 'X' }), { src: 'X', by: '@someone' });
+  assert.deepEqual(itemOrigin({ source: 'drop', from: '' }), { src: '你丢的', by: '', drop: true });
+  assert.deepEqual(splitShift('以前要整队人；现在一个人一晚'), ['要整队人', '一个人一晚']);
+  assert.deepEqual(splitShift('没有前后对照'), [null, '没有前后对照']);
+});
+
+test('信号·致你的信与下期预告：译、拍板印、还差什么、替我盯着', () => {
   seedSignals();
   const cards = renderSignals('cards');
-  assert.ok(cards.includes('译自变化：') && cards.includes('小念建议：'));
-  assert.ok(cards.includes('已拍：') || cards.includes('待拍板'));
+  assert.ok(cards.includes('封信') && cards.includes('译') && cards.includes('小念建议'));
+  assert.ok(/class="sig-seal is-md[^"]*"/.test(cards) || cards.includes('待你拍板'));
   const em = renderSignals('emerging');
-  assert.ok(em.includes('观察第 3 天') && em.includes('还差：') && em.includes('还缺证据'));
+  assert.ok(em.includes('下期预告') && em.includes('观察第 3 天') && em.includes('还差：') && em.includes('替我盯着'));
   store.patch('signals', { signalsData: { ...store.slices.signals.peek().signalsData, emerging: [], cards: [] } });
   assert.ok(renderToString(html`<${SignalsPage} />`).includes('暂时没有需要提前留意的弱苗头'));
   assert.ok(renderSignals('cards').includes('这段时间没有写出新卡'));
 });
 
-test('信号·详情弹窗：变化依据与配方、预告缺口、历史卡预览', () => {
+test('信号·详情侧页：以前 / 现在、配方、依据、底栏动作；预告缺口；历史卡预览', () => {
   const fx = seedSignals();
   const shift = fx.signals.shifts.find((x) => x.cardId) || fx.signals.shifts[0];
   store.patch('signals', { shiftDialogId: shift.id });
   let out = renderToString(html`<${SignalsPage} />`);
-  for (const text of ['什么变得可能了', '用到的东西', '原始依据（', '去看这张卡']) assert.ok(out.includes(text), `缺少「${text}」`);
-  assert.match(out, /<dialog[^>]*class="ui-dialog sig-detail-dialog"/);
+  for (const text of ['什么变得可能了', '别人怎么拼出来的', '原始依据', '写成了你的卡']) assert.ok(out.includes(text), `缺少「${text}」`);
+  assert.match(out, /<dialog[^>]*class="ui-dialog sig-sheet"/);
   const plain = fx.signals.shifts.find((x) => !x.cardId);
   if (plain) {
     store.patch('signals', { shiftDialogId: plain.id });
     out = renderToString(html`<${SignalsPage} />`);
-    assert.ok(out.includes('这条我想看，明天优先'));
+    assert.ok(out.includes('这条我想看，明天优先') || out.includes('明天先看它'));
   }
   store.patch('signals', { shiftDialogId: null, emergingDialogId: fx.signals.emerging[0].id });
   out = renderToString(html`<${SignalsPage} />`);
-  for (const text of ['还缺的关键拼图', '已攒到的零星线索', '替我盯着这个']) assert.ok(out.includes(text), `缺少「${text}」`);
+  for (const text of ['还缺的那块拼图', '攒到的线索', '替我盯着']) assert.ok(out.includes(text), `缺少「${text}」`);
   store.patch('signals', { emergingDialogId: null, cardPreviewId: fx.signals.cards[0].id });
   out = renderToString(html`<${SignalsPage} />`);
   assert.ok(out.includes('小念当时建议') && out.includes('你的拍板') && out.includes('去「跟进」看记录'));
   assert.doesNotMatch(out, /style="/);
+  store.patch('signals', { cardPreviewId: null });
 });
 
 /* ---------- 我 ---------- */
@@ -546,29 +631,61 @@ function seedMe() {
 }
 const renderMe = () => renderToString(html`<${MePage} />`);
 
-test('我·页面：确认条、点亮的维度在前、条件四行', () => {
+test('我·页面：关于你、人设卡、新认识卡组、七个方向与牌面', () => {
   seedMe();
   const out = renderMe();
-  for (const text of ['让它更懂你。', '小念有个新发现', '记下', '不用', '方向维度', '从反馈找新认识', '我的条件', '聊聊更新', '能投入的', '每周约 10 小时', '每月 ¥500 以内', '你有的', '不做的', '限制的', '痴迷独立游戏与 AI 叙事创作']) {
+  for (const text of ['关于你', '把握', '小念眼里的你', '一个想用 AI 亲手把念头做出来的产品人。', '原型派', '展开全部', '认识你的天数', '聊过的次数', '看过你的拍板',
+    '这周的新认识', '1 / ', '收起', '不想看这个', '从你的拍板里看出来的', '对，记下', '不太对', '跳过', '记下后',
+    '七个方向', '圈越满，小念越有把握', '痴迷独立游戏与 AI 叙事创作', '还没聊过。点一下，30 秒聊三句。',
+    '你的牌面', '聊聊更新', '能投入的', '小时 / 周', '¥500', '手里的牌', '不碰的', '现实限制']) {
     assert.ok(out.includes(text), `缺少「${text}」`);
   }
-  assert.ok(out.indexOf('痴迷独立游戏') < out.indexOf('me-group-divider'), '点亮的维度排在分隔线前');
-  assert.match(out, /<button[^>]*class="me-dim-row is-lit/);
+  assert.ok(out.indexOf('痴迷独立游戏') < out.indexOf('还没聊过。点一下'), '点亮的维度排在前面');
+  assert.match(out, /class="me-ref[^"]*" data-ref-index="0"/);
+  assert.match(out, /class="me-kcard pos-0 is-disc"/);
   assert.doesNotMatch(out, /style="/);
-  store.patch('me', { busySummarize: true });
-  assert.ok(renderMe().includes('归纳中…'));
 });
 
-test('我·条件为空时提示去补充，没有新发现时不出确认条', () => {
+test('我·人设卡：没让小念写过时按档案拼一段并提示重写；过时会提醒', () => {
   seedMe();
+  const me = server().me;
+  store.setServerState({ ...server(), me: { ...me, portrait: null } });
+  const fallback = renderMe();
+  assert.ok(fallback.includes('8 年产品底子，想用可运行原型推动组织内部 AI 产品创新。'), '用最重要的已聊维度当标题');
+  assert.ok(fallback.includes('按你的档案拼的') && fallback.includes('让小念写成一段话'));
+  assert.ok(fallback.includes('在「兴趣」上，痴迷独立游戏与 AI 叙事创作'));
+  store.setServerState({ ...server(), me: { ...me, portrait: { ...me.portrait, stale: true } } });
+  assert.ok(renderMe().includes('你的档案有了变化，这一段可能过时了。'));
+  store.setServerState({ ...server(), me: { ...me, portrait: null, dimensions: me.dimensions.map((d) => ({ ...d, lit: false })) } });
+  const blank = renderMe();
+  assert.ok(blank.includes('还是一张白纸。') && blank.includes('下面几张卡答完'));
+  assert.ok(blank.includes('还没聊过 · 职业') && blank.includes('我们先定个大概方向吧'), '一个都没聊过时卡组问 7 个方向');
+});
+
+test('我·新认识卡组：收起成一行、不看时人设卡上留提醒、条件为空时提示去补', () => {
+  seedMe();
+  store.patch('me', { deckMode: 'collapsed' });
+  const collapsed = renderMe();
+  assert.match(collapsed, /class="me-deck-peek"/);
+  assert.ok(collapsed.includes('对的话记下，不对就划掉'));
+  store.patch('me', { deckMode: 'hidden' });
+  const hidden = renderMe();
+  assert.doesNotMatch(hidden, /这周的新认识/);
+  assert.match(hidden, /class="me-newchip"/);
+  assert.ok(hidden.includes('2 条新认识'));
+  store.patch('me', { deckMode: 'open', deckEnd: 'done' });
+  assert.ok(renderMe().includes('这一轮认识完了'));
+  store.patch('me', { deckEnd: 'gone' });
+  assert.doesNotMatch(renderMe(), /me-deck-sec/);
+  store.patch('me', { deckEnd: null });
   store.setServerState({
     ...server(),
     me: { ...server().me, pendingDiscoveries: [], conditions: { invest: { hoursPerWeek: 0, budgetPerMonth: 0 }, have: [], wont: [], limits: [] } },
   });
-  const out = renderMe();
-  assert.ok(out.includes('还没填每周能投入多少时间') && out.includes('未填写 · 点此补充你手里的牌'));
-  assert.doesNotMatch(out, /me-confirm-bar/);
-  assert.match(out, /class="me-cond-val is-empty"/);
+  const empty = renderMe();
+  assert.ok(empty.includes('每周大概能挤出多少时间') && empty.includes('还没填。填了之后'));
+  assert.ok(empty.includes('还没写。写下不想碰的'));
+  assert.doesNotMatch(empty, /style="/);
 });
 
 test('我·维度详情弹窗：关于你、目标、动态（可撤回）与菜单', () => {
@@ -638,7 +755,7 @@ const decideAllCore = (v = 'try') => {
   store.setServerState({ ...server(), today: { ...server().today, cards } });
 };
 
-test('今日·卡组：紧凑页头、到期一行、圆点与「1 / N」、横向卡片带 ARIA 标签', () => {
+test('今日·卡组：紧凑页头、到期一行、页码进度、并排滑卡带 ARIA 标签', () => {
   seed();
   const out = renderToday();
   assert.match(out, /今天 <span class="today-accent">3<\/span> 件值得拍板/);
@@ -646,13 +763,15 @@ test('今日·卡组：紧凑页头、到期一行、圆点与「1 / N」、横�
   assert.ok(!out.includes('等的 1 件有动静'), '「等的事有动静了」只在卡片眉标上说');
   assert.ok(out.includes('你等了 28 天的事有动静了'));
   assert.match(out, /《[^》]+》试了 7 天，结果怎样？/);
-  assert.equal(out.split('class="deck-dot ').length - 1, 4);
-  assert.match(out, /aria-current="step"/);
-  assert.ok(out.includes('1 / 4'));
+  assert.equal(out.match(/class="deck-pi(?: [^"]*)?"/g).length, 4);
+  assert.match(out, /class="deck-pi is-current"[^>]*aria-current="step">01</);
+  assert.ok(out.includes('No.<b>01</b>') && out.includes('/ 04'));
   assert.equal(out.split('aria-roledescription="卡片"').length - 1, 4);
   assert.ok(out.includes('aria-label="第 1 / 4 张：趁角色一致性插件上线，周末试做 30 秒 3D 样片"'));
   assert.equal(out.split(' inert').length - 1, 3, '只有当前这张可交互');
   for (const text of ['试一下', '再等等', '不做', '先聊两句', '概览', '怎么做', '为什么', '要投入', '怎么算成', '它的建议']) assert.ok(out.includes(text), `缺少「${text}」`);
+  assert.match(out, /<em class="today-en" aria-hidden="true">COST<\/em>要投入/, '小标签是「英文小字 + 中文」');
+  assert.match(out, /class="today-verdict-btn is-suggested">试一下</, '建议的那个是主按钮');
   assert.match(out, /disabled aria-label="上一张"/);
   assert.ok(!out.includes('做一支 90 秒《山海经》异兽竖屏短片'), '核心卡没拍完前不放出野卡');
   assert.doesNotMatch(out, /style="/);
@@ -663,7 +782,7 @@ test('今日·翻面「怎么做」「为什么」，改稿高亮', () => {
   const id = 'card-awaken-3d';
   todayActions.toggleSection(id, 'how');
   let out = renderToday();
-  for (const text of ['你可以这样做', '步骤', '✓ 算成立', '✕ 止损线', '更省的做法', '原作者是怎么做的', '投入与花费：']) assert.ok(out.includes(text), `缺少「${text}」`);
+  for (const text of ['你可以这样做', '步骤', '算成立', '止损线', '更省的做法', '原作者是怎么做的', '投入与花费：']) assert.ok(out.includes(text), `缺少「${text}」`);
   assert.match(out, /aria-selected="true"[^>]*>\s*怎么做/);
   todayActions.toggleSection(id, 'why');
   out = renderToday();
@@ -684,10 +803,11 @@ test('今日·拍板后：印章、理由、改主意；核心卡拍完放出野
   assert.deepEqual(deck.slides.map((s) => s.type), ['card', 'card', 'card', 'card', 'card', 'closing']);
   const out = renderToday();
   assert.match(out, /class="stamp stamp-in" role="img" aria-label="已拍板：再等等"/);
-  for (const text of ['已拍板：再等等', '好，继续替你盯着，有新动静再叫你。', '留一句理由（可以跳过）', '证据还不够', '改主意', '今天的 4 件事拍完了。', '三张拍完了。还有一张野的', '不看了', '做一支 90 秒《山海经》异兽竖屏短片', '今日拍板完成', '去看跟进 →', '前几天没拍的（1 件）', '用本地 Whisper + Claude']) {
+  for (const text of ['已拍板：再等等', '好，继续替你盯着，有新动静再叫你。', '留一句理由（可以跳过）', '证据还不够', '改主意', '今天的 4 件事拍完了。', '三张拍完了。还有一张野的', '不看了', '做一支 90 秒《山海经》异兽竖屏短片', '收尾', '去看跟进 →', '前几天没拍的（1 件）', '用本地 Whisper + Claude']) {
     assert.ok(out.includes(text), `缺少「${text}」`);
   }
   assert.ok(out.includes('aria-label="第 6 / 6 张：收尾页"'));
+  assert.match(out, /class="today-mini-seal v-wait"[^>]*>等</, '收尾页逐件回顾今天怎么拍的');
   assert.doesNotMatch(out, /style="/);
 });
 
@@ -719,10 +839,19 @@ test('今日·没有卡时按原因给页头与下一步：扫描中 / 跑失败
   assert.equal(head(empty).lead, '今天替你看了 120 条，没有够格打扰你的事。');
 
   store.setServerState({ ...empty, llm: { live: false }, run: { stage: 'failed', error: '超时' } });
-  const out = renderToday();
+  let out = renderToday();
   for (const text of ['上次运行未完成：超时', '重试一次', '还没有启用的模型连接', '配置模型', '去配置模型', '去信号页看看']) assert.ok(out.includes(text), `缺少「${text}」`);
   assert.ok(!out.includes('立即扫描今天'), '跑失败时只给「重试一次」');
   assert.ok(!out.includes('deck-track'));
+
+  // 扫描中、还没有卡：整块换成扫描进度纸（三步 + 已看条数 + 信源清单），不再叠横幅和空卡
+  store.setServerState({ ...empty, run: { stage: 'sifting', scanned: 120, startedAt: '2026-11-27T00:00:00Z' } });
+  out = renderToday();
+  for (const text of ['正在替你翻今天的信源…', '抓取', '筛选', '写卡', '条信号已经过眼', '刷新状态', '先去看原始信号 →']) assert.ok(out.includes(text), `缺少「${text}」`);
+  assert.match(out, /class="scan-step is-on" aria-current="step"><span class="scan-step-dot">2</);
+  assert.ok(!out.includes('小念正在扫描并整理今天的信号'), '扫描态不再叠横幅');
+  assert.ok(!out.includes('立即扫描今天'), '扫描态不再叠空卡');
+  assert.doesNotMatch(out, /style="/);
 });
 
 test('今日·「先聊两句」对话栏：预览、快捷切口、消息与定稿；没连模型时锁住输入', () => {
@@ -738,7 +867,7 @@ test('今日·「先聊两句」对话栏：预览、快捷切口、消息与定
   assert.match(out, /class="chat-preview-v diff-mark"/);
   assert.match(out, /type="submit" aria-label="发送"/);
   assert.doesNotMatch(out, /style="/);
-  assert.match(renderToday(), /class="btn ghost today-refine-btn is-active"/, '卡片上的「先聊两句」显示为开着');
+  assert.match(renderToday(), /class="today-refine-btn is-active"/, '卡片上的「先聊两句」显示为开着');
 
   store.setServerState({ ...server(), llm: { live: false } });
   out = renderToString(html`<${RefinePane} />`);
@@ -850,7 +979,7 @@ test('无账号模式：默认今日/跟进/我清晰展示示例，点击弹示
   assert.doesNotMatch(followOut, /style="/);
 
   const meOut = renderToString(html`<${MePage} />`);
-  for (const text of ['guest-preview-guard', '方向维度', '我的条件', '聊聊更新']) assert.ok(meOut.includes(text), `未登录我缺少「${text}」`);
+  for (const text of ['guest-preview-guard', '关于你', '小念眼里的你', '七个方向', '你的牌面']) assert.ok(meOut.includes(text), `未登录我缺少「${text}」`);
   assert.doesNotMatch(meOut, /style="/);
 
   store.patch('session', {
@@ -873,8 +1002,9 @@ test('无账号模式：默认今日/跟进/我清晰展示示例，点击弹示
 
   store.patch('signals', { signalTab: 'shifts', signalsData: { ...store.slices.signals.peek().signalsData, shifts: fx.signals.shifts } });
   let sigOut = renderToString(html`<${SignalsPage} />`);
-  for (const text of ['公共信号源', '今天它刷了', '筛出的变化', '查看配方 ›']) assert.ok(sigOut.includes(text), `未登录信号缺少「${text}」`);
-  assert.match(sigOut, /sig-funnel-num">─|sig-funnel-num">—/);
+  for (const text of ['公共信号源', '今天它刷了', '筛出的变化', '配方 · ', '登录后可见']) assert.ok(sigOut.includes(text), `未登录信号缺少「${text}」`);
+  assert.match(sigOut, /sig-toc-n">—/);
+  assert.doesNotMatch(sigOut, /未成卡/, '未登录不提「没写成你的卡」');
 
   store.patch('signals', { signalTab: 'cards' });
   sigOut = renderToString(html`<${SignalsPage} />`);
@@ -882,7 +1012,7 @@ test('无账号模式：默认今日/跟进/我清晰展示示例，点击弹示
 
   store.patch('signals', { signalTab: 'emerging' });
   sigOut = renderToString(html`<${SignalsPage} />`);
-  assert.ok(sigOut.includes('登录后查看早期预告'));
+  assert.ok(sigOut.includes('登录后查看下期预告'));
 
   store.patch('settings', { open: true, tab: 'appearance' });
   let setOut = renderToString(html`<${SettingsDialog} />`);

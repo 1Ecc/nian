@@ -14,7 +14,8 @@ const report = (err) => toast(err.message);
 
 function queryKey() {
   const s = cur();
-  return [authed() ? 'u' : 'g', s.signalTab, s.funnelRange, s.shiftFilter, s.fateFilter, s.itemQuery].join('|');
+  // 五类筛选在本地做（要显示每类的数量），不进请求键。
+  return [authed() ? 'u' : 'g', s.signalTab, s.funnelRange, s.fateFilter, s.itemQuery].join('|');
 }
 
 function itemParams(offset) {
@@ -34,7 +35,7 @@ function itemParams(offset) {
 export async function ensureSignalsLoaded(force = false) {
   const key = queryKey();
   if (!force && cur().signalsData.key === key) return;
-  const { signalTab: tab, funnelRange, shiftFilter } = cur();
+  const { signalTab: tab, funnelRange } = cur();
   const range = funnelRange || 'today';
   const fresh = () => cur().signalsData.key === key;
   const isAuthed = authed();
@@ -50,7 +51,7 @@ export async function ensureSignalsLoaded(force = false) {
         : await client.getPublicSignalItems(itemParams(0));
       if (fresh()) setData({ items: res.items || [], itemsTotal: Number(res.total || (res.items || []).length) });
     } else if (tab === 'shifts') {
-      const params = { range, ...(isAuthed ? { stage: 'formed' } : {}), ...(shiftFilter && shiftFilter !== 'all' ? { kind: shiftFilter } : {}) };
+      const params = { range, ...(isAuthed ? { stage: 'formed' } : {}) };
       const res = isAuthed
         ? await client.getSignalShifts(params)
         : await client.getPublicSignalShifts(params);
@@ -99,7 +100,7 @@ export async function loadMoreItems() {
 
 export function setSignalTab(tab) { set({ signalTab: tab }); return ensureSignalsLoaded(); }
 export function setFunnelRange(range) { set({ funnelRange: range }); return ensureSignalsLoaded(); }
-export function setShiftFilter(kind) { set({ shiftFilter: kind }); return ensureSignalsLoaded(); }
+export function setShiftFilter(kind) { set({ shiftFilter: kind }); }
 export function setFateFilter(fate) { set({ fateFilter: fate }); return ensureSignalsLoaded(); }
 export function setItemQuery(query) { set({ itemQuery: query }); return ensureSignalsLoaded(); }
 
@@ -178,7 +179,7 @@ export async function prioritizeShift(id) {
       });
     }
     applyServerState(res);
-    toast(res.shift?.prioritized ? '已记下：明天自动筛选优先评估这条' : '已取消明日优先标记');
+    toast(res.shift?.prioritized ? '记下了：明天写卡时先看这条' : '取消了明天优先');
   } catch (err) { report(err); }
 }
 
@@ -192,7 +193,7 @@ export async function promoteEmerging(id) {
     applyServerState(res);
     const sd = cur().signalsData;
     setData({ emerging: sd.emerging.map((x) => (x.id === id ? { ...x, sentToWaitId: res.wait?.id || 'wait' } : x)) });
-    toast('已放进「跟进 → 在等」，条件齐备叫醒你');
+    toast('放进「跟进 · 在等」了：证据一补齐就叫你');
   } catch (err) { report(err); }
 }
 
@@ -205,8 +206,9 @@ export async function rescueItem(id) {
   try {
     const next = await client.rescueSignalItem(id, true);
     const rescued = !item?.rescued;
+    // 捞回只改这一条的标记，去向不变：页面上仍能看到当初为什么略过。
     setData({ items: cur().signalsData.items.map((x) => (x.id === id ? { ...x, rescued } : x)) });
     applyServerState(next);
-    toast(rescued ? '已捞回，下次自动筛选优先看' : '已取消捞回');
+    toast(rescued ? '捞回来了：明早重新筛它，也会少错判这类' : '放回去了');
   } catch (err) { report(err); }
 }

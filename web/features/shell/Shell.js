@@ -17,7 +17,7 @@ import {
 const PAGES = { today: TodayPage, follow: FollowPage, signals: SignalsPage, me: MePage };
 /** 个别页面舞台要收窄或换底色。 */
 const STAGE_CLASS = { signals: 'sig-stage', me: 'me-stage' };
-const SHELL_CLASS = { signals: 'is-sig-route', me: 'is-me-route' };
+const SHELL_CLASS = { signals: 'is-sig-route', me: 'is-me-route', follow: 'is-follow-route' };
 
 const NAV_ICONS = {
   today: '<rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/>',

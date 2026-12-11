@@ -199,6 +199,7 @@ export const client = {
   sendMeDialog: (payload) => api('POST', '/api/me/dialog', payload),
   commitMeDialog: (payload) => api('POST', '/api/me/dialog/commit', payload),
   summarizeDiscoveries: () => api('POST', '/api/me/discoveries/summarize', {}),
+  writePortrait: () => api('POST', '/api/me/portrait', {}),
   resolveDiscovery: (id, action) => api('POST', `/api/me/discoveries/${enc(id)}/${enc(action)}`, {}),
 
   getSettings: () => api('GET', '/api/settings'),

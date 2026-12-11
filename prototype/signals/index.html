@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>信号页 · 三版效果图</title>
+<style>
+* { box-sizing: border-box; margin: 0; }
+body { font-family: -apple-system, "PingFang SC", sans-serif; background: #EDEBE6; color: #18171A; padding: 40px 32px 80px; -webkit-font-smoothing: antialiased; }
+h1 { font-family: "Songti SC", serif; font-size: 30px; }
+.sub { margin-top: 8px; color: #6E6C66; font-size: 14px; line-height: 1.75; max-width: 900px; }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 30px; }
+.item { display: grid; gap: 12px; align-content: start; }
+.frame { position: relative; display: block; aspect-ratio: 1280 / 900; border-radius: 16px; overflow: hidden; background: #F6F4EF; box-shadow: 0 20px 50px -30px rgba(0, 0, 0, .4); transition: transform .3s cubic-bezier(.22, 1, .36, 1); }
+.frame:hover { transform: translateY(-4px); }
+.frame iframe { position: absolute; left: 0; top: 0; width: 1280px; height: 900px; border: 0; transform-origin: 0 0; pointer-events: none; }
+.item h2 { font-size: 17px; display: flex; gap: 10px; align-items: baseline; }
+.item h2 b { font-family: "SF Mono", monospace; color: #B8862D; }
+.item h2 small { font-size: 12.5px; font-weight: 400; color: #8A877E; }
+.item p { font-size: 13.5px; color: #55534D; line-height: 1.75; }
+.item ul { padding-left: 18px; font-size: 13px; color: #55534D; line-height: 1.75; }
+.item li b { color: #18171A; font-weight: 600; }
+.links { display: flex; gap: 14px; font-size: 13px; }
+.links a { color: #18171A; }
+.common { margin-top: 36px; max-width: 980px; padding: 20px 24px; border-radius: 16px; background: #F6F4EF; font-size: 13.5px; line-height: 1.85; color: #4B4A45; }
+.common h3 { font-family: "Songti SC", serif; font-size: 17px; color: #18171A; margin-bottom: 6px; }
+.common ul { padding-left: 18px; }
+@media (max-width: 1100px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>信号页 · 三版效果图</h1>
+<p class="sub">三版都接着今日、跟进定下的纸墨活页：宋体标题、「英文小字 + 中文」标签、朱印。数据是你账号 12-10 那一天的真实结果——刷了 332 条，归进变化 56 条，合成 25 个变化，写成 4 张卡，另有 6 条预告；配方大多只有工具名，这里补齐了分工、投入和成本，Product Hunt 的抓取异常也是为了看效果加的。每版都能真点：切今天 / 近 7 天、按五类筛、打开变化看配方和原文、捞回来、明天优先、替我盯着、去今日。右下角黑条随时切换 A / B / C。</p>
+<div class="grid">
+  <div class="item">
+    <a class="frame" href="a.html"><iframe src="a.html" title="A" loading="lazy"></iframe></a>
+    <h2><b>A</b>晨报<small>读起来最舒服</small></h2>
+    <p>把信号页做成一份每天 06:00 出的报纸。<b>已选定，第二版</b>：导语收进版面目录右上角的「一句话读懂今天」，悬停 / 点一下才出现；来稿登记簿改成「来稿 | 去向与理由」两栏，右栏像编辑写在页边的批注。</p>
+    <ul>
+      <li><b>版面目录</b>就是 4 格页签，第一格带一条“筛子条”，金色是留下的那 56 条</li>
+      <li><b>头版</b>放今天写成你第 1 张卡的变化，以前 / 现在左右对开；其余按五类分版，三栏排</li>
+      <li><b>来稿登记簿</b>：左边是来源和标题，右边是去向章 + 一句理由；归进变化的直接链到那个变化，「捞回来」悬停才出现，捞回后显示原判</li>
+      <li><b>致你的信</b>：左边剪报（世界的变化）→「译」→ 右边你的版本 + 印章</li>
+      <li>详情从右侧滑出，像翻到一篇长文</li>
+    </ul>
+    <div class="links"><a href="a.html">打开</a><a href="a-v1.html">第一版（对照）</a></div>
+  </div>
+  <div class="item">
+    <a class="frame" href="b.html"><iframe src="b.html" title="B" loading="lazy"></iframe></a>
+    <h2><b>B</b>筛网<small>最透明、最好核查</small></h2>
+    <p>页首就是一张会流动的筛选图：332 条从左边进来，一路分成略过的灰流和留下的金流，金流再放大成五类变化，最后汇成 4 张红色的卡。</p>
+    <ul>
+      <li><b>点图上任何一段</b>（一个去向、一类杠杆、卡、池、预告），下面的清单就换成那一段</li>
+      <li><b>悬停清单里的一行</b>，图上会描出它走过的路：从哪进来、归进哪类、最后成没成卡</li>
+      <li>切「近 7 天」时，带子的粗细会补间变化</li>
+      <li>变化在清单里原地展开，配方、依据、动作都在行内，不弹窗</li>
+      <li>手机上流向图换成三条阶梯色条，照样能点</li>
+    </ul>
+    <div class="links"><a href="b.html">打开</a></div>
+  </div>
+  <div class="item">
+    <a class="frame" href="c.html"><iframe src="c.html" title="C" loading="lazy"></iframe></a>
+    <h2><b>C</b>星图<small>最有记忆点</small></h2>
+    <p>一张以“你”为圆心的雷达图。五类杠杆是五个扇区；写成你的卡的落在内圈（红点），其余变化在中圈，依据越多越靠里；预告在虚线圈上一闪一闪；最外一圈星尘是刷过的每一条。</p>
+    <ul>
+      <li><b>雷达指针</b>慢慢扫，扫过的点会亮一下</li>
+      <li>点扇区 = 按类筛，悬停扇区看这类是什么意思</li>
+      <li>右侧是清单 / 详情面板，点图上一个点直接在面板里看配方和依据</li>
+      <li>清单和图上的点互相点亮</li>
+      <li>手机上图在上、清单在下，详情从底部上拉</li>
+    </ul>
+    <div class="links"><a href="c.html">打开</a></div>
+  </div>
+</div>
+<div class="common">
+  <h3>三版都做到的</h3>
+  <ul>
+    <li>PRD 的 4 格漏斗（刷了 / 筛出的变化 / 写成卡交给你 / 预告）、今天 / 近 7 天、信号源健康入口都在，默认停在「筛出的变化」。</li>
+    <li>五类杠杆不再用彩色胶囊：每类一个小几何符号 + 一个墨色系色相（作品 赭 · 能力 黛蓝 · 工具 松绿 · 渠道 紫檀 · 规则 朱褐），悬停有一句人话。</li>
+    <li>去向改成小方印：入 归进变化 · 略 和你无关 · 浅 分量不够 · 重 别处说过。理由改成人话，比如“超出当天处理上限（220 条）”写成“今天排在第 220 条之后，没轮上细看”。</li>
+    <li>没成卡的变化都写了为什么；没人公开配方的，直说“还没人公开拼法”，不硬编。</li>
+    <li>变化详情三段：什么变得可能了（以前 → 现在）/ 别人怎么拼出来的 / 原始依据，底部是「去今日看这张卡」或「这条我想看，明天优先」。</li>
+  </ul>
+</div>
+<script>
+  const fit = () => document.querySelectorAll('.frame').forEach((f) => { f.querySelector('iframe').style.transform = `scale(${f.clientWidth / 1280})`; });
+  addEventListener('resize', fit); fit();
+</script>
+</body>
+</html>

@@ -25,6 +25,7 @@ import { signalRange, listItems, listShifts, listCards, getShift, prioritize, re
 import { dimension, ensureMe, getMe, storeDimension, storeConditions, updateMe, revokeEvent, resetDimension } from './me.js';
 import { dialog, commitDialog } from './me-dialog.js';
 import { resolveDiscovery, summarize } from './discoveries.js';
+import { writePortrait } from './me-portrait.js';
 import { clip, dayOf, isPublicHttpUrl, nowIso } from './util.js';
 
 const DRAFT_PROMPT = fs.readFileSync(new URL('./pipeline/prompts/profile-draft.md', import.meta.url), 'utf8');
@@ -144,6 +145,7 @@ function userApi({ db, config, llm, ctx, now, user, ip }) {
     }],
     ['POST', /^\/api\/me\/dialog$/, async (_m, b) => ({ session: await dialog(meContext(), b), me: getMe(db, config) })],
     ['POST', /^\/api\/me\/dialog\/commit$/, (_m, b) => meResult({ session: commitDialog(meContext(), b) })],
+    ['POST', /^\/api\/me\/portrait$/, async () => meResult({ portrait: await writePortrait(meContext()) })],
     ['POST', /^\/api\/(?:me\/discoveries|learn)\/summarize$/, async () => meResult({ proposals: await summarize(meContext()) })],
     ['POST', /^\/api\/(?:me\/discoveries|learn)\/([\w-]+)\/(confirm|dismiss)$/, ([id, action]) => {
       resolveDiscovery(meContext(), id, action);

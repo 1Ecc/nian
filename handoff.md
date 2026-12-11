@@ -25,7 +25,7 @@
 | --- | --- |
 | 本机 | launchd 服务 `com.nian.server`。`main` 上 `npm test` 240/240 通过，`npm run check:docs` 通过 |
 | 本机模型 | `deepseek-flash`（OpenAI 兼容适配器）。12-08 全天约 4.2 万输入、2.2 万输出 token |
-| VPS | RackNerd 洛杉矶，`<预发服务器 IP>`，Ubuntu 24.04。`/opt/nian-preview` 下 Docker Compose 项目 `nian-preview`，Caddy 反代 `127.0.0.1:4180` 并压缩接口 JSON。镜像 `nian-preview-nian:7a6db7a`，回滚镜像 `:before-perf-cost`，旧发行目录 `/opt/nian-preview-prev-20261208-2324`。定时器已开。运维账号 `nianops` 另有本 Mac 的部署密钥 `~/.ssh/nian_deploy_macmini` |
+| VPS | RackNerd 洛杉矶，`<预发服务器 IP>`，Ubuntu 24.04。`/opt/nian-preview` 下 Docker Compose 项目 `nian-preview`，Caddy 反代 `127.0.0.1:4180` 并压缩接口 JSON。镜像 `nian-preview-nian:1a10114`（2026-12-11，PR #3 纸墨改版），回滚镜像 `:before-paper-redesign`，旧发行目录 `/opt/nian-preview-prev-20261211-0758`。定时器已开。运维账号 `nianops` 另有本 Mac 的部署密钥 `~/.ssh/nian_deploy_macmini` |
 | 数据 | 服务器数据卷 `nian-preview_nian_data` 与凭据卷 `nian-preview_nian_secrets`，与本地 `data/nian.db`、`.secrets/` 独立 |
 | 账号 | 公网预发开放自助注册，须通过 ALTCHA 校验；管理员授权按 [ADR-0008](docs/spec/ADR/0008-explicit-site-admin-provisioning.md) |
 

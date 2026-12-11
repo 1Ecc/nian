@@ -1,6 +1,6 @@
 // 「我」页的动作：读写 slices.me，调用后端；会改 /api/state 的动作随后吃下新的整份 state。
 import { client } from '../../core/api.js';
-import { applyServerState, patch, setServerState, slices } from '../../core/store.js';
+import { applyServerState, DECK_MODE_KEY, patch, setServerState, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
 
 const cur = () => slices.me.peek();
@@ -39,6 +39,7 @@ export function closeMeChat() {
 export function closeMeOverlays() {
   closeMeDialogs();
   closeMeChat();
+  if (cur().refOpen) set({ refOpen: null });
 }
 
 async function openChat(session, request) {
@@ -109,14 +110,73 @@ export async function summarizeDiscoveries() {
     const res = await client.summarizeDiscoveries();
     sync(res);
     if (!res.proposals?.length) toast('最近还没有足够多的新反馈可以归纳');
+    else {
+      set({ deckEnd: null, deckHandled: [] });
+      toast(`找到 ${res.proposals.length} 条新认识${cur().deckMode === 'hidden' ? '，在「关于你」右上角' : ''}`);
+    }
   } catch (err) { report(err); } finally { set({ busySummarize: false }); }
 }
 
+/** 返回是否成功；记下的那条会在人设卡上显示「刚写进」。 */
 export async function resolveDiscovery(id, action) {
+  const p = (slices.server.peek().me?.pendingDiscoveries || []).find((x) => x.id === id);
   try {
     sync(await client.resolveDiscovery(id, action));
-    toast(action === 'confirm' ? '已记入你的个人边界/维度' : '好，这条先不记');
-  } catch (err) { report(err); }
+    if (action === 'confirm' && p) flashFresh(p.addText || p.appendAbout || p.text);
+    return true;
+  } catch (err) { report(err); return false; }
+}
+
+/* ---------- 这周的新认识（卡组） ---------- */
+
+let freshTimer;
+function flashFresh(text) {
+  clearTimeout(freshTimer);
+  set({ fresh: text });
+  freshTimer = setTimeout(() => set({ fresh: null }), 6000);
+}
+
+function rememberDeckMode(mode) {
+  try {
+    if (mode === 'hidden') globalThis.localStorage?.setItem(DECK_MODE_KEY, 'hidden');
+    else globalThis.localStorage?.removeItem(DECK_MODE_KEY);
+  } catch { /* 本机存不了就只在这次生效 */ }
+}
+
+/** open / collapsed / hidden。hidden 记在本机，下次打开也不展开。 */
+export function setDeckMode(mode) {
+  rememberDeckMode(mode);
+  set({ deckMode: mode, deckEnd: null });
+}
+
+/** 一张卡处理完（记下、不对、跳过、答了）。剩下的卡没了就收尾：先一行字，几秒后整块收走。 */
+export function markHandled(cardId, remainingAfter) {
+  const handled = [...cur().deckHandled, cardId];
+  set({ deckHandled: handled });
+  if (remainingAfter > 0) return;
+  set({ deckEnd: 'done' });
+  setTimeout(() => { if (cur().deckEnd === 'done') set({ deckEnd: 'gone' }); }, 3200);
+}
+
+/** 卡组里答一个没聊过的方向：直接带着这句话开聊。 */
+export async function answerAsk(dimId, text) {
+  await startDimChat(dimId);
+  if (cur().meChat?.dimId === dimId) await sendChatMessage(text);
+}
+
+/* ---------- 人设卡 ---------- */
+
+export const togglePortrait = () => set({ portraitOpen: !cur().portraitOpen, refOpen: null });
+export const openRef = (index) => set({ refOpen: cur().refOpen?.index === index ? null : { index } });
+export const closeRef = () => { if (cur().refOpen) set({ refOpen: null }); };
+
+export async function writePortrait() {
+  if (cur().busyPortrait) return;
+  set({ busyPortrait: true, refOpen: null });
+  try {
+    sync(await client.writePortrait());
+    toast('小念重写了「关于你」');
+  } catch (err) { report(err); } finally { set({ busyPortrait: false }); }
 }
 
 /* ---------- 维度 ---------- */
@@ -149,6 +209,22 @@ export async function revokeTimeline(dimId, eventId) {
 /* ---------- 条件 ---------- */
 
 const listOf = (key) => [...(slices.server.peek().me?.conditions?.[key] || [])];
+
+/** 牌面上直接加减小时或预算：先改页面，停手 600ms 后再存。 */
+let investTimer;
+export function nudgeInvest(field, delta) {
+  const server = slices.server.peek();
+  const cond = server.me?.conditions;
+  if (!cond) return;
+  const limits = { hoursPerWeek: [1, 80], budgetPerMonth: [0, 100000] }[field];
+  const value = Math.min(limits[1], Math.max(limits[0], (Number(cond.invest?.[field]) || 0) + delta));
+  setServerState({ ...server, me: { ...server.me, conditions: { ...cond, invest: { ...cond.invest, [field]: value } } } });
+  clearTimeout(investTimer);
+  investTimer = setTimeout(async () => {
+    const invest = slices.server.peek().me?.conditions?.invest || {};
+    try { sync(await client.putConditions({ invest: { hoursPerWeek: invest.hoursPerWeek, budgetPerMonth: invest.budgetPerMonth } })); } catch (err) { report(err); }
+  }, 600);
+}
 
 export async function saveInvest(hoursPerWeek, budgetPerMonth) {
   try {

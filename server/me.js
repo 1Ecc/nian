@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { feedback } from './feedback.js';
 import { UserError } from './follow.js';
@@ -40,8 +40,32 @@ export function getMe(db, config) {
   ensureMe(db, config);
   const dimensions = db.all('SELECT * FROM me_dimensions WHERE user_id = $user ORDER BY lit DESC, CASE WHEN lit=1 THEN updated_at END DESC,rowid');
   const events = Map.groupBy(db.all('SELECT * FROM me_dimension_events WHERE user_id = $user AND revoked=0 ORDER BY created_at DESC,rowid DESC'), e => e.dim_id);
-  return { dimensions: dimensions.map(row => dimensionView(row, events.get(row.id) ?? [])), conditions: db.kvGet('me_conditions'),
+  const view = { dimensions: dimensions.map(row => dimensionView(row, events.get(row.id) ?? [])), conditions: db.kvGet('me_conditions'),
     pendingDiscoveries: db.all("SELECT * FROM learned_proposals WHERE user_id = $user AND status='pending' ORDER BY created_at DESC,rowid").map(proposalView) };
+  return { ...view, portrait: portraitView(db.kvGet('me_portrait'), portraitBasis(view)), stats: meStats(db) };
+}
+
+/** 画像依据的指纹：点亮维度的三块内容 + 条件。变了就说明小念写的那段话过时了。 */
+export function portraitBasis({ dimensions, conditions }) {
+  const lit = dimensions.filter(d => d.lit).map(({ id, summary, about, goals }) => ({ id, summary, about, goals }));
+  return createHash('sha256').update(JSON.stringify({ lit, conditions })).digest('hex').slice(0, 16);
+}
+
+function portraitView(saved, basis) {
+  if (!saved) return null;
+  const { headline, tags, lines, writtenAt } = saved;
+  return { headline, tags, lines, writtenAt, stale: saved.basis !== basis };
+}
+
+/** 「关于你」卡底部的几个数：认识多久、聊过几次、看过几次拍板。 */
+function meStats(db) {
+  const since = db.get(`SELECT MIN(t) AS t FROM (
+    SELECT MIN(created_at) AS t FROM me_dimension_events WHERE user_id = $user
+    UNION ALL SELECT MIN(decided_at) FROM decisions WHERE user_id = $user
+    UNION ALL SELECT created_at FROM users WHERE id = $user)`)?.t ?? null;
+  const talks = db.get("SELECT COUNT(*) AS n FROM me_dimension_events WHERE user_id = $user AND kind='dialog'").n;
+  const decisions = db.get('SELECT COUNT(*) AS n FROM decisions WHERE user_id = $user').n;
+  return { since, talks, decisions };
 }
 
 export function storeDimension(db, id, draft, { day, kind, title, detail = '', addedAbout = '', addedGoal = '', addedSummary = '' }) {

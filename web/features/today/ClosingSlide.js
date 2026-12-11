@@ -1,9 +1,9 @@
 import { COPY } from '../../copy.js';
 import { cardDecision } from '../../core/cards.js';
-import { html } from '../../core/html.js';
+import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
-import { decideBacklog } from './actions.js';
+import { decideBacklog, goToSlide } from './actions.js';
 import { elapsedText } from './model.js';
 
 function BacklogRow({ item }) {
@@ -26,18 +26,33 @@ function BacklogRow({ item }) {
   `;
 }
 
-/** 卡组最后一页：今天拍完了，附上前几天没拍的。 */
-export function ClosingSlide({ coreCount }) {
+/** 卡组最后一页：今天拍完了，一行一件回顾今天怎么拍的（点一下回到那张），再附上前几天没拍的。 */
+export function ClosingSlide({ deck }) {
   const server = slices.server.value;
   const backlog = server.today?.backlogCards || server.backlog || [];
   const pending = backlog.filter((b) => !cardDecision(b)).length;
+  const rows = deck.slides.map((s, i) => ({ s, i })).filter(({ s }) => s.type === 'card');
   return html`
     <article class="today-card today-closing-card">
-      <div class="today-card-meta">今日拍板完成</div>
-      <h2 class="today-card-title">${COPY.closingBanner(coreCount, elapsedText(server) || '片刻')}</h2>
-      <p class="today-card-hook">所有决定已同步进「跟进」，点上方圆点可以随时回去改主意。</p>
+      <p class="today-closing-k"><em class="today-en" aria-hidden="true">THAT'S ALL</em>收尾</p>
+      <h2 class="today-card-title">${COPY.closingBanner(deck.coreCards.length, elapsedText(server) || '片刻')}</h2>
+      <p class="today-closing-sub">所有决定已同步进「跟进」。点一件回去看看，还能改主意。</p>
+      <ul class="today-summary">
+        ${rows.map(({ s, i }) => {
+          const dec = cardDecision(s.card);
+          return html`
+            <li key=${s.card.id}>
+              <button type="button" onClick=${() => goToSlide(i)}>
+                <span class=${cx('today-mini-seal', dec && `v-${dec}`)} aria-hidden="true">${dec ? COPY.decisionMark[dec] : String(i + 1).padStart(2, '0')}</span>
+                <span class="today-summary-t">${s.card.title}</span>
+                <span class="today-summary-v">${dec ? COPY.decisionLabel[dec] : '未拍'}</span>
+              </button>
+            </li>
+          `;
+        })}
+      </ul>
       <div class="today-closing-actions">
-        <a class="btn primary" href="#/follow">去看跟进 →</a>
+        <a class="today-ink-btn" href="#/follow">去看跟进 →</a>
       </div>
       ${backlog.length ? html`
         <div class="today-backlog">

@@ -1,7 +1,7 @@
 // 跟进板块的动作：读写 slices.follow，调用后端；会改 /api/state 的动作随后吃下新的整份 state。
 import { COPY } from '../../copy.js';
 import { client } from '../../core/api.js';
-import { applyServerState, patch, slices } from '../../core/store.js';
+import { applyServerState, patch, setServerState, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
 import { buildPromptMarkdown, downloadTextFile, slugifyFilename } from '../../share-card.js';
 
@@ -25,17 +25,98 @@ export const setWaitQuery = (waitQuery) => set({ waitQuery });
 export const setRecordFilter = (recordFilter) => set({ recordFilter });
 export const setRecordQuery = (recordQuery) => set({ recordQuery });
 export const setOnlyReopen = (recordOnlyReopen) => set({ recordOnlyReopen });
-export const setAlbumTab = (albumTab) => set({ albumTab, albumPage: 0 });
-export const setAlbumPage = (albumPage) => set({ albumPage });
 
-/* ---------- 在试 ---------- */
+/* ---------- 在试：周历与筛选 ---------- */
 
-/** 返回是否成功，失败时调用方把复选框还原。 */
+/** ws: 那一周的周一；null 回到本周。翻周时清掉筛选。 */
+export const setWeek = (week) => set({ week, calFilter: null });
+/** 再点一次同一个日期 / 横条就取消筛选。 */
+export function toggleCalFilter(filter) {
+  const now = cur().calFilter;
+  const same = now && now.type === filter.type && (filter.type === 'day' ? now.day === filter.day : now.id === filter.id);
+  set({ calFilter: same ? null : filter });
+}
+export const clearCalFilter = () => set({ calFilter: null });
+
+/* ---------- 在试：一页的三面，原卡与开工指令按需读 ---------- */
+
+const keyOf = (kind, id) => `${kind}:${id}`;
+
+/** 读当初那张推荐卡（在试 / 在等都用），读过就不再读。 */
+export async function loadSnap(kind, id) {
+  const key = keyOf(kind, id);
+  if (cur().snaps[key]) return;
+  set({ snaps: { ...cur().snaps, [key]: { loading: true, data: null } } });
+  let data = null;
+  try {
+    data = (await client.getFollowItem(kind, id))?.cardSnapshot || null;
+  } catch (err) { report(err); }
+  set({ snaps: { ...cur().snaps, [key]: { loading: false, data } } });
+}
+
+async function loadExport(id) {
+  if (cur().exports[id]) return;
+  set({ exports: { ...cur().exports, [id]: { loading: true, data: null } } });
+  let data = null;
+  try {
+    data = { kind: 'trial', id, ...(await client.getFollowExport('trial', id)) };
+  } catch (err) { report(err); }
+  set({ exports: { ...cur().exports, [id]: { loading: false, data } } });
+}
+
+/** face: prog（进展）/ why（当初为什么）/ launch（开工指令）。 */
+export function setFace(id, face) {
+  set({ faces: { ...cur().faces, [id]: face } });
+  if (face === 'why') loadSnap('trial', id);
+  if (face === 'launch') loadExport(id);
+}
+
+/** 开工指令这一面的内容：后端导出的优先，没读到就用在试的步骤现拼一份。 */
+export function trialLaunchContent(id) {
+  return launchContent({ kind: 'trial', cardId: id, data: cur().exports[id]?.data || null });
+}
+
+export async function copyTrialLaunch(id) {
+  const { markdown } = trialLaunchContent(id);
+  try {
+    await navigator.clipboard?.writeText(markdown);
+    sync(await client.recordFollowLaunch('trial', id));
+    toast('已复制开工指令并记入开工记录');
+  } catch {
+    toast('请手动复制下面的指令');
+  }
+}
+
+export async function downloadTrialLaunch(id) {
+  const { filename, markdown } = trialLaunchContent(id);
+  downloadTextFile(filename, markdown);
+  try { sync(await client.recordFollowLaunch('trial', id)); } catch { /* 记录失败不影响导出 */ }
+  toast(`已导出 ${filename}`);
+}
+
+/** 分享长图仍用开工弹窗里的那一页。 */
+export function shareTrialLaunch(id) {
+  set({ launchTab: 'share' });
+  openLaunch('trial', id);
+}
+
+/* ---------- 在试：勾步骤、记一笔、结算 ---------- */
+
+function patchTrial(id, fn) {
+  const server = slices.server.peek();
+  const trials = server.follow?.trials || [];
+  setServerState({ ...server, follow: { ...server.follow, trials: trials.map((t) => (t.id === id ? fn(t) : t)) } });
+}
+
+/** 先在本地勾上，页面立刻有反应；后端失败再勾回去。返回是否成功。 */
 export async function toggleStep(id, idx, done) {
+  const setDone = (value) => patchTrial(id, (t) => ({ ...t, steps: (t.steps || []).map((s, i) => (i === idx ? { ...s, done: value } : s)) }));
+  setDone(done);
   try {
     sync(await client.setTrialStep(id, idx, done));
     return true;
   } catch (err) {
+    setDone(!done);
     report(err);
     return false;
   }
@@ -60,6 +141,7 @@ export async function settleTrial(id, r, impact = '') {
     set({
       dueId: f.dueId === id ? null : f.dueId,
       detail: f.detail?.id === id ? null : f.detail,
+      calFilter: r !== 'extend' && f.calFilter?.id === id ? null : f.calFilter,
     });
     toast(r === 'go' ? COPY.winCongrats : r === 'stop' ? COPY.stopComfort : '已延长几天，继续在「跟进」里盯着');
     return true;
