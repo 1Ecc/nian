@@ -7,7 +7,6 @@ import { AccountPane } from './AccountPane.js';
 import { GUEST_SETTINGS_TABS, SETTINGS_TABS, closeSettings, selectTab } from './actions.js';
 import { AppearancePane } from './AppearancePane.js';
 import { DataPane } from './DataPane.js';
-import { ConnectionWizard } from './models/ConnectionWizard.js';
 import { ModelsPane } from './models/ModelsPane.js';
 import { PushPane } from './PushPane.js';
 import { SourcesPane } from './SourcesPane.js';
@@ -38,6 +37,5 @@ export function SettingsDialog() {
         </${TabPanel}>
       </div>
     </${Dialog}>
-    ${authenticated ? html`<${ConnectionWizard} settings=${settings} />` : null}
   `;
 }

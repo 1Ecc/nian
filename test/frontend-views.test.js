@@ -27,6 +27,7 @@ const { html } = await web('core/html.js');
 const store = await web('core/store.js');
 const { createDemoFixtures } = await web('dev/fixtures.js');
 const { SettingsDialog } = await web('features/settings/SettingsDialog.js');
+const mv = await web('features/settings/model-view.js');
 const health = await web('features/settings/source-health.js');
 const { createDemoBackend } = await web('dev/demo-api.js');
 const { describeEmptyState } = await web('core/empty-state.js');
@@ -157,6 +158,76 @@ test('设置弹窗：关闭时不渲染内容', () => {
   seed();
   store.patch('settings', { open: false });
   assert.doesNotMatch(renderToString(html`<${SettingsDialog} />`), /外观与主题/);
+});
+
+test('模型连接 v3：状态横幅、连接卡片、默认模型、预设与分工；不再出现本机订阅', () => {
+  const fx = seed();
+  store.patch('settings', { modelUsage: fx.modelUsage, connect: null, routingOpen: false });
+  let out = renderTab('models');
+  for (const text of ['小念正常工作中', '写卡用', 'Claude Sonnet 5.5', '2 条连接正常', '近 7 天', '模型连接', 'DeepSeek', 'Anthropic',
+    'sk-ant-••••a3f9', '连接正常', '添加连接', '粘贴 Key，自动认出是哪家', '用哪个模型', '省钱', '均衡', '效果优先', '/ 月', '自定义分工', '不会再完整显示']) {
+    assert.ok(out.includes(text), `模型连接缺少：${text}`);
+  }
+  assert.doesNotMatch(out, /本机订阅|npm run device|授权码|使用中/);
+  assert.match(out, /aria-label="DeepSeek 的操作"/);
+  assert.match(out, /role="radiogroup" aria-label="预设"/);
+  // 分工展开：每项可跟随默认模型
+  store.patch('settings', { routingOpen: true });
+  out = renderTab('models');
+  for (const text of ['写卡', '归并', '先聊两句', '归纳', '跟随默认模型', '约 $']) assert.ok(out.includes(text), `分工缺少：${text}`);
+  // 一条连接出错：横幅给原因和「重新检查」，卡片标红写下一步
+  const cfg = structuredClone(fx.modelConfig);
+  cfg.connections[1].check = { ...cfg.connections[1].check, ok: false, code: 'insufficient_balance' };
+  store.patch('settings', { modelConfig: cfg });
+  out = renderTab('models');
+  assert.ok(out.includes('账户余额不足') && out.includes('重新检查') && out.includes('到服务商控制台充值后再检查一次'));
+});
+
+test('模型连接 v3：没有连接时直接摆出粘贴框，服务商小卡带推荐，用哪个模型灰着', () => {
+  const fx = seed();
+  const empty = { ...structuredClone(fx.modelConfig), connections: [], routing: { default: null, write: null, sift: null, refine: null, learn: null }, effective: { write: null, sift: null, refine: null, learn: null }, live: false };
+  store.patch('settings', { modelConfig: empty, modelUsage: null, connect: { key: '', providerId: '', baseUrl: '', phase: 'idle', stage: 0, session: 1 } });
+  let out = renderTab('models');
+  for (const text of ['还没连上模型', '粘贴一把 Key', '粘贴 API Key', '还没有 Key？', 'OpenRouter', '荐', '连上之后再选', '走代理或中转？']) {
+    assert.ok(out.includes(text), `空状态缺少：${text}`);
+  }
+  assert.doesNotMatch(out, /aria-label="收起"/, '一条都没有时不能收起粘贴框');
+  // 认出 Anthropic 的 Key、失败与成功三种状态
+  store.patch('settings', { connect: { key: 'sk-ant-api03-xxxxxxxx', providerId: '', baseUrl: '', phase: 'bad', stage: 1, session: 1, error: mv.errorOf({ code: 'invalid_key' }) } });
+  out = renderTab('models');
+  assert.ok(out.includes('认出来了：这是 <b>Anthropic</b> 的 Key') && out.includes('Key 不对') && out.includes('验证 Key'));
+  store.patch('settings', { modelConfig: fx.modelConfig, connect: { key: '', providerId: 'openai', baseUrl: '', phase: 'ok', stage: 3, session: 2, count: 3, autoRouted: true } });
+  out = renderTab('models');
+  assert.ok(out.includes('连上了 OpenAI') && out.includes('已替你选好') && out.includes('完成'));
+});
+
+test('模型连接 v3：纯函数（识别 Key、预设、花费、实际生效的模型）', () => {
+  const fx = createDemoFixtures();
+  const cfg = fx.modelConfig;
+  assert.deepEqual(mv.detectProvider('sk-ant-api03-abc'), { id: 'anthropic', sure: true });
+  assert.equal(mv.detectProvider('sk-or-v1-abc').id, 'openrouter');
+  assert.equal(mv.detectProvider('sk-proj-abc').id, 'openai');
+  assert.equal(mv.detectProvider(`${'a'.repeat(32)}.${'B'.repeat(16)}`).id, 'zhipu');
+  assert.equal(mv.detectProvider('sk-abc').sure, false);
+  assert.equal(mv.detectProvider(''), null);
+  assert.equal(mv.presetOf(cfg), 'custom', '演示数据的默认是 DeepSeek Flash，比最便宜的 Haiku 贵，不算任何预设');
+  assert.equal(mv.presetOf({ ...cfg, effective: undefined, routing: mv.presetRouting(cfg, 'balanced') }), 'balanced');
+  const save = mv.presetRouting(cfg, 'save');
+  assert.ok(save.default && !save.write && !save.sift, '省钱：只设默认');
+  const best = mv.presetRouting(cfg, 'best');
+  assert.equal(mv.resolveRef(cfg, best.default).id, 'claude-sonnet-5-5');
+  assert.ok(mv.routingCost(cfg, save) < mv.routingCost(cfg, mv.presetRouting(cfg, 'balanced')));
+  assert.ok(mv.routingCost(cfg, mv.presetRouting(cfg, 'balanced')) <= mv.routingCost(cfg, best));
+  assert.equal(mv.formatMoney(0.004), '不到 $0.01');
+  assert.equal(mv.formatMoney(12.4), '$12');
+  assert.equal(mv.monthlyCost({ inputCostPerM: 2, outputCostPerM: 10 }, 0.5), 7);
+  assert.equal(mv.monthlyCost({}), null);
+  // 没有后端 effective 时：覆盖项所在连接暂停了就回退默认
+  const paused = structuredClone(cfg);
+  delete paused.effective;
+  paused.connections.find((c) => c.providerId === 'anthropic').enabled = false;
+  assert.equal(mv.effectiveRef(paused, 'write').model, 'deepseek-flash');
+  assert.deepEqual(Object.keys(mv.routingPayload({ default: { connectionId: 'a', model: 'm', extra: 1 } })), ['default', 'write', 'sift', 'refine', 'learn']);
 });
 
 test('通知地址删除后原位显示撤销', () => {

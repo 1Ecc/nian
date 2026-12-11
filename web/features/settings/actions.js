@@ -1,6 +1,5 @@
 // 设置弹窗的动作：读写 slices.settings，调用后端；会改 /api/state 的动作随后吃下新的整份 state。
 import { client } from '../../core/api.js';
-import { hashName, replaceHash } from '../../core/router.js';
 import { applyServerState, patch, setServerState, slices } from '../../core/store.js';
 import { writeGuestAppearance } from '../../core/theme.js';
 import { toast } from '../../core/toast.js';
@@ -8,8 +7,9 @@ import { isDemoMode } from '../../core/demo.js';
 import { downloadTextFile } from '../../share-card.js';
 import { signOut } from '../auth/index.js';
 import {
-  draftForChoice, draftFromConnection, draftToPayload, modelsRequest, normalizeUserCode, savedConnPayload,
-} from './model-draft.js';
+  PRESETS, WORKS, connectionFor, connectionOf, detectProvider, effectiveRef, errorOf, presetRouting, providerOf,
+  resolveRef, routingPayload, sameRef,
+} from './model-view.js';
 
 export const SETTINGS_TABS = [
   { id: 'appearance', label: '外观与时间' },
@@ -44,7 +44,7 @@ export async function openSettings(tab) {
 }
 
 export function closeSettings() {
-  set({ open: false, wizard: null });
+  set({ open: false, connect: null });
 }
 
 export async function selectTab(tab) {
@@ -275,25 +275,34 @@ export function removeNotifyUrl(item, label) {
   });
 }
 
-/* ---------- 模型连接 ---------- */
+/* ---------- 模型连接（v3：每家一条连接 + 按工作跨服务商路由） ---------- */
 
-const connections = () => cur().modelConfig?.connections || [];
-const findConn = (id) => connections().find((c) => c.id === id);
+const modelCfg = () => cur().modelConfig;
+const takeConfig = (res) => {
+  const config = res?.config || res;
+  if (config?.connections) {
+    set({ modelConfig: config });
+    // 一条连接都没有时，直接摆出粘贴框。
+    if (!config.connections.length && !cur().connect) openConnect();
+  }
+  if (res?.state) applyServerState(res);
+  return config;
+};
 
-async function refreshDevices() {
-  const res = await client.getModelDevices();
-  set({ modelDevices: res.devices || [] });
+async function loadUsage() {
+  try { set({ modelUsage: await client.getModelUsage() }); } catch { /* 用量拿不到不影响配置 */ }
 }
 
 export async function ensureModelConfigLoaded(force = false) {
   if (cur().modelConfig && !force) {
-    await refreshDevices().catch(() => {});
+    if (!cur().modelConfig.connections?.length && !cur().connect) openConnect();
+    loadUsage();
     return;
   }
   set({ modelConfigLoading: true });
   try {
-    const [modelConfig, devices] = await Promise.all([client.getModelConfig(), client.getModelDevices()]);
-    set({ modelConfig, modelDevices: devices.devices || [] });
+    takeConfig(await client.getModelConfig());
+    loadUsage();
   } catch (err) {
     report(err);
   } finally {
@@ -301,222 +310,171 @@ export async function ensureModelConfigLoaded(force = false) {
   }
 }
 
-/* 添加 / 编辑的分步弹窗：provider（选服务商）→ setup（Key 或电脑）→ model（选默认模型） */
+/* 粘贴即连：connect = { key, providerId, baseUrl, phase: idle|busy|ok|bad, stage, error, replaced, offer } */
 
-const FETCH_IDLE = { status: 'idle', models: [], code: '', error: '' };
-const wiz = () => cur().wizard;
-const setWizard = (partial) => wiz() && set({ wizard: { ...wiz(), ...partial } });
+const BLANK_CONNECT = { key: '', providerId: '', baseUrl: '', phase: 'idle', stage: 0, error: null, result: null };
+const conn$ = () => cur().connect;
+const setConnect = (partial) => conn$() && set({ connect: { ...conn$(), ...partial } });
 
-export function openWizard(connId = null) {
-  const conn = connId ? findConn(connId) : null;
-  set({
-    wizard: {
-      step: conn ? 'setup' : 'provider',
-      draft: conn ? draftFromConnection(conn) : null,
-      fetch: FETCH_IDLE,
-      query: '',
-      test: null,
-      testing: false,
-      saving: false,
-    },
-  });
+let connectSession = 0;
+export function openConnect(providerId = '') {
+  connectSession += 1;
+  set({ connect: { ...BLANK_CONNECT, providerId, session: connectSession } });
 }
 
-export function closeWizard() {
-  set({ wizard: null });
+export function closeConnect() {
+  set({ connect: null });
 }
 
-export function chooseProvider(choice) {
-  const { modelConfig, modelDevices } = cur();
-  setWizard({ step: 'setup', draft: draftForChoice(modelConfig, modelDevices, choice), fetch: FETCH_IDLE, query: '', test: null });
+export function setConnectField(field, value) {
+  const c = conn$();
+  if (!c || c.phase === 'busy') return;
+  setConnect({ [field]: value, ...(c.phase === 'bad' ? { phase: 'idle', error: null } : {}) });
 }
 
-export function wizardBack() {
-  const w = wiz();
-  if (w?.step === 'model') setWizard({ step: 'setup', test: null });
-  else if (w?.step === 'setup' && !w.draft?.id) setWizard({ step: 'provider' });
+/** 选或取消一家服务商小卡（再点一次取消，回到按 Key 自动识别）。 */
+export function pickConnectProvider(id) {
+  const c = conn$();
+  if (!c || c.phase === 'busy') return;
+  setConnect({ providerId: c.providerId === id ? '' : id, ...(c.phase === 'bad' ? { phase: 'idle', error: null } : {}) });
 }
 
-export function updateWizardDraft(field, value) {
-  const w = wiz();
-  if (!w) return;
-  const staleList = ['apiKey', 'baseUrl', 'providerId'].includes(field);
-  setWizard({ draft: { ...w.draft, [field]: value }, test: null, ...(staleList ? { fetch: FETCH_IDLE } : {}) });
+/** 认出 / 选定的服务商 id；认不出返回 ''。 */
+export function connectTarget(c = conn$()) {
+  if (!c) return '';
+  return c.providerId || detectProvider(c.key)?.id || '';
 }
 
-export async function fetchWizardModels() {
-  const w = wiz();
-  if (!w || w.fetch.status === 'loading') return;
-  setWizard({ fetch: { ...FETCH_IDLE, status: 'loading' } });
+export async function submitConnect() {
+  const c = conn$();
+  const providerId = connectTarget(c);
+  if (!c || c.phase === 'busy' || !providerId || !c.key.trim()) return;
+  const before = modelCfg();
+  const hadDefault = Boolean(before?.routing?.default);
+  setConnect({ providerId, phase: 'busy', stage: 1, error: null });
   let res;
   try {
-    res = await client.listProviderModels(modelsRequest(w.draft));
+    res = await client.connectModel({ providerId, apiKey: c.key.trim(), ...(c.baseUrl.trim() ? { baseUrl: c.baseUrl.trim() } : {}) });
   } catch (err) {
-    res = { ok: false, code: err.data?.code || '', error: err.message };
+    res = { ok: false, code: err.data?.code || '', title: err.message };
   }
-  if (res.ok) setWizard({ step: 'model', query: '', fetch: { status: 'ok', models: res.models || [], code: '', error: '' } });
-  else setWizard({ fetch: { status: 'error', models: [], code: res.code || '', error: res.error || '' } });
-}
-
-/** 不拉取，直接去选模型（用目录里的候选或手填）。 */
-export function skipToModels() {
-  setWizard({ step: 'model', query: '' });
-}
-
-export function setWizardQuery(query) {
-  setWizard({ query });
-}
-
-export async function testWizard() {
-  const w = wiz();
-  if (!w || w.testing) return;
-  setWizard({ testing: true, test: null });
-  let result;
-  try {
-    result = await client.testModelConnection(draftToPayload(w.draft, cur().modelConfig));
-  } catch (err) {
-    result = { ok: false, error: err.message, checks: [] };
+  if (!res?.ok) {
+    setConnect({ phase: 'bad', stage: 1, error: errorOf(res) });
+    return;
   }
-  setWizard({ testing: false, test: result });
+  const config = takeConfig(res);
+  let offer = null;
+  if (!hadDefault) {
+    const next = presetRouting(config, 'balanced');
+    if (next) await saveRouting(next, { quiet: true });
+  } else {
+    const p = providerOf(config, providerId);
+    const conn = connectionFor(config, providerId);
+    const best = p?.picks?.write && (conn?.models || []).find((m) => m.id === p.picks.write);
+    const writing = effectiveRef(config, 'write');
+    // 只在写卡现在用的不是「适合写卡」的模型时才提议，避免在同档模型之间来回换。
+    const writingConn = writing && connectionOf(config, writing.connectionId);
+    const writingIsPick = writingConn && providerOf(config, writingConn.providerId)?.picks?.write === writing.model;
+    if (best && conn && !writingIsPick && !sameRef(writing, { connectionId: conn.id, model: best.id })) offer = { connectionId: conn.id, model: best.id };
+  }
+  const count = (connectionFor(modelCfg(), providerId)?.models || []).length;
+  setConnect({ phase: 'ok', stage: 3, key: '', count, replaced: Boolean(res.replaced), autoRouted: !hadDefault, offer, connectionId: res.connectionId });
+  loadUsage();
 }
 
-export async function saveWizard({ activate = false } = {}) {
-  const w = wiz();
-  if (!w || w.saving) return;
-  const payload = draftToPayload(w.draft, cur().modelConfig);
-  setWizard({ saving: true });
+/** 连上后接受「让 X 负责写卡」。 */
+export async function acceptWriteOffer() {
+  const offer = conn$()?.offer;
+  closeConnect();
+  if (!offer) return;
+  const routing = { ...modelCfg().routing, write: offer };
+  if (await saveRouting(routing, { quiet: true })) toast(`写卡改用 ${resolveRef(modelCfg(), offer)?.name || offer.model}`);
+}
+
+/* 连接卡片上的操作 */
+
+export async function recheckConnection(id) {
+  if (cur().checkingConnId) return;
+  set({ checkingConnId: id });
   try {
-    let res = await client.saveModelConnection(payload);
-    if (activate && res.savedId) res = await client.activateModelConnection(res.savedId);
-    const connTestResults = { ...cur().connTestResults };
-    if (payload.id) delete connTestResults[payload.id];
-    set({ modelConfig: res, connTestResults, wizard: null });
-    applyServerState(res);
-    toast(activate ? `已保存，小念现在用「${payload.name}」` : (payload.id ? '已保存修改' : '已保存连接'));
+    const res = await client.checkModelConnection(id);
+    takeConfig(res);
+    const name = providerOf(modelCfg(), connectionOf(modelCfg(), id)?.providerId)?.name || '这家';
+    toast(res.ok ? `${name}连接正常` : `${name}：${errorOf(res).title}`);
   } catch (err) {
-    setWizard({ saving: false });
     report(err);
-  }
-}
-
-/* 列表行的操作 */
-
-export async function testSavedConnection(id) {
-  const conn = findConn(id);
-  if (!conn || cur().testingConnId) return;
-  set({ testingConnId: id, connTestResults: { ...cur().connTestResults, [id]: null } });
-  let result;
-  try {
-    result = await client.testModelConnection(savedConnPayload(conn));
-  } catch (err) {
-    result = { ok: false, error: err.message, checks: [] };
   } finally {
-    set({ testingConnId: null, connTestResults: { ...cur().connTestResults, [id]: result } });
+    set({ checkingConnId: null });
   }
 }
 
-/** id 为 null 表示暂停：配置保留，只是不再调用模型。 */
-export async function activateConnection(id) {
+export async function setConnectionEnabled(id, enabled) {
   try {
-    const res = await client.activateModelConnection(id);
-    set({ modelConfig: res });
-    applyServerState(res);
-    toast(id ? `小念现在用「${findConn(id)?.name || '这条连接'}」` : '已暂停调用模型，连接都还在');
+    takeConfig(await client.patchModelConnection(id, { enabled }));
+    const name = providerOf(modelCfg(), connectionOf(modelCfg(), id)?.providerId)?.name || '';
+    const isDefault = modelCfg()?.routing?.default?.connectionId === id;
+    toast(enabled ? `已恢复 ${name}` : isDefault ? `已暂停 ${name}，它上面是默认模型，记得换一个` : `已暂停 ${name}，用到它的工作改用默认模型`);
   } catch (err) { report(err); }
 }
 
+export function replaceConnectionKey(id) {
+  const conn = connectionOf(modelCfg(), id);
+  if (conn) openConnect(conn.providerId);
+}
+
 export function deleteConnection(id) {
-  const conn = findConn(id);
+  const conn = connectionOf(modelCfg(), id);
   if (!conn) return;
-  removeLater(`conn:${id}`, conn.name, async () => {
-    const modelConfig = await client.deleteModelConnection(id);
-    const connTestResults = { ...cur().connTestResults };
-    delete connTestResults[id];
-    set({ modelConfig, connTestResults });
+  const name = providerOf(modelCfg(), conn.providerId)?.name || conn.name;
+  removeLater(`conn:${id}`, name, async () => {
+    const config = takeConfig(await client.deleteModelConnection(id));
+    // 删掉的是默认模型所在的那家：从剩下能用的里按「均衡」补上默认。
+    if (config && !config.routing?.default) {
+      const next = presetRouting(config, 'balanced');
+      if (next) {
+        await saveRouting({ ...config.routing, default: next.default }, { quiet: true });
+        toast(`默认模型改成 ${resolveRef(modelCfg(), next.default)?.name || next.default.model}`);
+      }
+    }
   });
 }
 
-/** 模型分工：改的是正在使用的连接。返回是否保存成功。 */
-export async function saveDivision(values) {
-  const active = findConn(cur().modelConfig?.activeConnectionId);
-  if (!active) return false;
+/* 用哪个模型 */
+
+/** 保存整套路由；先在界面上改，失败再还原。返回是否成功。 */
+export async function saveRouting(routing, { quiet = false, done = '' } = {}) {
+  const prev = modelCfg();
+  if (!prev) return false;
+  const body = routingPayload(routing);
+  set({ modelConfig: { ...prev, routing: body, effective: undefined } });
   try {
-    const res = await client.saveModelConnection(savedConnPayload(active, values));
-    set({ modelConfig: res });
-    applyServerState(res);
-    toast('模型分工已保存');
+    takeConfig(await client.putModelRouting(body));
+    if (!quiet) toast(done || '已保存');
     return true;
   } catch (err) {
+    set({ modelConfig: prev });
     report(err);
     return false;
   }
 }
 
-/* ---------- 本机订阅的电脑 ---------- */
-
-export async function reloadDevices() {
-  try { await refreshDevices(); } catch (err) { report(err); }
+export function setRoute(key, ref) {
+  const cfg = modelCfg();
+  if (!cfg) return;
+  const label = key === 'default' ? '默认模型' : WORKS.find((w) => w.key === key)?.label;
+  const name = ref ? resolveRef(cfg, ref)?.name || ref.model : '跟随默认模型';
+  saveRouting({ ...cfg.routing, [key]: ref }, { done: `${label}：${name}` });
 }
 
-export function revokeDevice(id) {
-  const device = cur().modelDevices.find((d) => d.id === id);
-  if (!device) return;
-  removeLater(`device:${id}`, device.name, async () => {
-    await client.revokeModelDevice(id);
-    await refreshDevices();
-  });
+export function applyPreset(kind) {
+  const next = presetRouting(modelCfg(), kind);
+  if (!next) return;
+  if (kind !== 'save' && kind !== 'best') set({ routingOpen: true });
+  saveRouting(next, { done: PRESETS.find((p) => p.id === kind)?.done });
 }
 
-/* 电脑授权：#/devices?code=XXXX-XXXX 或手动输入授权码。只查看不会允许，允许必须点按钮。 */
-
-const DEVICE_ERRORS = {
-  404: '授权码无效或已过期。回到那台电脑，重新运行命令拿一个新的授权码。',
-  429: '试错次数太多，请 15 分钟后再试。',
-  409: '最多接入 10 台电脑。先在「设置 → 模型连接」里移除不用的电脑。',
-};
-const deviceError = (err) => DEVICE_ERRORS[err.status] || err.message;
-const setAuth = (partial) => set({ deviceAuth: { ...cur().deviceAuth, ...partial } });
-
-export function openDeviceAuth(code = '') {
-  const normalized = normalizeUserCode(code);
-  set({ deviceAuth: { code: normalized, status: 'idle', request: null, error: '' } });
-  if (normalized.length === 9) lookupDeviceAuth(normalized);
-}
-
-export function closeDeviceAuth() {
-  set({ deviceAuth: null });
-  if (hashName() === 'devices') replaceHash(`#/${slices.shell.peek().route || 'today'}`);
-}
-
-export function setDeviceAuthCode(value) {
-  setAuth({ code: normalizeUserCode(value), error: '' });
-}
-
-export async function lookupDeviceAuth(code = cur().deviceAuth?.code) {
-  if (!cur().deviceAuth) return;
-  setAuth({ status: 'loading', error: '', request: null });
-  try {
-    const { request } = await client.reviewDeviceAuth('lookup', code);
-    setAuth({ status: 'ready', request });
-  } catch (err) {
-    setAuth({ status: 'error', error: deviceError(err) });
-  }
-}
-
-/** action: 'approve' | 'deny'。允许后电脑约 5 秒内领到凭据，稍后刷新列表。 */
-export async function decideDeviceAuth(action) {
-  const auth = cur().deviceAuth;
-  if (!auth?.request || auth.status === 'deciding') return;
-  setAuth({ status: 'deciding', error: '' });
-  try {
-    await client.reviewDeviceAuth(action, auth.request.userCode);
-    setAuth({ status: action === 'approve' ? 'approved' : 'denied' });
-    if (action === 'approve') {
-      for (const ms of [6000, 12000]) setTimeout(() => refreshDevices().catch(() => {}), ms)?.unref?.();
-    }
-  } catch (err) {
-    setAuth({ status: 'error', error: deviceError(err) });
-  }
+export function toggleRoutingOpen() {
+  set({ routingOpen: !cur().routingOpen });
 }
 
 /* ---------- 账号与安全 ---------- */

@@ -263,7 +263,9 @@ test('同一账号在 Anthropic 写卡与 OpenAI 兼容归并之间切换，单�
   let used;
   const llm = createSwitchableLlm(scoped, { fetchImpl: async (url, init) => {
     if (String(url).endsWith('/v1/messages')) {
-      used = new Headers(init.headers).get('x-api-key');
+      const h = new Headers(init.headers);
+      // 新版 SDK 把 Key 放在 Authorization: Bearer 里，旧版用 x-api-key。
+      used = h.get('x-api-key') || h.get('authorization')?.replace(/^Bearer /, '');
       return Response.json({ content: [{ type: 'text', text: '{"ok":true}' }], model: 'writer', usage: {} });
     }
     used = new Headers(init.headers).get('authorization');

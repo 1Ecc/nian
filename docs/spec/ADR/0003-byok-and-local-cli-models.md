@@ -2,11 +2,14 @@
 id: ADR-0003
 title: 模型接入采用 BYOK 与本机订阅 CLI 隔离模式
 type: adr
-status: accepted
-updated: 2026-11-28
+status: superseded
+updated: 2026-12-11
+superseded_by: ADR-0012
 ---
 
 # ADR-0003：模型接入采用 BYOK 与本机订阅 CLI 隔离模式
+
+> 已被 [ADR-0012](0012-byok-only-and-cross-provider-routing.md) 取代（2026-12-11）：删除本机订阅，只留自带 Key。
 
 ## 背景与决定
 

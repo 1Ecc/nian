@@ -278,13 +278,12 @@ function userApi({ db, config, llm, ctx, now, user }) {
     ['POST', /^\/api\/model-config\/connect$/, async (_m, body) => {
       const result = await connect(config, body, ctx.llmDeps);
       if (!result.ok) return result;
-      llm.reload?.();
-      return { ...result, config: publicConnections(config) };
+      return { ...result, ...changed() };
     }],
     ['POST', /^\/api\/model-config\/connections\/([\w-]+)\/check$/, async ([id]) => {
       const result = await checkConnection(config, id, ctx.llmDeps);
-      llm.reload?.();
-      return { ...result, config: publicConnections(config) };
+      // 检查结果会改变哪些工作可用，首页的「没连模型」提示要跟着变。
+      return { ...result, ...changed() };
     }],
     ['PATCH', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id], body) => {
       patchConnection(config, id, body);

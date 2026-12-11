@@ -397,7 +397,7 @@ export function createDemoBackend(options = demoOptions()) {
         model.routing.learn ??= write;
       }
     }
-    return { ok: true, connectionId: c.id, replaced: !!prev, config: changedModels().config };
+    return { ok: true, connectionId: c.id, replaced: !!prev, ...changedModels() };
   }
 
   /* 通知地址：只认 schan / ntfy(s) / bark(s) / 企业微信，返回打码后的列表。 */
