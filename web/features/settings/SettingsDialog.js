@@ -24,7 +24,12 @@ export function SettingsDialog() {
   const settings = slices.settings.value;
   const { authenticated } = slices.session.value;
   const compact = useMediaQuery('(max-width: 820px)');
-  const tabs = authenticated ? SETTINGS_TABS : GUEST_SETTINGS_TABS;
+  // 站长有待审的信源申请时，「信号源」后面挂一个红色数字。
+  const view = slices.server.value.sourcesView;
+  const pending = authenticated && view?.canManage ? view.requests?.pending || 0 : 0;
+  const tabs = (authenticated ? SETTINGS_TABS : GUEST_SETTINGS_TABS).map((t) => (t.id === 'sources' && pending
+    ? { ...t, label: html`${t.label}<span class="settings-menu-badge" aria-label=${`${pending} 条待审核`}>${pending}</span>` }
+    : t));
   const activeTab = tabs.some((t) => t.id === settings.tab) ? settings.tab : 'appearance';
   const Pane = PANES[activeTab] || AppearancePane;
   return html`

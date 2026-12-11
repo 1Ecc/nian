@@ -16,6 +16,11 @@
   height: min(560px, 74vh);
   max-height: 74dvh;
 }
+/* 信号源内容多（列表、目录格子、审核卡）：桌面上把弹窗放大到效果图 A 的尺寸。 */
+@media (min-width: 821px) {
+  .settings-dialog:has(.sp) { width: min(1080px, calc(100% - 36px)); }
+  .settings-dialog:has(.sp) .settings-layout { height: min(780px, 86vh); max-height: 86dvh; }
+}
 .settings-menu {
   border-right: 1px solid var(--line);
   padding: 12px;
@@ -27,6 +32,8 @@
   overscroll-behavior: contain;
 }
 .settings-menu .ui-tab { padding: 9px 12px; }
+.settings-menu-badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 600; display: inline-grid; place-items: center; font-variant-numeric: tabular-nums; }
+.settings-menu .ui-tab:has(.settings-menu-badge) { display: flex; align-items: center; gap: 6px; }
 .settings-pane {
   padding: 18px 22px;
   min-height: 0;
@@ -412,6 +419,7 @@ html[data-theme="dark"] .accent-chip[data-accent="ink"] .accent-swatch { box-sha
 .sp-flow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-top: 4px; font-size: var(--fs-sm); color: var(--ink-2); }
 .sp-flow b { font: 700 var(--fs-lg)/1 var(--font-serif); color: var(--ink); }
 .sp-flow i { font-style: normal; color: var(--ink-3); }
+.sp-flow > span { white-space: nowrap; color: var(--ink-2); font-size: var(--fs-sm); }
 
 .sp-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; padding: 12px 14px; border-radius: 14px; align-items: start; }
 .sp-banner > .mc-ic { margin-top: 2px; }
@@ -519,3 +527,5 @@ html[data-theme="dark"] .accent-chip[data-accent="ink"] .accent-swatch { box-sha
   .sp-banner { grid-template-columns: auto minmax(0, 1fr); }
   .sp-banner > .btn { grid-column: 2; justify-self: start; }
 }
+
+.sp-testing { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: var(--ink-3); }

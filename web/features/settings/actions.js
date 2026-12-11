@@ -133,9 +133,9 @@ export const requestCatalogItem = (name) => busy(`wx:${name}`, async () => {
   toast(`已申请「${name}」，它在目录里，站长点一下就能加`);
 });
 
-export const approveRequest = (id, name) => busy(`req:${id}`, async () => {
+export const approveRequest = (id, name, inPool = false) => busy(`req:${id}`, async () => {
   applyServerState(await client.approveRequest(id));
-  toast(`已通过：「${name}」进公共池`);
+  toast(inPool ? `已通过：「${name}」本来就在池里，申请人打开就行` : `已通过：「${name}」进公共池，明早开始抓`);
 });
 
 export const rejectRequest = (id, reason) => busy(`req:${id}`, async () => {

@@ -5,20 +5,50 @@ import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { Dialog } from '../../ui/Dialog.js';
 import { Icon, Spinner } from '../settings/models/parts.js';
+import { agoText } from '../settings/source-health.js';
 import { canReadLinks, closeDrop, firstUrl, glanceLink, readLink, submitDrop } from './actions.js';
 
 const DESTS = [
-  { id: 'daily', label: '放入明天早上自动筛选优先评估' },
-  { id: 'wish', label: '直接放进「跟进 → 在等」替我守着条件' },
+  { id: 'daily', label: '明早优先评估', hint: '放进明天早上的筛选，排在最前面' },
+  { id: 'wish', label: '放进「在等」', hint: '替你守着条件，满足了再提醒' },
 ];
+const QUALITY = { full: ['is-cheap', '全文'], partial: ['is-weak', '部分'], wall: ['is-bad', '没读到'] };
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
 
 /** 订阅作者这一项：X 账号直接可订；公众号要在目录里；已在池里就是帮你打开。 */
 function subOption(sub) {
   if (!sub) return null;
-  if (sub.inPool) return { label: `也订阅 ${sub.name}（已在公共池，帮你打开）`, disabled: false };
-  if (sub.kind === 'wechat-mp' && !sub.inCatalog) return { label: `「${sub.name}」不在 Wechat2RSS 目录里，暂时订不了`, disabled: true };
-  return { label: `也订阅 ${sub.name}`, disabled: false };
+  if (sub.inPool) return { label: `也订阅 ${sub.name}（已在公共池）`, hint: '它已经在池里，帮你打开', disabled: false };
+  if (sub.kind === 'wechat-mp' && !sub.inCatalog) return { label: `也订阅「${sub.name}」`, hint: '这个号不在 Wechat2RSS 目录里，暂时订不了', disabled: true };
+  return { label: `也订阅 ${sub.name}`, hint: '你是站长，直接加进公共池', disabled: false };
+}
+
+/** 弹窗底部「最近丢的」：只在还没贴链接时显示，最多 5 条。 */
+function RecentDrops() {
+  const drops = (slices.server.value.drops || []).slice(0, 5);
+  if (!drops.length) return null;
+  return html`
+    <div class="drop-recent">
+      <div class="dr-eyebrow">最近丢的</div>
+      <ul>
+        ${drops.map((d) => {
+          const [tone, label] = QUALITY[d.quality] || ['', '念头'];
+          return html`
+            <li key=${d.id}>
+              <span class=${cx('mc-tag', tone)}>${label}</span>
+              <div><b>${d.title || d.text}</b><span>${[agoText(d.at), statusText(d.status)].filter(Boolean).join(' · ')}</span></div>
+            </li>
+          `;
+        })}
+      </ul>
+    </div>
+  `;
+}
+
+function statusText(status) {
+  if (!status || status === 'new') return '等明早筛选';
+  if (status === 'queued') return '正在读';
+  return status;
 }
 
 function Trace({ read }) {
@@ -109,7 +139,7 @@ function DropForm() {
 
   const sub = read && !read.loading && !read.error ? subOption(read.sub) : null;
   useEffect(() => { if (dest === 'sub' && (!sub || sub.disabled)) setDest('daily'); }, [sub?.label]);
-  const dests = sub ? [...DESTS, { id: 'sub', label: sub.label, disabled: sub.disabled }] : DESTS;
+  const dests = sub ? [...DESTS, { id: 'sub', label: sub.label, hint: sub.hint, disabled: sub.disabled }] : DESTS;
   const wide = Boolean(read);
 
   const onSubmit = async (e) => {
@@ -136,13 +166,14 @@ function DropForm() {
           <fieldset class="drop-dests">
             <legend class="sr">放到哪里</legend>
             ${dests.map((d) => html`
-              <label key=${d.id} class=${cx('drop-dest', d.disabled && 'is-disabled')}>
+              <label key=${d.id} class=${cx('drop-dest', dest === d.id && 'is-on', d.disabled && 'is-disabled')}>
                 <input type="radio" name="dest" value=${d.id} checked=${dest === d.id} disabled=${d.disabled} onChange=${() => setDest(d.id)} />
-                <span>${d.label}</span>
+                <span><b>${d.label}</b>${d.hint ? html`<small>${d.hint}</small>` : null}</span>
               </label>
             `)}
           </fieldset>
           ${read?.quality === 'full' ? html`<p class="faint drop-saved">全文已存下，明早筛选和写卡直接用</p>` : null}
+          ${read ? null : html`<${RecentDrops} />`}
         </div>
         ${wide ? html`
           <div class="drop-r" aria-live="polite">

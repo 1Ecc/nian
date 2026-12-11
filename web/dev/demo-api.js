@@ -53,16 +53,50 @@ export function createDemoBackend(options = demoOptions()) {
   // 信源 v3：演示账号是站长，看得到审核；X 桥正常。
   db.state.sourcesView ??= {
     canManage: true, bridges: { x: { via: 'fxtwitter', ok: true, since: null, error: '' } },
-    requests: { pending: 1, mine: [], review: [{ id: 'demo-req', who: '小李', at: stamp(), raw: '@simonw', why: '常发 LLM 小工具的实测', kind: 'x-account', name: '@simonw', status: 'pending',
-      preview: { lines: [{ tone: 'ok', text: 'fxtwitter 试抓：20 条，前一天和当天的原帖 4 条' }, { tone: 'muted', text: '去掉转发 6、回复 9、更早的 1' }] } }] },
-    catalog: { total: 6, enabled: 1, syncedAt: stamp() },
+    requests: { pending: 3, mine: [], review: [
+      { id: 'demo-req-1', who: '小李', at: new Date(Date.now() - 2 * 3600000).toISOString(), raw: 'https://x.com/swyx', why: '常写 AI 工程实践，和做东西最相关', kind: 'x-account', name: '@swyx', status: 'pending', inPool: false,
+        preview: { lines: [{ tone: 'ok', text: 'fxtwitter 试抓：20 条，前一天和当天的原帖 5 条' }, { tone: 'muted', text: '去掉转发 7、回复 6、更早的 2' }, { tone: 'muted', text: '最新一条：「AI Engineer 的新定义……」（3 小时前）' }] } },
+      { id: 'demo-req-2', who: '阿青', at: new Date(Date.now() - 5 * 3600000).toISOString(), raw: '@karpathy', why: '', kind: 'x-account', name: '@karpathy', status: 'pending', inPool: true,
+        preview: { lines: [{ tone: 'ok', text: '已在公共池，6 个人开着' }] } },
+      { id: 'demo-req-3', who: '小李', at: new Date(Date.now() - 26 * 3600000).toISOString(), raw: '数字生命卡兹克', why: '国内讲 AI 工具最勤快的号', kind: 'wechat-mp', name: '数字生命卡兹克', status: 'pending', inPool: false,
+        preview: { lines: [{ tone: 'bad', text: '不在 Wechat2RSS 目录里，暂时订不了' }, { tone: 'muted', text: '单篇文章仍然可以「丢给小念」读全文' }] } },
+      { id: 'demo-req-0', who: '阿青', at: new Date(Date.now() - 3 * 86400000).toISOString(), raw: '@simonw', why: '常发 LLM 小工具的实测', kind: 'x-account', name: '@simonw', status: 'approved', inPool: true, preview: { lines: [] } },
+    ] },
+    catalog: { total: 14, enabled: 2, syncedAt: stamp() },
+    // 今早这一轮：抓到 → 去重后 → 筛进变化 → 卡
+    round: { day: db.state.day, at: db.state.run?.finishedAt || stamp(), fetched: 1872, deduped: 1204, shifts: 86, cards: 4 },
   };
-  const demoCatalog = [['机器之心', 'AI', true], ['量子位', 'AI', true], ['新智元', 'AI', true], ['极客公园', '科技', true], ['思想花火', '安全', false], ['吾爱破解论坛', '安全', false]];
+  const demoCatalog = [['机器之心', 'AI', true], ['量子位', 'AI', true], ['新智元', 'AI', true], ['极客公园', '科技', true], ['PaperWeekly', 'AI', true], ['AI科技评论', 'AI', true],
+    ['甲子光年', '科技', true], ['InfoQ', '开发', true], ['阿里云开发者', '开发', false], ['美团技术团队', '开发', false], ['思想花火', '安全', false], ['吾爱破解论坛', '安全', false], ['FreeBuf', '安全', false], ['安全客', '安全', false]];
   const catalogList = () => {
     const on = new Set(db.state.sources.filter((x) => x.kind === 'wechat-mp').map((x) => x.name));
     return { syncedAt: stamp(), total: demoCatalog.length, enabled: on.size, items: demoCatalog.map(([name, category, related]) => ({ name, category, related, enabled: on.has(name), sourceId: null })) };
   };
   const findSource = (id) => db.state.sources.find((s) => s.id === id);
+  // 演示「丢给小念」读链接：知乎等登录墙读不到、X 单帖、B 站只有简介，其余按公众号全文。
+  const demoRead = (url) => {
+    const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
+    if (/zhihu|xiaohongshu|douyin|weibo/.test(host)) {
+      return { url, title: '知乎：如何评价最近的小模型评测？', quality: 'wall', chars: 0, images: 0, reader: '通用正文', site: '知乎', text: '',
+        why: '知乎要登录才能看正文，服务器读不到。', fix: '把正文粘到下面，照样会进明早的筛选。',
+        steps: [{ tone: 'ok', text: '认出：知乎问答' }, { tone: 'bad', text: '要登录才能看：返回登录页' }], sub: null };
+    }
+    if (/x\.com|twitter\.com/.test(host)) {
+      return { url, title: '@karpathy：关于 vibe coding 的一点补充', author: 'Andrej Karpathy', publishedAt: stamp(), quality: 'full', chars: 612, images: 1, reader: 'fxtwitter', site: 'X',
+        text: '演示：这是一条 X 长帖的全文。真实环境里经 fxtwitter 读取，引用和配图说明一起存下。'.repeat(4),
+        steps: [{ tone: 'ok', text: '认出：X 单帖' }, { tone: 'ok', text: 'fxtwitter：读到全文 612 字 · 1 张配图' }],
+        sub: { kind: 'x-account', name: '@karpathy', inPool: true, inCatalog: false, sourceId: 'src-x-karpathy' } };
+    }
+    if (/bilibili/.test(host)) {
+      return { url, title: '一个人做独立游戏的第 100 天', author: 'B 站 UP 主', publishedAt: stamp(), quality: 'partial', chars: 320, images: 0, reader: 'B 站公开接口', site: 'B 站',
+        text: '演示：B 站视频只能拿到标题、简介和标签。', why: '视频只读到了标题、简介和标签。', fix: '字幕版下一期支持；想让小念看得更准，可以把要点写进左边。',
+        steps: [{ tone: 'ok', text: '认出：B 站视频' }, { tone: 'bad', text: '只拿到简介和标签，没有字幕' }], sub: null };
+    }
+    return { url, title: 'Agent 记忆的三种做法，以及我们踩过的坑', author: '公众号：机器之心', publishedAt: stamp(), quality: 'full', chars: 5956, images: 13,
+      reader: '公众号正文', site: '微信公众号', text: '演示：真实环境里，站长贴的链接会当场读全文，并把读取过程、读到多少字一起摆在这里。\n'.repeat(10),
+      steps: [{ tone: 'ok', text: '认出：公众号文章' }, { tone: 'ok', text: '公众号正文读取器：读到全文 5,956 字 · 13 张配图' }],
+      sub: { kind: 'wechat-mp', name: '机器之心', inPool: true, inCatalog: true, sourceId: 'src-wx-jqzx' } };
+  };
   const config = () => clone(db.modelConfig);
   const listOf = (q, all) => all.filter((x) => !q.kind || x.kind === q.kind);
 
@@ -230,7 +264,12 @@ export function createDemoBackend(options = demoOptions()) {
         return state();
       }],
       ['POST', /^\/api\/drops$/, (_m, b) => {
-        follow().drops.unshift({ id: `dr-${Date.now()}`, text: String(b.text || ''), status: 'new', createdAt: '刚刚' });
+        const text = String(b.text || '');
+        const id = `dr-${Date.now()}`;
+        follow().drops.unshift({ id, text, status: 'new', createdAt: '刚刚' });
+        const url = text.match(/https?:\/\/\S+/)?.[0];
+        const read = url ? demoRead(url) : null;
+        db.state.drops = [{ id, text, status: 'new', dest: 'daily', at: stamp(), title: read?.title || null, quality: read ? read.quality : null, chars: read?.chars ?? null }, ...(db.state.drops || [])].slice(0, 20);
         return state();
       }],
     ];
@@ -484,19 +523,15 @@ export function createDemoBackend(options = demoOptions()) {
       if (r) {
         r.status = action === 'approve' ? 'approved' : 'rejected';
         r.reason = action === 'reject' ? String(b.reason || '') : null;
-        if (action === 'approve') db.state.sources.push(demoSource({ id: `req-${Date.now()}`, kind: r.kind, name: r.name, public: true, origin: 'request', removable: true, watch: 1 }));
+        if (action === 'approve' && !r.inPool) db.state.sources.push(demoSource({ id: `req-${Date.now()}`, kind: r.kind, name: r.name, public: true, origin: 'request', removable: true, watch: 1, spark: [0, 0, 0, 0, 0, 0, 0] }));
+        r.inPool = action === 'approve' || r.inPool;
       }
       db.state.sourcesView.requests.pending = db.state.sourcesView.requests.review.filter((x) => x.status === 'pending').length;
       refreshSources();
       return state();
     }],
     ['POST', /^\/api\/admin\/bridges\/x\/test$/, () => ({ bridge: db.state.sourcesView.bridges.x, ...state() })],
-    ['POST', /^\/api\/drops\/read$/, (_m, b) => ({
-      url: b.url, title: '演示：一篇读到全文的文章', author: '公众号：演示号', publishedAt: stamp(), kind: 'wechat', quality: 'full', chars: 5919, images: 6,
-      reader: '公众号读取器', site: '微信公众号', text: '这是演示数据。真实环境里，站长贴的链接会当场读全文，并把读取过程、读到多少字一起摆在这里。'.repeat(8),
-      steps: [{ tone: 'ok', text: '认出：公众号文章' }, { tone: 'ok', text: '用「公众号正文」读取器：读到全文 5,919 字 · 6 张配图' }],
-      sub: { kind: 'wechat-mp', name: '演示号', inPool: false, inCatalog: true, sourceId: null },
-    })],
+    ['POST', /^\/api\/drops\/read$/, (_m, b) => demoRead(String(b.url || ''))],
     ['POST', /^\/api\/drops\/glance$/, () => ({ ok: true, gist: '演示：一句话讲清这篇在说什么、新在哪里。', rel: '和你正在做的事有关' })],
     ['POST', /^\/api\/sources$/, (_m, b) => {
       const text = String(b.text || '').trim();

@@ -4,6 +4,7 @@ import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { safeUrl } from '../../core/format.js';
 import { Button } from '../../ui/Button.js';
+import { Menu } from '../../ui/Menu.js';
 import { openAuthDialog } from '../auth/index.js';
 import { Icon, Spinner } from './models/parts.js';
 import {
@@ -36,12 +37,22 @@ export function Spark({ values = [] }) {
   `;
 }
 
+/** 行尾 ⋯ 里的操作：测试、打开网站、移出公共池 / 删除自己的订阅。抓取出错时「重试」直接摆在外面，不进菜单。 */
+export function rowMenu(src, { failing = false, testing = false, website = '#' } = {}) {
+  return [
+    ...(src.runnable !== false && !failing ? [{ id: 'test', label: testing ? '测试中…' : '测试一下', disabled: testing, onSelect: () => testSource(src.id) }] : []),
+    ...(website !== '#' ? [{ id: 'site', label: '打开它的网站', onSelect: () => globalThis.open?.(website, '_blank', 'noopener') }] : []),
+    ...(src.removable ? [{ id: 'remove', label: src.public ? '移出公共池' : '删除这个订阅', danger: true, onSelect: () => deleteSource(src.id) }] : []),
+  ];
+}
+
 function SourceRow({ src, testing, readOnly = false, canManage = false, xDown = false }) {
   const [open, setOpen] = useState(false);
   const paused = xDown && src.kind === 'x-account' && src.on;
   const health = paused ? { tone: 'warn', text: '今天暂停：X 订阅桥不可用', failing: false } : sourceHealth(src);
   const website = safeUrl(src.websiteUrl);
   const f = src.funnel;
+  const menu = readOnly ? [] : rowMenu(src, { failing: health.failing, testing, website });
   return html`
     <li class=${cx('row-item source-row', !src.on && 'is-off')}>
       <div class="source-row-main">
@@ -58,18 +69,17 @@ function SourceRow({ src, testing, readOnly = false, canManage = false, xDown = 
       </div>
       ${src.spark ? html`<span class="sp-spk" title="近 7 天每天进来几条"><${Spark} values=${src.spark} /></span>` : null}
       <div class="muted source-row-stats">
-        ${readOnly ? `近 7 天看了 ${fmt(src.scanned)} 条` : html`近 7 天看了 ${fmt(src.scanned)} · 用上 <b>${src.picked || 0}</b>`}
+        ${readOnly ? `近 7 天看了 ${fmt(src.scanned)} 条` : html`近 7 天看了 ${fmt(src.scanned)} · 用上 <b>${fmt(src.used ?? src.picked)}</b> · 进卡 <b>${fmt(src.cards ?? src.picked)}</b>`}
       </div>
       ${!readOnly ? html`
         <div class="source-row-actions">
           ${f ? html`<button type="button" class=${cx('sp-more', open && 'is-open')} aria-expanded=${open} title="这一轮抓了什么" onClick=${() => setOpen(!open)}><${Icon} name="chev" /></button>` : null}
-          ${src.runnable !== false ? html`
-            <${Button} size="sm" variant=${health.failing ? 'primary' : undefined} busy=${testing} busyLabel=${health.failing ? '重试中…' : '测试中…'}
-              onClick=${() => testSource(src.id)}>${health.failing ? '重试' : '测试'}</${Button}>
-          ` : null}
+          ${health.failing && src.runnable !== false ? html`
+            <${Button} size="sm" variant="primary" busy=${testing} busyLabel="重试中…" onClick=${() => testSource(src.id)}>重试</${Button}>
+          ` : testing ? html`<span class="sp-testing"><${Spinner} />测试中…</span>` : null}
           <button type="button" role="switch" aria-checked=${src.on} aria-label=${`${src.on ? '关掉' : '打开'}「${src.name}」`}
             class=${cx('sp-sw', src.on && 'is-on')} onClick=${() => toggleSource(src.id)}></button>
-          ${src.removable ? html`<${Button} size="sm" variant="ghost" onClick=${() => deleteSource(src.id)}>${src.public ? '移出' : '删除'}</${Button}>` : null}
+          ${menu.length ? html`<${Menu} label=${`「${src.name}」的更多操作`} items=${menu} />` : null}
         </div>
       ` : null}
       ${open && f ? html`
@@ -199,16 +209,33 @@ function XBanner({ x, canManage, count }) {
   `;
 }
 
-function Summary({ sources }) {
+/** 「今早 07:38 这一轮」/「11-26 这一轮」：后端给了 round 就用它，否则退回近 7 天合计。 */
+export function roundLabel(round, today) {
+  if (!round) return '';
+  const hm = round.at ? new Date(round.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+  if (round.day === today) return `今早${hm ? ` ${hm}` : ''} 这一轮`;
+  return `${String(round.day || '').slice(5)} 这一轮`;
+}
+
+function Summary({ sources, round, today }) {
   const pool = sources.filter((s) => s.public !== false);
   const on = sources.filter((s) => s.on).length;
   const scanned = sources.reduce((n, s) => n + (s.scanned || 0), 0);
-  const used = sources.reduce((n, s) => n + (s.picked || 0), 0);
+  const used = sources.reduce((n, s) => n + (s.used ?? s.picked ?? 0), 0);
+  const cards = sources.reduce((n, s) => n + (s.cards ?? s.picked ?? 0), 0);
   return html`
     <div class="sp-sum">
       <div><b>${pool.length}</b><span>公共池里的信源</span></div>
       <div><b>${on}</b><span>你开着的（关掉的不进你的晨报）</span></div>
-      <div class="is-flow"><span>近 7 天</span><div class="sp-flow"><b>${fmt(scanned)}</b> 条抓到 <i>→</i> <b>${fmt(used)}</b> 条用上写进卡</div></div>
+      ${round ? html`
+        <div class="is-flow"><span>${roundLabel(round, today)}</span><div class="sp-flow">
+          <span><b>${fmt(round.fetched)}</b> 条抓到</span><i>→</i><span><b>${fmt(round.deduped)}</b> 去重后</span><i>→</i><span><b>${fmt(round.shifts)}</b> 筛进变化</span><i>→</i><span><b>${fmt(round.cards)}</b> 张卡</span>
+        </div></div>
+      ` : html`
+        <div class="is-flow"><span>近 7 天</span><div class="sp-flow">
+          <span><b>${fmt(scanned)}</b> 条看过</span><i>→</i><span><b>${fmt(used)}</b> 条用上</span><i>→</i><span><b>${fmt(cards)}</b> 次进卡</span>
+        </div></div>
+      `}
     </div>
   `;
 }
@@ -317,6 +344,7 @@ function ReviewCard({ r }) {
       <div class="sp-raw">${r.raw}</div>
       ${r.why ? html`<div class="sp-quote">“${r.why}”</div>` : null}
       ${lines.length ? html`<div class="sp-rec"><${PreviewLines} lines=${lines} /></div>` : null}
+      ${r.inPool && !done ? html`<div class="sp-rec"><${PreviewLines} lines=${[{ tone: 'muted', text: '已经在公共池里——通过即可，申请人会看到「已在池里，打开就行」' }]} /></div>` : null}
       ${r.reason ? html`<div class="sp-note">原因：${r.reason}</div>` : null}
       ${done ? null : html`<div class="sp-ai"><${Icon} name="spark" />AI 预审：下一期上线（先试抓、看更新频率、判断和「做东西」的相关度，给你建议）</div>`}
       ${done ? null : rejecting ? html`
@@ -329,7 +357,7 @@ function ReviewCard({ r }) {
         <div class="sp-req-a">
           ${blocked
             ? html`<${Button} size="sm" busy=${busy} onClick=${() => rejectRequest(r.id, '目录里暂时没有这个号，已记下')}>记下，暂不支持</${Button}>`
-            : html`<${Button} size="sm" variant="primary" busy=${busy} onClick=${() => approveRequest(r.id, r.name)}>通过，加入公共池</${Button}>`}
+            : html`<${Button} size="sm" variant="primary" busy=${busy} onClick=${() => approveRequest(r.id, r.name, r.inPool)}>${r.inPool ? '通过（已在池里）' : '通过，加入公共池'}</${Button}>`}
           <${Button} size="sm" variant="ghost" onClick=${() => setRejecting(true)}>拒绝…</${Button}>
         </div>
       `}
@@ -413,7 +441,7 @@ export function SourcesPane() {
         <h3 class="settings-h">信号源</h3>
         <span class="settings-note">全站共用一个信源池：每天抓一次、筛一次，你只管开关想看的${canManage ? '；成员加的源要你点头才进池' : ''}</span>
       </div>
-      <${Summary} sources=${sources} />
+      <${Summary} sources=${sources} round=${view.round} today=${server.day} />
       <${XBanner} x=${x} canManage=${canManage} count=${xCount} />
       <div class="sp-tabs" role="tablist" aria-label="信号源分页">
         ${tabs.map(([id, label, n, hot]) => html`

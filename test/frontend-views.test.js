@@ -27,6 +27,7 @@ const { html } = await web('core/html.js');
 const store = await web('core/store.js');
 const { createDemoFixtures } = await web('dev/fixtures.js');
 const { SettingsDialog } = await web('features/settings/SettingsDialog.js');
+const { rowMenu } = await web('features/settings/SourcesPane.js');
 const mv = await web('features/settings/model-view.js');
 const health = await web('features/settings/source-health.js');
 const { createDemoBackend } = await web('dev/demo-api.js');
@@ -900,7 +901,7 @@ test('丢给小念：弹窗用原生 dialog，含说明、输入框和两个去�
   store.patch('shell', { dropOpen: true });
   const out = renderToString(html`<${DropDialog} />`);
   assert.match(out, /<dialog[^>]*class="ui-dialog is-narrow"/);
-  for (const text of ['丢给小念', '刷到一条线索', '放入明天早上自动筛选优先评估', '直接放进「跟进 → 在等」替我守着条件', '丢进去', '取消']) assert.ok(out.includes(text), `缺少「${text}」`);
+  for (const text of ['丢给小念', '刷到一条线索', '明早优先评估', '放进明天早上的筛选', '放进「在等」', '替你守着条件', '丢进去', '取消']) assert.ok(out.includes(text), `缺少「${text}」`);
   assert.match(out, /type="radio" name="dest" value="daily" checked/);
   assert.doesNotMatch(out, /style="/);
 });
@@ -917,7 +918,7 @@ test('信号源 v3：站长看到审核页签和 X 桥中断横幅（含自建 R
     funnel: { got: 20, rt: 6, reply: 9, old: 3, keep: 2, via: 'fxtwitter' } }];
   store.setServerState({ ...fx.state, sources, sourcesView: view(true) });
   let out = renderTab('sources');
-  for (const text of ['审核', 'X 账号今天抓不到', '自建 RSSHub', 'NIAN_X_BRIDGE=rsshub', '再试一次', '移出', '395']) assert.ok(out.includes(text), `站长缺少「${text}」`);
+  for (const text of ['审核', 'X 账号今天抓不到', '自建 RSSHub', 'NIAN_X_BRIDGE=rsshub', '再试一次', '「@karpathy」的更多操作', '395']) assert.ok(out.includes(text), `站长缺少「${text}」`);
   assert.match(out, /sp-cnt is-hot[^>]*>1</);
   store.patch('settings', { sourcesTab: 'req' });
   out = renderTab('sources');
@@ -929,7 +930,47 @@ test('信号源 v3：站长看到审核页签和 X 桥中断横幅（含自建 R
   assert.ok(!out.includes('NIAN_X_BRIDGE'), '成员看不到部署步骤');
   assert.ok(!out.includes('通过，加入公共池'));
   store.patch('settings', { sourcesTab: 'pool' });
-  assert.ok(!renderTab('sources').includes('>移出<'), '成员不能移出公共源');
+  const labels = (src) => rowMenu(src).map((m) => m.label);
+  assert.deepEqual(labels({ id: 'x1', public: true, removable: false }), ['测试一下'], '成员的公共源只能测试');
+  assert.deepEqual(labels({ id: 'x1', public: true, removable: true }), ['测试一下', '移出公共池']);
+  assert.deepEqual(labels({ id: 'p1', public: false, removable: true }), ['测试一下', '删除这个订阅']);
+});
+
+test('信号源 v3.1：今早这一轮漏斗、看了/用上/进卡、已在池里的申请、设置导航待审角标', () => {
+  const fx = seed();
+  const day = fx.state.day;
+  const sources = [{ id: 'x1', kind: 'x-account', name: '@karpathy', on: true, public: true, origin: 'admin', watch: 3, spark: [1, 0, 2, 0, 1, 0, 3], scanned: 70, used: 9, cards: 2, picked: 2, removable: true }];
+  const sourcesView = {
+    canManage: true, bridges: { x: { via: 'fxtwitter', ok: true } },
+    requests: { pending: 2, mine: [], review: [{ id: 'r1', who: '阿青', kind: 'x-account', name: '@karpathy', raw: '@karpathy', status: 'pending', inPool: true, at: new Date().toISOString(), preview: { lines: [] } }] },
+    catalog: { total: 395, enabled: 2 },
+    round: { day, at: `${day}T07:38:00+08:00`, fetched: 1872, deduped: 1204, shifts: 86, cards: 4 },
+  };
+  store.setServerState({ ...fx.state, sources, sourcesView });
+  let out = renderTab('sources');
+  for (const text of ['今早', '这一轮', '1,872', '1,204', '去重后', '筛进变化', '张卡', '用上 <b>9</b>', '进卡 <b>2</b>']) assert.ok(out.includes(text), `缺少「${text}」`);
+  assert.match(out, /settings-menu-badge[^>]*>2</);
+  store.patch('settings', { sourcesTab: 'req' });
+  out = renderTab('sources');
+  for (const text of ['通过（已在池里）', '已经在公共池里']) assert.ok(out.includes(text), `缺少「${text}」`);
+  store.patch('settings', { sourcesTab: 'pool' });
+
+  store.setServerState({ ...fx.state, sources, sourcesView: { ...sourcesView, round: null } });
+  out = renderTab('sources');
+  assert.ok(out.includes('近 7 天') && out.includes('次进卡'), '没有 round 时退回近 7 天');
+  assert.doesNotMatch(out, /style="/);
+});
+
+test('丢给小念 v3.1：没贴链接时列出最近丢的，读到全文的标「全文」', () => {
+  const fx = seed();
+  store.setServerState({ ...fx.state, drops: [
+    { id: 'd1', text: 'https://mp.weixin.qq.com/s/x', title: 'Agent 记忆的三种做法', quality: 'full', chars: 5956, dest: 'daily', status: 'new', at: new Date().toISOString() },
+    { id: 'd2', text: '一个念头', title: null, quality: null, dest: 'daily', status: '读完了，没有写成卡：太泛', at: new Date().toISOString() },
+  ] });
+  store.patch('shell', { dropOpen: true });
+  const out = renderToString(html`<${DropDialog} />`);
+  for (const text of ['最近丢的', 'Agent 记忆的三种做法', '全文', '念头', '等明早筛选', '读完了，没有写成卡：太泛']) assert.ok(out.includes(text), `缺少「${text}」`);
+  assert.doesNotMatch(out, /style="/);
 });
 
 test('丢给小念 v3：成员贴链接时提示灰度并禁止提交；纯念头照常', () => {
