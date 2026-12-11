@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFixtureLlm } from '../server/llm/index.js';
-import { recordXBridge, runDaily } from '../server/pipeline/run.js';
+import { loadConfig } from '../server/config.js';
+import { fetchSharedSources, recordXBridge, runDaily } from '../server/pipeline/run.js';
 import { SOURCE_KINDS, sourceFromText, sourceRunnable, sourceWebsite, xWindowStart } from '../server/pipeline/sources.js';
+import { translateDay } from '../server/pipeline/translate.js';
+import { saveItemState } from '../server/visibility.js';
 import { createApi, setup } from './helpers.js';
 
 const sinceIso = '2026-12-01T00:00:00Z';
@@ -11,11 +14,12 @@ const wechatHtml = '<html><body><div id="js_content">文章正文</div><script>v
 const rssItem = (id, date = sinceIso) => `<item><guid>${id}</guid><link>https://example.org/${id}</link><title>更新 ${id}</title><pubDate>${date}</pubDate><description>更新摘要</description></item>`;
 const rss = (...items) => `<rss><channel>${items.join('')}</channel></rss>`;
 const atom = '<feed><entry><id>article</id><title>文章题目</title><link href="https://mp.weixin.qq.com/s/article"/><summary>文章摘要</summary></entry></feed>';
+const noSleep = async () => {};
 
 test('X RSSHub 桥采用配置的实例和账号，过滤旧帖并最多返回四十条', async () => {
   const source = sourceFromText('https://twitter.com/Test/', { xBridge: 'rsshub' });
   const items = await SOURCE_KINDS['x-account'](source, {
-    xBridge: 'rsshub', rsshubBase: 'https://rss.example.org', sinceIso,
+    xBridge: 'rsshub', rsshubBase: 'https://rss.example.org', sinceIso, sleep: noSleep,
     fetchImpl: async (url) => {
       assert.equal(url, 'https://rss.example.org/twitter/user/Test');
       return new Response(rss(rssItem('old', '2026-11-30'), ...Array.from({ length: 42 }, (_, n) => rssItem(n))));
@@ -48,17 +52,97 @@ test('fxtwitter 桥免费读时间线：去掉转发和回复，只收前一天�
   ];
   const urls = [];
   const items = await SOURCE_KINDS['x-account'](source, {
-    xBridge: 'fxtwitter', fxtwitterBase: 'https://fx.example.org', tz: 'Asia/Shanghai', now, politeMs: 0,
+    xBridge: 'fxtwitter', fxtwitterBase: 'https://fx.example.org', tz: 'Asia/Shanghai', now, sleep: noSleep,
     fetchImpl: async (url) => { urls.push(url); return Response.json(pages[urls.length - 1] || { code: 200, results: [] }); },
   });
   assert.deepEqual(urls, ['https://fx.example.org/2/profile/Test/statuses', 'https://fx.example.org/2/profile/Test/statuses?cursor=c2']);
   assert.deepEqual(items.map(it => [it.extId, it.author, it.score]), [['1', 'X：@Test', 9], ['4', 'X：@Test', null]]);
   assert.deepEqual({ ...items.stats, at: undefined }, { got: 5, rt: 1, reply: 1, old: 1, keep: 2, at: undefined, via: 'fxtwitter' });
   assert.equal(xWindowStart({ now: new Date(now), tz: 'Asia/Shanghai' }).toString(), String(Date.parse('2026-12-09T16:00:00Z')));
-  await assert.rejects(SOURCE_KINDS['x-account'](source, { xBridge: 'fxtwitter', fetchImpl: async () => Response.json({ code: 404, message: 'User not found' }) }),
+  await assert.rejects(SOURCE_KINDS['x-account'](source, { xBridge: 'fxtwitter', sleep: noSleep, fetchImpl: async () => Response.json({ code: 404, message: 'User not found' }) }),
     { message: /fxtwitter 不可用（404/ });
-  await assert.rejects(SOURCE_KINDS['x-account'](source, { xBridge: 'fxtwitter', fetchImpl: async () => new Response('x', { status: 503 }) }),
+  await assert.rejects(SOURCE_KINDS['x-account'](source, { xBridge: 'fxtwitter', sleep: noSleep, fetchImpl: async () => new Response('x', { status: 503 }) }),
     { message: /fxtwitter 不可用/ });
+});
+
+test('X 时间窗口覆盖时区切换和三天补抓，翻到第三页就结束', async () => {
+  const now = new Date('2026-10-05T00:00:00Z');
+  const tz = 'Australia/Sydney';
+  assert.equal(xWindowStart({ now, tz }), Date.parse('2026-10-03T14:00:00Z'));
+  assert.equal(xWindowStart({ now, tz, lastOkAt: '2026-10-03T02:00:00Z' }), Date.parse('2026-10-03T02:00:00Z'));
+  assert.equal(xWindowStart({ now, tz, lastOkAt: '2026-09-01T02:00:00Z' }), Date.parse('2026-10-02T00:00:00Z'));
+  const queries = [];
+  const items = await SOURCE_KINDS['x-account'](sourceFromText('@Test'), {
+    now, tz, xBridge: 'fxtwitter', sleep: noSleep,
+    fetchImpl: async (url) => {
+      queries.push(new URL(url).searchParams.get('cursor'));
+      const n = queries.length;
+      return Response.json({ code: 200, cursor: { bottom: String(n) }, results: [
+        { id: String(n), text: '原帖', author: { screen_name: 'Test' }, created_at: '2026-10-04T20:00:00Z' },
+      ] });
+    },
+  });
+  assert.deepEqual(queries, [null, '1', '2']);
+  assert.equal(items.stats.keep, 3);
+});
+
+test('X 共享抓取串行等待账号间隔，重试保留同日成功，下一轮全失败后可恢复', async () => {
+  const { db, config } = setup();
+  for (const name of ['first', 'second']) {
+    db.run(`INSERT INTO sources (id,kind,name,config,builtin,created_at) VALUES (?,'x-account',?,?,1,?)`,
+      name, name, JSON.stringify({ handle: name }), sinceIso);
+  }
+  let failed = new Set(['second']);
+  let active = false;
+  const events = [];
+  const ctx = {
+    xBridge: config.xBridge,
+    sleep: async (ms) => events.push(ms),
+    fetchImpl: async (url) => {
+      assert.equal(active, false);
+      active = true;
+      const handle = new URL(url).pathname.split('/')[3];
+      events.push(handle);
+      await Promise.resolve();
+      active = false;
+      if (failed.has(handle)) return Response.json({ code: 200, unexpected: true });
+      return Response.json({ code: 200, results: [
+        { id: '1', text: '原帖', author: { screen_name: handle }, created_timestamp: Math.floor(Date.now() / 1000) },
+        { id: '2', text: '转发', reposted_by: {}, created_timestamp: Math.floor(Date.now() / 1000) },
+      ] });
+    },
+  };
+  const day = '2026-12-10';
+  const sys = db.systemDb();
+  const result = await fetchSharedSources({ db, day, ctx });
+  assert.equal(result.first.fetched, 2);
+  assert.equal(result.first.fresh, 1);
+  assert.match(result.second.error, /格式不正确/);
+  const first = events.indexOf('first');
+  assert.equal(events[first + 2], 'second');
+  assert.ok(events[first + 1] > 0 && events[first + 1] <= 1500);
+  assert.equal(sys.kvGet('bridge:x').ok, true);
+  await fetchSharedSources({ db, day, ctx });
+  assert.equal(sys.kvGet('bridge:x').ok, true, '同日已经有一个账号成功，重试失败不代表桥故障');
+  failed = new Set(['first', 'second']);
+  await fetchSharedSources({ db, day: '2026-12-11', ctx });
+  assert.equal(sys.kvGet('bridge:x').ok, false);
+  failed.delete('second');
+  await fetchSharedSources({ db, day: '2026-12-11', ctx });
+  assert.equal(sys.kvGet('bridge:x').ok, true);
+});
+
+test('旧 twitterapi 配置转为 off 并提示', (t) => {
+  const { config } = setup();
+  const before = process.env.NIAN_X_BRIDGE;
+  t.after(() => {
+    if (before === undefined) delete process.env.NIAN_X_BRIDGE;
+    else process.env.NIAN_X_BRIDGE = before;
+  });
+  const warn = t.mock.method(console, 'warn', () => {});
+  process.env.NIAN_X_BRIDGE = 'twitterapi';
+  assert.equal(loadConfig({ root: config.root }).xBridge, 'off');
+  assert.match(warn.mock.calls[0].arguments[0], /twitterapi.*off/);
 });
 
 test('X 桥健康：同一轮全部失败记为中断并保留开始时间，任一成功即恢复', () => {
@@ -128,7 +212,7 @@ test('站长加的信源直接进公共池；目录外的公众号只在自建�
     assert.equal(url, 'https://api.fxtwitter.com/2/profile/Test/statuses');
     return fxPage('123', '测试帖子');
   };
-  const api = createApi({ db, config, llm, ctx: { fetchImpl } });
+  const api = createApi({ db, config, llm, ctx: { fetchImpl, sleep: noSleep } });
   await assert.rejects(api('POST', '/api/sources', {}, { text: 'https://mp.weixin.qq.com/s/challenge' }),
     { name: 'UserError', message: '公众号要求验证，稍后再试' });
   assert.equal(db.get("SELECT COUNT(*) AS n FROM sources WHERE kind='wechat-mp'").n, 0);
@@ -186,6 +270,38 @@ test('日批使用读到的投喂正文、作者和时间，读不到时保存�
   assert.equal(db.get('SELECT COUNT(*) AS n FROM user_item_rescues WHERE user_id=$user AND rescued=1').n, 2);
 });
 
+test('日批复用已存投递，成员旧链接不读取，摘要和写卡各取正文规定长度', async () => {
+  const { db, config } = setup();
+  const day = '2026-12-11';
+  const at = `${day}T01:00:00.000Z`;
+  const url = 'https://posts.example/article';
+  const body = `${'正'.repeat(1500)}${'文'.repeat(2500)}${'末'.repeat(300)}`;
+  const saved = { url, title: '已读文章', author: '作者', text: body, quality: 'full', chars: body.length };
+  db.run("INSERT INTO users (id,username,role,password_hash,created_at) VALUES ('member','member','member','x',?)", at);
+  const insert = "INSERT INTO drops (user_id,id,text,created_at,status,article) VALUES (?,?,?,?,'new',?)";
+  db.run(insert, db.userId, 'saved', `${'附'.repeat(300)} ${url}`, at, JSON.stringify(saved));
+  db.run(insert, db.userId, 'wall', 'https://www.zhihu.com/question/1', at, JSON.stringify({ quality: 'wall', title: '', text: '' }));
+  db.run(insert, 'member', 'legacy', url, at, null);
+  const ctx = { fetchImpl: async () => assert.fail('这些投递不用发请求') };
+  const llm = createFixtureLlm({ sift: { shifts: [], ignored: [] } });
+  await runDaily({ db, config, llm, day, ctx });
+  const member = db.forUser({ id: 'member', role: 'member' });
+  await runDaily({ db: member, config, llm, day, ctx });
+  assert.equal(db.get("SELECT summary FROM items WHERE id='drop:saved'").summary.split('\n')[1], `${'正'.repeat(1499)}…`);
+  assert.equal(db.get("SELECT summary FROM items WHERE id='drop:legacy'").summary, url);
+  assert.equal(db.get("SELECT article FROM drops WHERE id='legacy'").article, null);
+  assert.equal(JSON.parse(db.get("SELECT article FROM drops WHERE id='wall'").article).quality, 'wall');
+
+  db.run("INSERT INTO shifts (id,day,title,shift,owner_user_id) VALUES ('saved-shift',?,'已读材料','变化',$user)", day);
+  saveItemState(db, 'drop:saved', 'shift', '', 'saved-shift');
+  let excerpt;
+  await translateDay({ db, config, day, llm: createFixtureLlm({ translate: (req) => {
+    excerpt = req.shared.split(' | ').at(-1).trim();
+    return { cards: [], skipped: [], waitChecks: [], emptyNote: '' };
+  } }) });
+  assert.equal(excerpt, `${'正'.repeat(1500)}${'文'.repeat(2499)}…`);
+});
+
 test('定时与命令行日批只传 config 时也带上桥配置', async t => {
   const { db, config } = setup({ xBridge: 'fxtwitter' });
   t.after(() => db.close());
@@ -194,7 +310,7 @@ test('定时与命令行日批只传 config 时也带上桥配置', async t => {
   assert.deepEqual([s.kind, s.config.handle, s.enabled], ['x-account', 'Test', 1]);
   db.run(`INSERT INTO sources (id,kind,name,descr,config,enabled,builtin,created_at,owner_user_id)
     VALUES ('u-x',?,?,?,?,1,0,?,$user)`, s.kind, s.name, s.descr, JSON.stringify(s.config), sinceIso);
-  const run = await runDaily({ db, config, llm, day: '2026-12-08', ctx: { politeMs: 0, fetchImpl: async (url) => {
+  const run = await runDaily({ db, config, llm, day: '2026-12-08', ctx: { sleep: noSleep, fetchImpl: async (url) => {
     if (url.startsWith('https://api.fxtwitter.com/')) return fxPage('9', '新帖');
     return new Response(null, { status: 404 });
   } } });

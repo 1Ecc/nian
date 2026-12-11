@@ -109,6 +109,23 @@ test('成员导入 OPML 只记申请；站长导入进公共池，所有人都�
   assert.equal(again.added, 0, '同一地址不重复申请');
 });
 
+test('成员 OPML 最多申请 50 条，私有订阅不阻止站长把同一地址导入公共池', async () => {
+  const { db, owner, member } = twoUsers();
+  db.run(`INSERT INTO sources (id,kind,name,config,created_at,owner_user_id,origin)
+    VALUES ('old','rss','旧个人源','{"url":"https://f0.example/feed"}','2026-12-10',$user,'private')`);
+  db.run(`INSERT INTO sources (id,kind,name,config,created_at,owner_user_id,origin)
+    VALUES ('member-private','rss','成员旧个人源','{"url":"https://private.example/feed"}','2026-12-10','u2','private')`);
+  await assert.rejects(member('DELETE', '/api/sources/old'), { status: 404 });
+  await member('DELETE', '/api/sources/member-private');
+  assert.equal(db.get("SELECT id FROM sources WHERE id='member-private'"), undefined);
+  const importFeeds = (n) => ({ opml: `<opml><body>${Array.from({ length: n }, (_, i) => `<outline xmlUrl="https://f${i}.example/feed"/>`).join('')}</body></opml>` });
+  assert.equal((await owner('POST', '/api/sources/import-opml', importFeeds(1))).added, 1);
+  const result = await member('POST', '/api/sources/import-opml', importFeeds(60));
+  assert.deepEqual([result.added, result.skipped, result.overLimit], [49, 1, 10]);
+  assert.equal(result.state.sourcesView.requests.pending, 49);
+  assert.equal(result.state.sourcesView.requests.mine.length, 30);
+});
+
 test('HTTP：导出带附件头，导入允许 512KB 而其他路由仍是 64KB', async () => {
   const { db, config } = setup();
   const server = createServer({ db, config, llm: createFixtureLlm({}), now: () => new Date('2026-12-08T04:00:00Z') });

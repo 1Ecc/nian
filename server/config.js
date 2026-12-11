@@ -34,6 +34,7 @@ export function loadConfig(overrides = {}) {
   const env = process.env;
   const publicUrls = (env.NIAN_PUBLIC_URL ?? '').split(',').map(url => url.trim().replace(/\/$/, '')).filter(Boolean);
   const xBridge = env.NIAN_X_BRIDGE?.trim();
+  if (xBridge === 'twitterapi') console.warn('NIAN_X_BRIDGE=twitterapi 已停用，按 off 处理');
   const publicDailyTokens = Number(env.NIAN_PUBLIC_LLM_DAILY_TOKENS?.trim() || 400000);
   return {
     root,

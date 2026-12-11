@@ -17,7 +17,7 @@ import { ProfileDraft } from './pipeline/schemas.js';
 import { SOURCE_KINDS, sourceContext, sourceFeedUrl, sourceFromText, sourceRunnable, sourceWebsite } from './pipeline/sources.js';
 import { recordSourceFailure, recordSourceSuccess } from './pipeline/source-health.js';
 import { buildOpml, parseOpml } from './opml.js';
-import { addSource, approveRequest, glanceDrop, isAdmin, previewSource, readDrop, rejectRequest, removePublic, requestMany, submitDrop, testXBridge, toggleCatalog, withdrawRequest } from './source-pool.js';
+import { addSource, approveRequest, glanceDrop, isAdmin, previewSource, readDrop, rejectRequest, removePublic, requestMany, sourceKey, submitDrop, testXBridge, toggleCatalog, withdrawRequest } from './source-pool.js';
 import { listCatalog } from './pipeline/wechat-catalog.js';
 import { buildMorning, channels, PUSH_TITLE, sendAll } from './push.js';
 import { buildState } from './state.js';
@@ -35,7 +35,6 @@ const DRAFT_PROMPT = fs.readFileSync(new URL('./pipeline/prompts/profile-draft.m
 /** 路由返回它，表示整个响应不是 JSON（如文件下载）：{ type, filename, body }。 */
 export const RAW_RESPONSE = Symbol('raw-response');
 const MAX_OPML_IMPORT = 100;
-const feedKey = (url) => String(url).trim().toLowerCase().replace(/\/+$/, '');
 
 function pathParam(value) {
   try { return decodeURIComponent(value); } catch { throw new UserError('路径参数无效'); }
@@ -55,7 +54,7 @@ function userApi({ db, config, llm, ctx, now, user }) {
   const sourceCtx = { ...sourceContext(config, ctx), allowFakeIp: !config.allowRemote };
 
   const range = q => signalRange(q, today);
-  const poolCtx = () => ({ db, config, user, sourceCtx });
+  const poolCtx = () => ({ db, config, user, sourceCtx, day: today() });
   const admin = () => { if (!isAdmin(user)) throw new UserError('仅管理员可执行此操作', 403); };
 
   const logged = withCallLog(llm, db);
@@ -160,8 +159,10 @@ function userApi({ db, config, llm, ctx, now, user }) {
     ['GET', /^\/api\/wechat-catalog$/, () => listCatalog(db)],
     ['POST', /^\/api\/admin\/wechat-catalog\/toggle$/, (_m, body) => {
       admin();
-      const enabled = toggleCatalog(db, String(body.name || ''), { user });
-      return { enabled, catalog: listCatalog(db), ...state() };
+      if (body.enabled !== undefined && typeof body.enabled !== 'boolean') throw new UserError('enabled 必须是布尔值');
+      const enabled = toggleCatalog(db, String(body.name || ''), { user, enabled: body.enabled });
+      const snapshot = state();
+      return { ...snapshot, enabled, catalog: listCatalog(db), state: snapshot };
     }],
     ['POST', /^\/api\/admin\/bridges\/x\/test$/, async () => { admin(); return { bridge: await testXBridge(db, sourceCtx), ...state() }; }],
     ['GET', /^\/api\/sources\/export\.opml$/, () => {
@@ -188,11 +189,12 @@ function userApi({ db, config, llm, ctx, now, user }) {
         }
         return { ...requestMany(db, feeds), invalid, requested: true, state: state() };
       }
-      const known = new Set(db.all(`SELECT config FROM ${visibleSources} WHERE kind='rss'`).map((r) => feedKey(sourceFeedUrl(JSON.parse(r.config)))));
       let added = 0;
       let skipped = 0;
       const invalid = [];
       db.tx(() => {
+        const known = new Set(db.all("SELECT config FROM sources WHERE owner_user_id IS NULL AND builtin=1 AND kind='rss'")
+          .map((r) => sourceKey('rss', JSON.parse(r.config))));
         for (const f of found.slice(0, MAX_OPML_IMPORT)) {
           let s;
           try {
@@ -203,7 +205,7 @@ function userApi({ db, config, llm, ctx, now, user }) {
             invalid.push({ url: clip(f.xmlUrl, 200), reason: err instanceof UserError ? err.message : '无法识别' });
             continue;
           }
-          const key = feedKey(sourceFeedUrl(s.config));
+          const key = sourceKey('rss', s.config);
           if (known.has(key)) { skipped += 1; continue; }
           known.add(key);
           db.run(
@@ -252,7 +254,7 @@ function userApi({ db, config, llm, ctx, now, user }) {
             const sharedKey = `shared:${today()}`;
             const shared = system.kvGet(sharedKey);
             if (shared?.bySource?.[s.id]?.error) {
-              shared.bySource[s.id] = { fetched: items.length, fresh: shared.bySource[s.id].fresh || 0 };
+              shared.bySource[s.id] = { fetched: items.stats?.got ?? items.length, fresh: shared.bySource[s.id].fresh || 0 };
               system.kvSet(sharedKey, shared);
             }
           }

@@ -2,7 +2,7 @@
 //   { extId, url, title, summary, author, publishedAt, score }
 // 选型理由、访问限制和成本见 docs/调研-信号源.md。
 import { fetch as proxyFetch, Socks5ProxyAgent } from 'undici';
-import { clip, decodeEntities, evidenceUrl, fetchJson, isPublicHttpUrl, nowIso, sleep, stripHtml } from '../util.js';
+import { clip, dayOf, decodeEntities, evidenceUrl, fetchJson, isPublicHttpUrl, nowIso, shiftDay, sleep, stripHtml } from '../util.js';
 import { UserError } from '../follow.js';
 import { fetchPublicText } from './drop-page.js';
 import { isWechatArticle, parseWechat, wechatBizFromHtml, WechatVerificationError } from '../readers/wechat.js';
@@ -212,7 +212,7 @@ const since = (items, sinceIso) => {
 };
 
 async function fetchFeed(url, ctx) {
-  const xml = await fetchPublicText(url, { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp) });
+  const xml = await fetchPublicText(url, { ...ctx, headers: { 'User-Agent': `Mozilla/5.0 ${UA}` } });
   return since(parseFeed(xml), ctx.sinceIso);
 }
 
@@ -225,27 +225,33 @@ const xBridgeOn = ({ xBridge }) => X_BRIDGES.has(xBridge);
 const wechatBridgeOn = (cfg, { wechatRssBase }) => Boolean(cfg?.feedUrl || wechatRssBase);
 const X_PAGES = 3;
 const X_LOOKBACK_DAYS = 3;
+const X_PAUSE_MS = 1500;
+let lastX;
 
-function xHandle(text) {
+export function xHandle(text) {
   const home = text.match(/^https?:\/\/(?:www\.)?(?:x\.com|(?:mobile\.)?twitter\.com)\/@?([a-z0-9_]{1,15})(?:\/status\/\d+)?\/?(?:[?#].*)?$/i);
   return home?.[1] || text.match(/^@([a-z0-9_]{1,15})$/i)?.[1] || '';
 }
 
 /** 某时区里某天 00:00 对应的 UTC 时刻。 */
 function zonedMidnight(day, tz) {
-  const guess = Date.parse(`${day}T00:00:00Z`);
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-    .formatToParts(new Date(guess)).reduce((o, p) => ({ ...o, [p.type]: p.value }), {});
-  const asLocal = Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:00Z`);
-  return guess - (asLocal - guess);
+  const utc = Date.parse(`${day}T00:00:00Z`);
+  const format = new Intl.DateTimeFormat('sv-SE', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+  let lo = utc - 86400000;
+  let hi = utc + 86400000;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (format.format(mid) < day) lo = mid;
+    else hi = mid;
+  }
+  return hi;
 }
 
 /**
  * X 账号的收帖窗口：前一天 00:00（站点时区）起；上次成功更早时从上次成功起补抓，最多回溯 3 天。
  */
 export function xWindowStart({ now = new Date(), tz = 'Asia/Shanghai', lastOkAt = null } = {}) {
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now);
-  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  const yesterday = shiftDay(dayOf(now, tz), -1);
   let start = zonedMidnight(yesterday, tz);
   const last = Date.parse(lastOkAt || '');
   if (Number.isFinite(last) && last < start) start = Math.max(last, +now - X_LOOKBACK_DAYS * 86400000);
@@ -265,24 +271,26 @@ async function fetchFxTwitter(handle, author, source, ctx) {
   const stats = { got: 0, rt: 0, reply: 0, old: 0, keep: 0, at: nowIso(), via: 'fxtwitter' };
   const out = [];
   let cursor = '';
-  for (let page = 0; page < X_PAGES; page += 1) {
+  const pages = Math.min(X_PAGES, ctx.maxPages ?? X_PAGES);
+  for (let page = 0; page < pages; page += 1) {
     const url = `${base}/2/profile/${encodeURIComponent(handle)}/statuses${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`;
     let data;
     try {
-      data = JSON.parse(await fetchPublicText(url, { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp), timeoutMs: 15000 }));
+      data = JSON.parse(await fetchPublicText(url, { ...ctx, headers: { 'User-Agent': `Mozilla/5.0 ${UA}` } }));
     } catch (err) {
       const why = /返回 (\d+)/.exec(err?.message || '')?.[1];
       throw new Error(`fxtwitter 不可用${why ? `（${why}）` : ''}`, { cause: err });
     }
-    if (data?.code && data.code !== 200) throw new Error(`fxtwitter 不可用（${data.code}${data.message ? ` ${String(data.message).slice(0, 40)}` : ''}）`);
-    const results = Array.isArray(data?.results) ? data.results : [];
+    if (Number.isInteger(data?.code) && data.code !== 200) throw new Error(`fxtwitter 不可用（${data.code}）`);
+    if (!Array.isArray(data?.results)) throw new Error('fxtwitter 返回的时间线格式不正确');
+    const results = data.results;
     let oldest = Infinity;
     for (const t of results) {
       stats.got += 1;
       const at = tweetTime(t);
       if (Number.isFinite(at)) oldest = Math.min(oldest, at);
       const by = String(t?.author?.screen_name || '');
-      if (t?.reposted_by || (by && by.toLowerCase() !== handle.toLowerCase())) { stats.rt += 1; continue; }
+      if (t?.reposted_by || by.toLowerCase() !== handle.toLowerCase()) { stats.rt += 1; continue; }
       if (t?.replying_to) { stats.reply += 1; continue; }
       if (!Number.isFinite(at) || at < start) { stats.old += 1; continue; }
       const text = typeof t.text === 'string' ? t.text : '';
@@ -294,8 +302,8 @@ async function fetchFxTwitter(handle, author, source, ctx) {
       });
     }
     cursor = data?.cursor?.bottom || '';
-    if (!cursor || !results.length || oldest < start) break;
-    await sleep(ctx.politeMs ?? 1500);
+    if (!cursor || !results.length || oldest < start || page + 1 === pages) break;
+    await (ctx.sleep ?? sleep)(X_PAUSE_MS);
   }
   stats.keep = out.length;
   Object.defineProperty(out, 'stats', { value: stats, enumerable: false });
@@ -308,9 +316,22 @@ async function fetchXAccount(source, ctx) {
   const handle = /^[a-z0-9_]{1,15}$/i.test(saved) ? saved : xHandle(saved);
   if (!handle) throw new Error('请添加有效的 X 账号主页或 @账号名');
   const author = `X：@${handle}`;
-  if (ctx.xBridge === 'fxtwitter') return fetchFxTwitter(handle, author, source, ctx);
-  const items = await fetchFeed(rsshubUrl(`/twitter/user/${handle}`, ctx.rsshubBase), ctx);
-  return items.slice(0, 40).map(it => ({ ...it, author, score: null }));
+  const previous = lastX;
+  const job = (async () => {
+    if (previous) {
+      await previous.done;
+      ctx.signal?.throwIfAborted();
+      const wait = X_PAUSE_MS - (performance.now() - previous.finished);
+      if (wait > 0) await (ctx.sleep ?? sleep)(Math.ceil(wait));
+    }
+    ctx.signal?.throwIfAborted();
+    if (ctx.xBridge === 'fxtwitter') return fetchFxTwitter(handle, author, source, ctx);
+    const items = await fetchFeed(rsshubUrl(`/twitter/user/${handle}`, ctx.rsshubBase), ctx);
+    return items.slice(0, 40).map(it => ({ ...it, author, score: null }));
+  })();
+  const entry = { done: job.catch(() => {}).finally(() => { entry.finished = performance.now(); }) };
+  lastX = entry;
+  return job;
 }
 
 async function fetchWechatMp(source, ctx) {

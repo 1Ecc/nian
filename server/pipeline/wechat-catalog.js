@@ -74,7 +74,7 @@ export function listCatalog(db) {
   return {
     syncedAt: rows.reduce((m, r) => (r.synced_at > m ? r.synced_at : m), ''),
     total: rows.length,
-    enabled: enabled.size,
+    enabled: rows.filter((r) => enabled.has(r.name)).length,
     items: rows.map((r) => ({ name: r.name, category: r.category, related: Boolean(r.related), enabled: enabled.has(r.name), sourceId: enabled.get(r.name) || null })),
   };
 }

@@ -2,48 +2,71 @@
 // 这里放识别预览、申请与审核、公众号目录上架、信源页视图，以及「丢给小念」的当场读取。
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { UserError } from './follow.js';
+import { saveWish, UserError } from './follow.js';
 import { LlmError, LlmPending } from './llm/index.js';
-import { SOURCE_KINDS, resolveWechatSource, sourceFeedUrl, sourceFromText, sourceRunnable } from './pipeline/sources.js';
+import { SOURCE_KINDS, resolveWechatSource, sourceFeedUrl, sourceFromText, sourceRunnable, xHandle } from './pipeline/sources.js';
 import { recordSourceFailure, recordSourceSuccess } from './pipeline/source-health.js';
 import { recordXBridge } from './pipeline/run.js';
 import { catalogEntry, listCatalog } from './pipeline/wechat-catalog.js';
-import { readFull } from './readers/full.js';
-import { clip, isPublicHttpUrl, nowIso, shiftDay } from './util.js';
+import { PublicFetchError } from './pipeline/drop-page.js';
+import { dropArticle, readFull } from './readers/full.js';
+import { clip, dayOf, isPublicHttpUrl, nowIso, shiftDay } from './util.js';
+import { funnel } from './signals.js';
+import { visibleItems, visibleSources } from './visibility.js';
 
 export const isAdmin = (user) => user?.role === 'owner';
-const PROBE_MS = 9000;
+const PROBE_MS = 8000;
 const MAX_MEMBER_IMPORT = 50;
-const REJECT_DEFAULT = '和「做东西」关系不大';
-
-const feedKey = (url) => String(url || '').trim().toLowerCase().replace(/\/+$/, '');
 
 /** 同一个信源的规范化标识，用来去重。 */
 export function sourceKey(kind, config = {}) {
-  if (kind === 'x-account') return `x:${String(config.handle || '').toLowerCase()}`;
+  if (kind === 'x-account') {
+    const handle = String(config.handle || '');
+    return `x:${(xHandle(handle) || handle).toLowerCase()}`;
+  }
   if (kind === 'wechat-mp') return `wx:${config.name || config.biz || config.articleUrl || ''}`;
   if (kind === 'keyword') return `kw:${String(config.q || '').toLowerCase()}`;
-  if (kind === 'rss') return `rss:${feedKey(sourceFeedUrl(config))}`;
+  if (kind === 'rss') {
+    const raw = sourceFeedUrl(config);
+    if (!URL.canParse(raw)) return `rss:${raw || ''}`;
+    const url = new URL(raw);
+    return `rss:${url.origin}${url.pathname.replace(/\/+$/, '')}${url.search}`;
+  }
   return `${kind}:${JSON.stringify(config)}`;
 }
 
 const PUBLIC = 'owner_user_id IS NULL AND builtin=1';
 
 function publicByKey(db, key) {
-  for (const s of db.all(`SELECT id, kind, name, config FROM sources WHERE ${PUBLIC}`)) {
-    if (sourceKey(s.kind, JSON.parse(s.config)) === key) return s;
-  }
-  return null;
+  return db.all(`SELECT id, kind, name, config FROM sources WHERE ${PUBLIC}`)
+    .find((s) => sourceKey(s.kind, JSON.parse(s.config)) === key) || null;
 }
+
+const requestKey = (r) => sourceKey(r.kind, JSON.parse(r.config));
+const pendingKeys = (db) => new Set(db.all("SELECT kind, config FROM source_requests WHERE user_id=$user AND status='pending'").map(requestKey));
 
 function watchCount(db, sourceId) {
   return db.get(`SELECT COUNT(*) AS n FROM users u WHERE u.disabled=0 AND NOT EXISTS (
     SELECT 1 FROM user_source_prefs p WHERE p.user_id=u.id AND p.source_id=? AND p.enabled=0)`, sourceId).n;
 }
 
-const withTimeout = (promise, ms = PROBE_MS) => Promise.race([
-  promise, new Promise((_, reject) => setTimeout(() => reject(new Error('试抓超时')), ms).unref?.()),
-]);
+async function withTimeout(work, ms) {
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error('试抓超时');
+      reject(error);
+      controller.abort(error);
+    }, ms);
+    timer.unref();
+  });
+  try {
+    return await Promise.race([work(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const line = (tone, text) => ({ tone, text });
 const fmtTime = (iso, tz) => {
@@ -79,7 +102,7 @@ async function probe(s, { sourceCtx, config }) {
   try {
     if (s.kind === 'x-account') {
       if (config.xBridge === 'off') return [line('muted', '站点没开 X 订阅桥，先记下')];
-      const items = await withTimeout(SOURCE_KINDS['x-account']({ ...s, last_ok_at: null }, { ...sourceCtx, sinceIso: since7, politeMs: 0 }));
+      const items = await SOURCE_KINDS['x-account']({ ...s, last_ok_at: null }, { ...sourceCtx, sinceIso: since7 });
       const st = items.stats;
       if (st) {
         lines.push(line('ok', `${st.via === 'fxtwitter' ? 'fxtwitter' : 'RSSHub'} 试抓：${st.got} 条，前一天和当天的原帖 ${st.keep} 条`));
@@ -89,8 +112,8 @@ async function probe(s, { sourceCtx, config }) {
       }
       return lines;
     }
-    if (s.kind === 'rss' || (s.kind === 'wechat-mp' && s.config.feedUrl)) {
-      const items = await withTimeout(SOURCE_KINDS[s.kind]({ ...s, last_ok_at: null }, { ...sourceCtx, sinceIso: since7 }));
+    if (s.kind === 'rss' || (s.kind === 'wechat-mp' && !s.unsupported)) {
+      const items = await SOURCE_KINDS[s.kind]({ ...s, last_ok_at: null }, { ...sourceCtx, sinceIso: since7 });
       lines.push(line(items.length ? 'ok' : 'muted', items.length ? `试抓：近 7 天 ${items.length} 篇` : '试抓成功，但近 7 天没有新内容'));
       const latest = items.filter((it) => it.publishedAt).sort((a, b) => b.publishedAt.localeCompare(a.publishedAt))[0] || items[0];
       if (latest) lines.push(line('muted', `最新：${fmtTime(latest.publishedAt, config.tz)}《${clip(latest.title, 40)}》`));
@@ -105,8 +128,20 @@ async function probe(s, { sourceCtx, config }) {
 }
 
 /** 输入即预览：识别、去重、目录命中、真实试抓。 */
-export async function previewSource(text, { db, config, user, sourceCtx }) {
-  const s = await recognize(text, { config, sourceCtx, db });
+export async function previewSource(text, ctx) {
+  const deadline = performance.now() + PROBE_MS;
+  try {
+    const s = await withTimeout((signal) => recognize(text, {
+      ...ctx, sourceCtx: { ...ctx.sourceCtx, allowFakeIp: false, signal },
+    }), PROBE_MS);
+    return await previewRecognized(s, ctx, Math.max(0, deadline - performance.now()));
+  } catch (err) {
+    if (err.message === '试抓超时') throw new UserError(err.message, 408);
+    throw err;
+  }
+}
+
+async function previewRecognized(s, { db, config, user, sourceCtx }, ms = PROBE_MS) {
   const admin = isAdmin(user);
   const key = sourceKey(s.kind, s.config);
   const pool = publicByKey(db, key);
@@ -125,7 +160,9 @@ export async function previewSource(text, { db, config, user, sourceCtx }) {
       return { kind: s.kind, name: s.name, lines, dup: null, catalog: false, canSubmit: !admin };
     }
   }
-  lines.push(...await probe(s, { sourceCtx, config }));
+  const timedProbe = (signal) => probe(s, { sourceCtx: { ...sourceCtx, allowFakeIp: false, signal }, config });
+  const probed = ms < 1 ? [] : await withTimeout(timedProbe, ms).catch(() => []);
+  lines.push(...(probed.length ? probed : [line('bad', '试抓超时'), line('muted', '申请照样记下，站长会再试')]));
   return { kind: s.kind, name: s.name, lines, dup: null, catalog: Boolean(s.catalog), canSubmit: true };
 }
 
@@ -145,24 +182,28 @@ const descrOf = (s, config) => {
 /** 站长加：直接入池。成员加：记一条申请。 */
 export async function addSource(body, ctx) {
   const { db, config, user } = ctx;
-  const s = await recognize(body.text, ctx);
+  const s = await recognize(body.text, { ...ctx, sourceCtx: { ...ctx.sourceCtx, allowFakeIp: false } });
   const key = sourceKey(s.kind, s.config);
-  const pool = publicByKey(db, key);
-  if (pool) throw new UserError(`「${pool.name}」已在公共池，打开就行`, 409);
-  if (isAdmin(user)) {
-    if (s.unsupported) throw new UserError(`「${s.name}」不在 Wechat2RSS 目录里，暂时订不了`, 409);
-    insertPublic(db, { ...s, descr: descrOf(s, config) }, { origin: s.catalog ? 'catalog' : 'admin', addedBy: user.id });
-    return { added: true };
-  }
-  if (db.get("SELECT 1 FROM source_requests WHERE user_id=$user AND feed_key=? AND status='pending'", key)) {
-    throw new UserError('你已经申请过这个信源，等站长看过', 409);
-  }
-  let preview = null;
-  try { preview = await previewSource(body.text, ctx); } catch { preview = null; }
-  db.run(`INSERT INTO source_requests (id,user_id,raw_text,why,kind,name,config,feed_key,preview,status,created_at)
-    VALUES (?,$user,?,?,?,?,?,?,?,'pending',?)`, crypto.randomUUID(), clip(String(body.text).trim(), 300), clip(String(body.why || '').trim(), 200),
-  s.kind, s.name, JSON.stringify(s.config), key, JSON.stringify(preview || {}), nowIso());
-  return { requested: true };
+  const admin = isAdmin(user);
+  const check = () => {
+    const pool = publicByKey(db, key);
+    if (pool) throw new UserError(`「${pool.name}」已在公共池，打开就行`, 409);
+    if (!admin && pendingKeys(db).has(key)) throw new UserError('你已经申请过这个信源，等站长看过', 409);
+  };
+  check();
+  const preview = admin ? null : await previewRecognized(s, ctx).catch(() => ({}));
+  return db.tx(() => {
+    check();
+    if (admin) {
+      if (s.unsupported) throw new UserError(`「${s.name}」不在 Wechat2RSS 目录里，暂时订不了`, 409);
+      insertPublic(db, { ...s, descr: descrOf(s, config) }, { origin: s.catalog ? 'catalog' : 'admin', addedBy: user.id });
+      return { added: true };
+    }
+    db.run(`INSERT INTO source_requests (id,user_id,raw_text,why,kind,name,config,feed_key,preview,status,created_at)
+      VALUES (?,$user,?,?,?,?,?,?,?,'pending',?)`, crypto.randomUUID(), clip(String(body.text).trim(), 300), clip(String(body.why || '').trim(), 200),
+    s.kind, s.name, JSON.stringify(s.config), key, JSON.stringify(preview), nowIso());
+    return { requested: true };
+  });
 }
 
 /** 成员导入 OPML：每个订阅地址记一条申请（最多 50 条）。 */
@@ -170,11 +211,13 @@ export function requestMany(db, feeds) {
   let added = 0;
   let skipped = 0;
   db.tx(() => {
+    const pending = pendingKeys(db);
     for (const f of feeds.slice(0, MAX_MEMBER_IMPORT)) {
       const key = sourceKey('rss', f.config);
-      if (publicByKey(db, key) || db.get("SELECT 1 FROM source_requests WHERE user_id=$user AND feed_key=? AND status='pending'", key)) { skipped += 1; continue; }
+      if (publicByKey(db, key) || pending.has(key)) { skipped += 1; continue; }
       db.run(`INSERT INTO source_requests (id,user_id,raw_text,why,kind,name,config,feed_key,preview,status,created_at)
         VALUES (?,$user,?,'从 OPML 导入','rss',?,?,?,'{}','pending',?)`, crypto.randomUUID(), clip(f.xmlUrl, 300), clip(f.title, 60) || 'RSS', JSON.stringify(f.config), key, nowIso());
+      pending.add(key);
       added += 1;
     }
   });
@@ -197,8 +240,12 @@ export function approveRequest(db, id, { user, config }) {
   return db.tx(() => {
     const r = pendingRequest(db, id);
     const config_ = JSON.parse(r.config);
-    if (r.kind === 'wechat-mp' && !sourceRunnable({ kind: r.kind, config: config_ }, config)) throw new UserError('这个公众号不在目录里，暂时订不了，只能记下', 409);
-    const existing = publicByKey(db, r.feed_key);
+    const existing = publicByKey(db, sourceKey(r.kind, config_));
+    if (!existing && r.kind === 'wechat-mp') {
+      const entry = db.get('SELECT feed_url FROM wechat_catalog WHERE name=?', config_.name);
+      if (entry) Object.assign(config_, { feedUrl: entry.feed_url, catalog: true });
+      if (!sourceRunnable({ kind: r.kind, config: config_ }, config)) throw new UserError('这个公众号不在目录里，暂时订不了，只能记下', 409);
+    }
     const sourceId = existing?.id || insertPublic(db, { kind: r.kind, name: r.name, config: config_, descr: descrOf({ kind: r.kind, descr: config_.catalog ? 'Wechat2RSS 目录' : '' }, config) },
       { origin: 'request', addedBy: r.user_id });
     db.run("UPDATE source_requests SET status='approved', reviewed_by=?, reviewed_at=?, source_id=? WHERE id=?", user.id, nowIso(), sourceId, id);
@@ -207,28 +254,37 @@ export function approveRequest(db, id, { user, config }) {
 }
 
 export function rejectRequest(db, id, { user }, reason) {
+  const why = typeof reason === 'string' ? clip(reason, 80) : '';
+  if (!why) throw new UserError('请填写拒绝原因');
   db.tx(() => {
     pendingRequest(db, id);
     db.run("UPDATE source_requests SET status='rejected', reason=?, reviewed_by=?, reviewed_at=? WHERE id=?",
-      clip(String(reason || REJECT_DEFAULT).trim(), 80) || REJECT_DEFAULT, user.id, nowIso(), id);
+      why, user.id, nowIso(), id);
   });
 }
 
 /** 站长移出公共池：内置源不能移出。 */
-export function removePublic(db, id) {
+function deletePublic(db, id) {
   const r = db.run(`DELETE FROM sources WHERE id=? AND ${PUBLIC} AND origin <> 'system'`, id);
   if (!r.changes) throw new UserError('这个信源不能移出', 404);
   db.run('DELETE FROM user_source_prefs WHERE source_id=?', id);
 }
 
-export function toggleCatalog(db, name, { user }) {
+export function removePublic(db, id) {
+  db.tx(() => deletePublic(db, id));
+}
+
+export function toggleCatalog(db, name, { user, enabled }) {
   const entry = catalogEntry(db, name);
   if (!entry) throw new UserError('目录里没有这个公众号', 404);
-  const on = db.get(`SELECT id FROM sources WHERE ${PUBLIC} AND kind='wechat-mp' AND json_extract(config,'$.name')=?`, entry.name);
-  if (on) removePublic(db, on.id);
-  else insertPublic(db, { kind: 'wechat-mp', name: entry.name, descr: `Wechat2RSS 目录 · ${entry.category}`, config: { name: entry.name, feedUrl: entry.feedUrl, catalog: true } },
-    { origin: 'catalog', addedBy: user.id });
-  return !on;
+  return db.tx(() => {
+    const on = db.get(`SELECT id FROM sources WHERE ${PUBLIC} AND kind='wechat-mp' AND json_extract(config,'$.name')=?`, entry.name);
+    const next = enabled ?? !on;
+    if (on && !next) deletePublic(db, on.id);
+    if (!on && next) insertPublic(db, { kind: 'wechat-mp', name: entry.name, descr: `Wechat2RSS 目录 · ${entry.category}`, config: { name: entry.name, feedUrl: entry.feedUrl, catalog: true } },
+      { origin: 'catalog', addedBy: user.id });
+    return next;
+  });
 }
 
 /** 立刻用一个公共 X 源试抓，更新桥状态。 */
@@ -238,10 +294,13 @@ export async function testXBridge(db, sourceCtx) {
   if (!s) throw new UserError('公共池里还没有 X 账号', 404);
   const bySource = {};
   try {
-    const items = await withTimeout(SOURCE_KINDS['x-account']({ ...s, config: JSON.parse(s.config) }, { ...sourceCtx, sinceIso: new Date(Date.now() - 86400000).toISOString(), politeMs: 0 }), 20000);
+    const items = await withTimeout((signal) => SOURCE_KINDS['x-account'](
+      { ...s, config: JSON.parse(s.config) },
+      { ...sourceCtx, signal, sinceIso: new Date(Date.now() - 86400000).toISOString() },
+    ), 20000);
     recordSourceSuccess(system, s);
     if (items.stats) system.run('UPDATE sources SET fetch_stats=? WHERE id=?', JSON.stringify(items.stats), s.id);
-    bySource[s.id] = { fetched: items.length };
+    bySource[s.id] = { fetched: items.stats?.got ?? items.length };
   } catch (err) {
     const msg = clip(err?.message || String(err), 160);
     recordSourceFailure(system, s, msg);
@@ -251,23 +310,25 @@ export async function testXBridge(db, sourceCtx) {
   return system.kvGet('bridge:x');
 }
 
-const requestView = (r, names) => {
+const requestView = (r, names, poolKeys) => {
   let preview = {};
   try { preview = JSON.parse(r.preview || '{}'); } catch { preview = {}; }
   return {
     id: r.id, who: names.get(r.user_id) || '成员', at: r.created_at, raw: r.raw_text, why: r.why, kind: r.kind, name: r.name,
-    preview, status: r.status, reason: r.reason, sourceId: r.source_id, reviewedAt: r.reviewed_at,
+    preview, status: r.status, reason: r.reason, sourceId: r.source_id, reviewedAt: r.reviewed_at, inPool: poolKeys.has(requestKey(r)),
   };
 };
 
 /** 信源页需要的额外信息：是否站长、X 桥状态、申请、目录概况。 */
-export function sourcesView(db, config, user) {
-  const admin = isAdmin(user);
+export function sourcesView(db, config, day, run, stats, todayCounts) {
+  const admin = isAdmin(db.user);
   const names = new Map(db.all('SELECT id, COALESCE(NULLIF(display_name,\'\'), username) AS name FROM users').map((u) => [u.id, u.name]));
-  const mine = db.all("SELECT * FROM source_requests WHERE user_id=$user AND status<>'withdrawn' ORDER BY created_at DESC LIMIT 30").map((r) => requestView(r, names));
+  const poolKeys = new Set(db.all(`SELECT kind, config FROM sources WHERE ${PUBLIC}`).map(requestKey));
+  const view = (r) => requestView(r, names, poolKeys);
+  const mine = db.all("SELECT * FROM source_requests WHERE user_id=$user AND status<>'withdrawn' ORDER BY created_at DESC, rowid DESC LIMIT 30").map(view);
   const review = admin ? [
-    ...db.all("SELECT * FROM source_requests WHERE status='pending' ORDER BY created_at").map((r) => requestView(r, names)),
-    ...db.all("SELECT * FROM source_requests WHERE status IN ('approved','rejected') ORDER BY reviewed_at DESC LIMIT 10").map((r) => requestView(r, names)),
+    ...db.all("SELECT * FROM source_requests WHERE status='pending' ORDER BY created_at, rowid").map(view),
+    ...db.all("SELECT * FROM source_requests WHERE status IN ('approved','rejected') ORDER BY reviewed_at DESC, rowid DESC LIMIT 10").map(view),
   ] : [];
   const bridge = db.systemDb().kvGet('bridge:x', { ok: true, since: null, error: '' });
   let catalog = { total: 0, enabled: 0, syncedAt: '' };
@@ -278,11 +339,28 @@ export function sourcesView(db, config, user) {
   return {
     canManage: admin,
     bridges: { x: { via: config.xBridge, ok: config.xBridge === 'off' ? false : bridge.ok !== false, since: bridge.since || null, error: config.xBridge === 'off' ? '站点关闭了 X 订阅桥' : bridge.error || '' } },
-    requests: { pending: admin ? db.get("SELECT COUNT(*) AS n FROM source_requests WHERE status='pending'").n : mine.filter((r) => r.status === 'pending').length, mine, review },
+    requests: { pending: db.get(`SELECT COUNT(*) AS n FROM source_requests WHERE status='pending'${admin ? '' : ' AND user_id=$user'}`).n, mine, review },
     catalog,
+    round: sourceRound(db, day, run, stats, todayCounts),
   };
 }
 
+function sourceRound(db, day, run, stats, todayCounts) {
+  if (!run) {
+    run = db.get("SELECT * FROM user_runs WHERE user_id=$user AND day < ? AND stage='done' ORDER BY day DESC LIMIT 1", day);
+    if (!run) return null;
+    stats = JSON.parse(run.stats);
+  }
+  const counts = run.day === day ? todayCounts : funnel(db, run.day, run.day);
+  // 与日批的 scanned 一样包含本人的投递与关闭前已经入库的可见条目。
+  const deduped = db.get(`SELECT COUNT(*) AS n FROM ${visibleItems} WHERE day=?`, run.day).n;
+  const off = new Set(db.all(`SELECT id FROM ${visibleSources} WHERE enabled=0`).map((s) => s.id));
+  const results = Object.entries(stats.bySource || {}).filter(([, s]) => Number.isFinite(s?.fetched));
+  const fetched = results.length
+    ? results.reduce((sum, [id, s]) => sum + (off.has(id) ? 0 : s.fetched), 0)
+    : deduped;
+  return { day: run.day, at: run.finished_at || run.started_at, fetched, deduped, shifts: counts.shifts, cards: counts.cards };
+}
 /** 每个信源近 7 天每天进来的条数（火花线）、几个人在看。 */
 export function sourceStats(db, visibleItems, day) {
   const weekFrom = shiftDay(day, -6);
@@ -328,7 +406,7 @@ function subOf(db, result) {
 }
 
 export function requireReader(user) {
-  if (!isAdmin(user)) throw new UserError('链接读取在灰度中，暂时只对站长开放', 403);
+  if (!isAdmin(user)) throw new UserError('链接读取灰度中，暂只对站长开放', 403);
 }
 
 /** 当场读一个链接，返回读取过程和全文（站长）。 */
@@ -338,7 +416,12 @@ export async function readDrop(url, { db, config, user, sourceCtx }) {
   if (!isPublicHttpUrl(u)) throw new UserError('请使用公开的 HTTP 或 HTTPS 链接');
   let result = cached(u);
   if (!result) {
-    result = await readFull(u, { fetchImpl: sourceCtx.fetchImpl, allowFakeIp: sourceCtx.allowFakeIp, config });
+    try {
+      result = await readFull(u, { fetchImpl: sourceCtx.fetchImpl, config });
+    } catch (err) {
+      if (err instanceof PublicFetchError) throw new UserError(err.message);
+      throw err;
+    }
     readCache.set(u, { at: Date.now(), result });
     if (readCache.size > 200) readCache.delete(readCache.keys().next().value);
   }
@@ -372,11 +455,14 @@ export async function glanceDrop(url, { db, user, llm, day, profile }) {
 /** 投递：站长带链接时把读好的全文一并存下；成员带链接会被挡住（灰度）。 */
 export async function submitDrop(body, ctx) {
   const { db, user } = ctx;
-  const text = clip(String(body.text || '').trim(), 2000);
+  const raw = String(body.text || '').trim();
+  const text = clip(raw, 2000);
   if (!text) throw new UserError('贴一个链接，或者写下一句念头');
-  const urls = text.match(/(?:[a-z][\w+.-]*:\/\/|javascript:|data:|file:)[^\s"'<>）)]+/gi) || [];
+  const urls = raw.match(/(?:[a-z][\w+.-]*:\/\/|javascript:|data:|file:)[^\s"'<>）)]+/gi) || [];
+  if (urls.length && !isAdmin(user)) throw new UserError('链接读取灰度中，暂只对站长开放，可以把正文或你的想法写进来');
   if (urls.some((u) => !isPublicHttpUrl(u))) throw new UserError('请使用公开的 HTTP 或 HTTPS 链接');
-  if (urls.length && !isAdmin(user)) throw new UserError('链接读取在灰度中，暂时只对站长开放；可以把正文或你的想法写进来');
+  const dest = body.dest ?? 'daily';
+  if (!['daily', 'wish'].includes(dest)) throw new UserError('请选择明早评估或放进在等');
   let article = null;
   const url = urls[0];
   if (url) {
@@ -384,17 +470,20 @@ export async function submitDrop(body, ctx) {
     if (!r) {
       try { r = (await readDrop(url, ctx)) && cached(url); } catch { r = null; }
     }
-    if (r?.text) {
-      article = { url, title: r.title, author: r.author, publishedAt: r.publishedAt, text: clip(r.text, 20000), quality: r.quality, chars: r.chars, images: r.images, reader: r.reader };
-    }
+    article = dropArticle(r);
     if (body.sub && r) {
       const sub = subOf(db, r);
       if (sub && !sub.inPool && (sub.kind === 'x-account' || sub.inCatalog)) await addSource({ text: sub.text }, ctx).catch(() => {});
       else if (sub?.sourceId) db.run('DELETE FROM user_source_prefs WHERE user_id=$user AND source_id=?', sub.sourceId);
     }
   }
-  db.run(`INSERT INTO drops (user_id, id, text, created_at, status, dest, article) VALUES ($user,?,?,?,'new','daily',?)`,
-    crypto.randomUUID(), text, nowIso(), article ? JSON.stringify(article) : null);
+  const at = nowIso();
+  db.tx(() => {
+    if (dest === 'wish') saveWish(db, { title: clip(article?.title || text, 120), waitFor: '等待匹配到更低成本的成熟配方' },
+      ctx.day ?? dayOf(new Date(at), ctx.config.tz));
+    db.run(`INSERT INTO drops (user_id, id, text, created_at, status, dest, article) VALUES ($user,?,?,?,?,?,?)`,
+      crypto.randomUUID(), text, at, dest === 'wish' ? '已放进「在等」。' : 'new', dest, article ? JSON.stringify(article) : null);
+  });
 }
 
 /** 测试用：清空读取缓存。 */

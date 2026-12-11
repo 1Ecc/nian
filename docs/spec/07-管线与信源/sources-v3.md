@@ -56,13 +56,16 @@ related_adrs:
   "canManage": true,                       // 当前用户是站长
   "bridges": { "x": { "via": "fxtwitter|rsshub|off", "ok": true, "since": null, "error": "" } },
   "requests": { "pending": 3, "mine": [Request], "review": [Request] },  // review 只给站长：pending 全部 + 最近处理 10 条
-  "catalog": { "total": 395, "enabled": 4, "syncedAt": "ISO" }
+  "catalog": { "total": 395, "enabled": 4, "syncedAt": "ISO" },
+  "round": { "day": "YYYY-MM-DD", "at": "ISO", "fetched": 1872, "deduped": 1204, "shifts": 86, "cards": 4 }
 }
-// sources[] 每项新增：public(bool) origin watch(int，开着的人数，仅公共源) used(int，近 7 天进了变化的条目数)
-//   spark([7]，近 7 天每天 used) funnel(fetch_stats 或 null) removable(bool，站长可移出)
+// sources[] 每项包含 public、origin、watch（公共源开着的人数）、funnel（fetch_stats 或 null）、removable
 ```
 
-`Request = { id, who, at, raw, why, kind, name, preview: Preview, status, reason, sourceId }`
+- `sources[].scanned` 是当前用户近 7 天看到的该源条目数，`spark` 是同口径的每日条数，从最早一天起依次排列。 `used` 是这些条目中筛进变化的条数。 `cards` 按当前用户近 7 天的卡计数，卡的变化包含该源条目即计一次。 `picked` 与 `cards` 相等，`ratio` 沿用 `picked / scanned × 100`。
+- `sourcesView.round` 优先取当天当前用户的运行记录，其次取最近一次已完成的日批。没有符合条件的记录时返回 `null`。 `at` 优先取完成时刻，其次取开始时刻。 `fetched` 汇总当轮各源抓回条数，排除当前用户关掉的源，缺少抓取计数时用 `deduped`。 `deduped` 按日批 `stats.scanned` 的可见条目口径计数。 `shifts` 沿用信号页「筛出的变化」，`cards` 包括该日所有卡槽。
+- `Request = { id, who, at, raw, why, kind, name, preview: Preview, status, reason, sourceId, reviewedAt, inPool }`。 `inPool` 依据当前公共池计算，反映规范化地址或账号是否已经在池中。
+- 顶层 `drops` 按时间倒序返回当前用户最近 20 条，每项为 `{ id, text, status, at, dest, quality, title, chars }`。 `at` 为投递创建时刻，`dest` 为投递去向，可能为空。 `quality` 为 `full|partial|wall`，没有读取记录时 `quality`、`title`、`chars` 为 `null`。这组字段只带投递原话和读取元数据。
 
 ### 信源
 
@@ -99,6 +102,9 @@ related_adrs:
 
 - 后端：`server/source-pool.js`（识别预览、申请审核、目录上架、信源页视图、丢给小念读取与投递）、`server/pipeline/wechat-catalog.js`（目录快照 + 每日同步）、`server/readers/full.js`（全文读取器）。X 桥在 `server/pipeline/sources.js`，桥健康记在系统 kv `bridge:x`。
 - 目录同步：随共享抓取每天一次、不挡抓取；`NIAN_WECHAT_CATALOG_SYNC=off` 只用快照；跑测试时不联网。
+- 目录上架接口可传 `{ name, enabled: true|false }` 设置目标状态，重复提交得到相同结果。只传 `name` 时兼容原来的切换操作。
+- 读取器和预览逐跳校验目标并使用校验后的 DNS 地址。直读遇到公网限制时结束读取，跨站跳转剥离授权与 Cookie 请求头。
+- `POST /api/drops` 省略 `dest` 时进入次日评估队列。`dest: 'wish'` 同时保存投递和「在等」念头，日批只处理待评估投递。
 - 目录外的公众号：站点配了 `NIAN_WECHAT_RSS_BASE`（自建 WeWe RSS / we-mp-rss）时仍可订，否则只能记成申请。
 - 读链接覆盖率：`npm run eval:readers`，首轮 20 个非登录墙样本读到全文 19 个（95%），唯一缺口是 B 站视频（只有简介）。
 - 前端：`web/features/settings/SourcesPane.js`、`web/features/drop/DropDialog.js`；演示后端 `web/dev/demo-api.js` 同步支持预览、目录、审核与读链接。

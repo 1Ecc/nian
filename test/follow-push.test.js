@@ -139,7 +139,8 @@ test('Claude 接入：请求带模型、强度和输出结构；拒答和截断�
 
 test('接口：读状态、拍板、挡跨站请求、不许读 web 目录之外的文件', async () => {
   const { db, config, llm } = await withCards();
-  const server = createServer({ config: { ...config, webWatch: false }, db, llm, now: () => new Date(`${DAY}T02:00:00Z`) });
+  const server = createServer({ config: { ...config, webWatch: false }, db, llm,
+    ctx: { fetchImpl: async () => new Response(null, { status: 404 }) }, now: () => new Date(`${DAY}T02:00:00Z`) });
   const request = (path, init) => requestInProcess(server, path, init);
   const post = (path, body, headers = {}) => request(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 

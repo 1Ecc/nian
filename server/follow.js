@@ -269,17 +269,20 @@ function waitConditions({ waitFor, readyItems, missingItems }) {
 }
 
 export function addWish(db, body, today) {
+  return db.tx(() => saveWish(db, body, today));
+}
+
+/** 在调用方的事务内保存一条念头。 */
+export function saveWish(db, body, today) {
   const title = requiredText(body.title, 120, '请填写念头标题');
   const { waitFor, readyItems = [], missingItems = [waitFor] } = waitConditions(body);
   if (!waitFor) throw new UserError('请填写还在等的条件');
   const id = randomUUID();
-  return db.tx(() => {
-    db.run(`INSERT INTO waits (user_id, id, title, wait_for, start_day, status, status_day, origin, ready_items_json, missing_items_json)
-      VALUES ($user,?, ?, ?, ?, '今天种下', ?, 'wish', ?, ?)`, id, title, waitFor, today, today,
-    JSON.stringify(readyItems), JSON.stringify(missingItems));
-    feedback(db, 'add_wish', 'wait', id, { title });
-    return followWaitView(db.get('SELECT * FROM waits WHERE user_id = $user AND id = ?', id), today);
-  });
+  db.run(`INSERT INTO waits (user_id, id, title, wait_for, start_day, status, status_day, origin, ready_items_json, missing_items_json)
+    VALUES ($user,?, ?, ?, ?, '今天种下', ?, 'wish', ?, ?)`, id, title, waitFor, today, today,
+  JSON.stringify(readyItems), JSON.stringify(missingItems));
+  feedback(db, 'add_wish', 'wait', id, { title });
+  return followWaitView(db.get('SELECT * FROM waits WHERE user_id = $user AND id = ?', id), today);
 }
 
 export function editWait(db, id, body, today) {

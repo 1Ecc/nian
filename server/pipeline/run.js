@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { clip, isPublicHttpUrl, nowIso } from '../util.js';
 import { profileReady, getProfile } from '../profile.js';
 import { DEFAULT_SOURCES, SOURCE_KINDS, sourceContext } from './sources.js';
-import { readLink } from '../readers/index.js';
+import { dropArticle, readFull } from '../readers/full.js';
 import { recordSourceFailure, recordSourceSuccess } from './source-health.js';
 import { addUsage, pendingSiftScopes, siftDay } from './sift.js';
 import { publicSiftConfigured, runPublicDay } from './public-sift.js';
@@ -73,7 +73,7 @@ async function fetchSources({ db, day, sinceIso, ctx, sources }) {
       recordSourceSuccess(db, s);
       if (result.value.stats) db.run('UPDATE sources SET fetch_stats=? WHERE id=? AND owner_user_id IS ?', JSON.stringify(result.value.stats), s.id, s.owner_user_id);
     });
-    bySource[s.id] = { fetched: result.value.length, fresh };
+    bySource[s.id] = { fetched: result.value.stats?.got ?? result.value.length, fresh };
   });
   return bySource;
 }
@@ -118,7 +118,7 @@ export async function fetchSharedSources({ db, day, ctx = {}, backfill = false, 
       const sinceIso = new Date(Date.now() - (backfill ? 7 : 1) * 86400000).toISOString();
       const latest = await fetchSources({ db: system, day, sinceIso, ctx: { ...ctx, backfill }, sources: pending });
       Object.assign(bySource, latest);
-      recordXBridge(system, pending, latest);
+      if (pending.some((s) => s.kind === 'x-account')) recordXBridge(system, sources, bySource);
       for (const [id, result] of Object.entries(latest)) {
         if (backfill && !result.error) backfilled.add(id);
       }
@@ -131,31 +131,32 @@ export async function fetchSharedSources({ db, day, ctx = {}, backfill = false, 
 }
 
 /** 用户丢进来的东西：提交时已读过的直接用存下的全文；没读过的链接只替站长读（成员的链接读取在灰度中）。 */
-async function ingestDrops({ db, day, ctx }) {
+async function ingestDrops({ db, config, day, ctx }) {
   const drops = db.all(`SELECT * FROM drops WHERE user_id = $user AND status = 'new'`);
   const canRead = db.user?.role === 'owner';
   for (const d of drops) {
     const url = d.text.match(/https?:\/\/[^\s"'<>）)]+/i)?.[0] || '';
     let article = null;
     try { article = d.article ? JSON.parse(d.article) : null; } catch { article = null; }
-    if (article && !article.text) article = null;
     if (!article && url && canRead && isPublicHttpUrl(url)) {
       try {
-        article = await readLink(url, ctx);
+        article = dropArticle(await readFull(url, { config, fetchImpl: ctx.fetchImpl }));
       } catch { /* 读不到正文就只用用户贴的文字 */ }
     }
     const title = clip(article?.title || d.text.replace(url, '').trim() || url, 100);
     const author = article?.author || '你丢的';
-    const summary = article ? `${article.author ? '（你丢的）' : ''}${d.text}\n${clip(article.text, DROP_SUMMARY)}`.slice(0, DROP_SUMMARY + 200) : d.text;
+    const summary = article?.text
+      ? `${article.author ? '（你丢的）' : ''}${clip(d.text, 190)}\n${clip(article.text, DROP_SUMMARY)}`
+      : d.text;
     db.tx(() => {
       if (!db.get("SELECT id FROM drops WHERE user_id = $user AND id=? AND status='new'", d.id)) return;
       const id = `drop:${d.id}`;
       const added = insertItem(db, day, 'drop', {
-        extId: d.id, url, title, summary, author, publishedAt: article?.publishedAt || d.created_at, score: null,
+        extId: d.id, url: article?.url || url, title, summary, author, publishedAt: article?.publishedAt || d.created_at, score: null,
       }, db.userId, true, DROP_SUMMARY + 200);
       // 通用入库会压平空白。投喂保留用户原话与网页正文之间的换行。
-      if (added && article) db.run('UPDATE items SET summary=? WHERE id=? AND owner_user_id=$user', summary, id);
-      db.run("UPDATE drops SET status='queued',item_id=? WHERE user_id = $user AND id=?", id, d.id);
+      if (added && article?.text) db.run('UPDATE items SET summary=? WHERE id=? AND owner_user_id=$user', summary, id);
+      db.run("UPDATE drops SET status='queued',item_id=?,article=? WHERE user_id = $user AND id=?", id, article ? JSON.stringify(article) : null, d.id);
     });
   }
   return drops.length;
@@ -463,7 +464,7 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
       const sources = Object.values(run.stats.bySource);
       run.stats.runnableSources = sources.length;
       run.stats.failedSources = sources.filter(source => source.error).length;
-      run.stats.drops = await ingestDrops({ db, day, ctx: effectiveCtx });
+      run.stats.drops = await ingestDrops({ db, config, day, ctx: effectiveCtx });
       run.stats.scanned = db.get(`SELECT COUNT(*) AS n FROM ${visibleItems} WHERE day=?`, day).n;
       const allFailed = run.stats.runnableSources > 0 && run.stats.failedSources === run.stats.runnableSources;
       if (allFailed && !run.stats.drops && !run.stats.scanned) throw new Error('所有信号源抓取失败');

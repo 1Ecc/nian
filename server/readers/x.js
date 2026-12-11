@@ -1,4 +1,4 @@
-import { fetchPublicText } from '../pipeline/drop-page.js';
+import { fetchPublicText, PublicFetchError } from '../pipeline/drop-page.js';
 import { clip, stripHtml } from '../util.js';
 
 const xHosts = new Set(['x.com', 'twitter.com', 'mobile.twitter.com']);
@@ -31,7 +31,8 @@ export async function readX(url, { id, handle }, options) {
       publishedAt: publishedIso(status.created_at) ?? publishedIso(status.created_timestamp),
       url, kind: 'x',
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof PublicFetchError) throw err;
     const params = new URLSearchParams({ url, omit_script: '1' });
     const data = JSON.parse(await fetchPublicText(`https://publish.twitter.com/oembed?${params}`, options));
     const html = typeof data?.html === 'string' ? data.html : '';
