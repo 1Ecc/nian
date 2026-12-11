@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型连接 · A 服务商目录</title>
+<link rel="stylesheet" href="../me-v3/shared.css">
+<link rel="stylesheet" href="shell.css">
+<style>
+.dlg-body { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 0; }
+/* 左：服务商目录 */
+.pl { border-right: 1px solid var(--line); overflow: auto; padding: 12px 10px 16px; display: grid; align-content: start; gap: 2px; background: color-mix(in srgb, var(--bg) 55%, var(--surface)); }
+.pl-search { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-3); margin-bottom: 8px; }
+.pl-search input { border: 0; outline: 0; background: none; flex: 1; font: inherit; font-size: var(--fs-sm); color: var(--ink); min-width: 0; }
+.pl-h { display: flex; justify-content: space-between; padding: 12px 10px 6px; font-size: 11.5px; font-weight: 600; color: var(--ink-3); letter-spacing: .04em; }
+.pl-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 11px; border: 0; background: none; text-align: left; width: 100%; transition: background .12s; }
+.pl-item:hover { background: var(--surface-hover); }
+.pl-item.on { background: var(--surface); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--line); }
+.pl-item b { font-size: var(--fs-sm); font-weight: 600; display: block; }
+.pl-item small { display: block; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-item small.bad { color: var(--danger); }
+.pl-ov { margin-bottom: 4px; }
+.pl-ov .ov-ic { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); }
+.pl-item .rec { font-size: 10.5px; color: var(--accent); font-weight: 600; }
+.pl-item.off .mark { filter: grayscale(.85); opacity: .55; }
+.pl-item.off:hover .mark, .pl-item.off.on .mark { filter: none; opacity: 1; }
+
+/* 右：详情 */
+.pd { overflow: auto; padding: 22px 26px 28px; display: grid; align-content: start; gap: 22px; min-width: 0; }
+.pd-back { display: none; }
+.pd-head { display: flex; align-items: center; gap: 14px; }
+.pd-head h4 { font: 700 20px/1.2 var(--font-serif); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pd-head p { font-size: var(--fs-sm); color: var(--ink-3); margin-top: 4px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pd-head .grow { flex: 1; min-width: 0; }
+.pd-head .swl { display: flex; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--ink-3); }
+.sec { display: grid; gap: 10px; }
+.sec-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sec-h h5 { font-size: var(--fs-base); font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.sec-h h5 .n { font-weight: 500; color: var(--ink-3); font-size: var(--fs-sm); }
+.sec-note { font-size: var(--fs-sm); color: var(--ink-3); }
+.keyrow { display: flex; gap: 8px; }
+.keybox { position: relative; flex: 1; min-width: 0; }
+.keybox .input { padding-right: 40px; }
+.keybox .eye { position: absolute; right: 4px; top: 4px; width: 32px; height: 32px; border: 0; background: none; border-radius: 8px; color: var(--ink-3); display: grid; place-items: center; }
+.keybox .eye:hover { background: var(--surface-hover); }
+.keyrow .btn { height: 40px; }
+.keyline { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--ink-3); }
+.result { display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px; border-radius: 12px; font-size: var(--fs-sm); line-height: 1.55; }
+.result.ok { background: var(--live-soft); color: color-mix(in srgb, var(--live) 70%, var(--ink)); }
+.result.bad { background: var(--danger-soft); color: var(--danger); }
+.result.busy { background: var(--surface-2); color: var(--ink-2); }
+.result .grow { flex: 1; }
+.result b { display: block; }
+.result span { color: var(--ink-2); }
+.result .acts { display: flex; gap: 6px; margin-top: 8px; }
+.result svg.i { margin-top: 1px; }
+.guide { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.guide div { padding: 12px 14px; border-radius: 12px; background: var(--surface-2); font-size: var(--fs-sm); color: var(--ink-2); display: grid; gap: 4px; align-content: start; }
+.guide i { font: 700 11px var(--font-sans); color: var(--accent); font-style: normal; letter-spacing: .06em; }
+.guide div.done { background: var(--live-soft); }
+.guide div.done i { color: var(--live); }
+.detect { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--accent-line); background: var(--accent-soft); font-size: var(--fs-sm); }
+.detect .grow { flex: 1; }
+
+.mlist { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.mrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 11px 14px; border-top: 1px solid var(--line); background: var(--surface); }
+.mrow:first-child { border-top: 0; }
+.mrow:hover { background: color-mix(in srgb, var(--surface-hover) 45%, var(--surface)); }
+.mrow .nm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-sm); }
+.mrow .nm b { font-weight: 600; }
+.mrow .id { font: 11.5px var(--font-mono); color: var(--ink-4); }
+.mrow .facts { display: flex; gap: 6px; margin-top: 5px; flex-wrap: wrap; }
+.mrow .use { display: flex; gap: 6px; align-items: center; }
+.mrow .set { opacity: 0; transition: opacity .12s; }
+.mrow:hover .set, .mrow .set:focus-visible { opacity: 1; }
+.msearch { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--ink-3); }
+.msearch input { border: 0; outline: 0; background: none; width: 110px; font: inherit; font-size: var(--fs-xs); color: var(--ink); }
+details.adv { border-top: 1px solid var(--line); padding-top: 14px; }
+details.adv summary { cursor: pointer; font-size: var(--fs-sm); color: var(--ink-2); list-style: none; display: flex; align-items: center; gap: 6px; }
+details.adv summary::-webkit-details-marker { display: none; }
+details.adv summary svg.i { width: 14px; height: 14px; transition: transform .2s; }
+details.adv[open] summary svg.i { transform: rotate(180deg); }
+details.adv .in { display: grid; gap: 8px; margin-top: 12px; }
+.urlprev { font: 11.5px var(--font-mono); color: var(--ink-3); word-break: break-all; }
+.danger-zone { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); font-size: var(--fs-sm); color: var(--ink-3); }
+.btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
+
+/* 总览：用哪个模型 */
+.health { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: center; padding: 18px 20px; border-radius: 16px; background: var(--paper); border: 1px solid var(--line); }
+.health h4 { font: 700 19px/1.3 var(--font-serif); display: flex; align-items: center; gap: 10px; }
+.health p { font-size: var(--fs-sm); color: var(--ink-2); margin-top: 6px; }
+.spark { display: flex; align-items: flex-end; gap: 3px; height: 34px; }
+.spark i { width: 7px; border-radius: 2px; background: var(--accent); opacity: .75; }
+.spark i:last-child { opacity: 1; }
+.stat { text-align: right; display: grid; gap: 4px; justify-items: end; }
+.stat b { font: 700 22px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.stat small { font-size: 11.5px; color: var(--ink-3); }
+.warnline { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: var(--fs-sm); }
+.warnline .grow { flex: 1; color: var(--ink-2); }
+.pick { width: 100%; min-height: 56px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--surface); text-align: left; transition: border-color .15s, box-shadow .15s; }
+.pick:hover { border-color: var(--ink-3); }
+.pick b { display: block; font-size: var(--fs-base); font-weight: 600; }
+.pick small { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+.pick.follow b { font-weight: 500; color: var(--ink-2); }
+.pick.sm { min-height: 44px; padding: 7px 10px; }
+.pick.sm b { font-size: var(--fs-sm); }
+.pick .ph { width: 24px; height: 24px; border-radius: 7px; border: 1.5px dashed var(--line-strong); }
+.seg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--surface-2); gap: 2px; }
+.seg button { height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: none; font-size: var(--fs-xs); color: var(--ink-3); white-space: nowrap; }
+.seg button.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-card); }
+.seg button .r { color: var(--accent); font-weight: 600; }
+.div { display: grid; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.drow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 74px; gap: 14px; align-items: center; padding: 12px 14px; border-top: 1px solid var(--line); }
+.drow:first-child { border-top: 0; }
+.drow .lb b { font-size: var(--fs-base); font-weight: 600; }
+.drow .lb small { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 2px; }
+.drow .cost { text-align: right; font-size: var(--fs-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.drow .cost b { display: block; color: var(--ink); font-size: var(--fs-sm); font-weight: 600; }
+.total { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 14px; background: var(--surface-2); font-size: var(--fs-sm); color: var(--ink-2); border-top: 1px solid var(--line); }
+.total b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.empty-hero { padding: 26px 24px; border-radius: 18px; background: var(--paper); border: 1px solid var(--line); display: grid; gap: 14px; }
+.empty-hero h4 { font: 700 22px/1.3 var(--font-serif); }
+.empty-hero p { color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.7; }
+.quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.quick button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; text-align: left; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line-strong); background: var(--surface); }
+.quick button:hover { border-color: var(--ink-3); }
+.quick b { display: block; font-size: var(--fs-sm); }
+.quick small { color: var(--ink-3); font-size: 11.5px; }
+.flash { animation: flash 1.2s var(--ease); }
+@keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px var(--accent-line); } 100% { box-shadow: 0 0 0 0 transparent; } }
+
+@media (max-width: 820px) {
+  .dlg-body { grid-template-columns: 1fr; position: relative; overflow: hidden; }
+  .pl { border-right: 0; padding: 12px 12px 24px; }
+  .pd { position: absolute; inset: 0; background: var(--surface); transform: translateX(100%); transition: transform .3s var(--ease); padding: 14px 16px 28px; gap: 18px; }
+  .dlg-body.m-detail .pd { transform: none; }
+  .pd-back { display: inline-flex; align-self: start; justify-self: start; margin: -4px 0 -6px -8px; }
+  .guide { grid-template-columns: 1fr; }
+  .quick { grid-template-columns: 1fr; }
+  .drow { grid-template-columns: minmax(0, 1fr) 64px; }
+  .drow .pick { grid-column: 1 / -1; grid-row: 2; }
+  .mrow .set { opacity: 1; }
+  .health { grid-template-columns: 1fr; }
+  .stat { justify-items: start; text-align: left; }
+  .keyrow { flex-wrap: wrap; }
+  .keyrow .keybox { flex-basis: 100%; }
+  .keyrow .btn { flex: 1; }
+}
+</style>
+</head>
+<body>
+<script src="data.js"></script>
+<script src="shell.js"></script>
+<script>
+const { P, prov, models, TASKS, monthly, detect, mask, price, ctx, money, usage, icon, esc, markOf, toast, resolve, picker, check, preset, presetOf } = M;
+document.body.insertAdjacentHTML('afterbegin', M.shell('一家服务商一把 Key，小念用它读信号、写卡片'));
+const S = { ...M.initial(M.kind), sel: 'overview', q: '', drafts: {}, reveal: {}, mq: '', mobile: false, flash: '' };
+const body = document.getElementById('body');
+const conn = (pid) => S.conns.find((c) => c.pid === pid);
+const live = () => S.conns.filter((c) => c.on && c.status === 'ok');
+const usedBy = (v) => {
+  const out = [];
+  if (S.def === v) out.push('默认');
+  for (const t of TASKS) if (S.div[t.key] === v) out.push(t.label);
+  return out;
+};
+
+function draw() {
+  body.className = `dlg-body ${S.mobile ? 'm-detail' : ''}`;
+  body.innerHTML = `<aside class="pl">${list()}</aside><main class="pd" id="pd">${S.sel === 'overview' ? overview() : detail(S.sel)}</main>`;
+  const pd = document.getElementById('pd');
+  if (S.flash) { pd.querySelector(`[data-flash="${S.flash}"]`)?.classList.add('flash'); S.flash = ''; }
+}
+
+/* ---------- 左侧目录 ---------- */
+function list() {
+  const q = S.q.trim().toLowerCase();
+  const hit = (p) => !q || p.name.toLowerCase().includes(q) || p.id.includes(q);
+  const on = S.conns.map((c) => prov(c.pid)).filter(hit);
+  const off = P.filter((p) => !conn(p.id) && hit(p));
+  const bad = S.conns.filter((c) => c.status === 'bad').length;
+  const d = resolve(S.def);
+  const item = (p) => {
+    const c = conn(p.id);
+    const sub = c ? (c.status === 'bad' ? `<small class="bad">${esc(c.err)}</small>` : !c.on ? '<small>已停用</small>' : `<small>${models(p.id).length} 个模型 · ${mask(c.key)}</small>`)
+      : `<small>${esc(p.blurb)}</small>`;
+    const tail = c ? `<span class="dot ${c.on ? (c.status === 'bad' ? 'bad' : 'ok') : ''}"></span>` : (p.rec ? '<span class="rec">推荐</span>' : '');
+    return `<button class="pl-item ${c ? '' : 'off'} ${S.sel === p.id ? 'on' : ''}" data-sel="${p.id}">${markOf(p)}<span><b>${esc(p.name)}</b>${sub}</span>${tail}</button>`;
+  };
+  return `<label class="pl-search">${icon('search')}<input id="q" placeholder="搜索服务商" value="${esc(S.q)}" /></label>
+    <button class="pl-item pl-ov ${S.sel === 'overview' ? 'on' : ''}" data-sel="overview"><span class="ov-ic">${icon('sliders')}</span>
+      <span><b>用哪个模型</b><small>${d ? `默认 ${esc(d.name)}` : '还没选'}</small></span>${bad ? `<span class="chip bad">${bad}</span>` : ''}</button>
+    ${on.length ? `<div class="pl-h"><span>已连接</span><span>${on.length}</span></div>${on.map(item).join('')}` : ''}
+    ${off.length ? `<div class="pl-h"><span>${S.conns.length ? '还可以连' : '选一家开始'}</span><span>${off.length}</span></div>${off.map(item).join('')}` : ''}
+    ${!on.length && !off.length ? `<p class="sec-note" style="padding:12px 10px">没有「${esc(S.q)}」。可以用「自定义接口」连任意兼容 OpenAI 格式的地址。</p>` : ''}`;
+}
+
+/* ---------- 总览：用哪个模型 ---------- */
+function pickBtn(v, { anchor, follow, sm } = {}) {
+  const m = resolve(v);
+  const base = resolve(S.def);
+  if (!m && follow) return `<button class="pick sm follow" data-picker-anchor="${anchor}"><span class="ph"></span><span><b>跟随默认</b><small>${base ? esc(base.name) : '还没选默认模型'}</small></span>${icon('chev')}</button>`;
+  if (!m) return `<button class="pick ${sm ? 'sm' : ''}" data-picker-anchor="${anchor}"><span class="ph"></span><span><b>选一个模型</b><small>从已连接的服务商里挑</small></span>${icon('chev')}</button>`;
+  return `<button class="pick ${sm ? 'sm' : ''}" data-picker-anchor="${anchor}">${markOf(m.p, 'sm')}<span><b>${esc(m.name)}</b><small>${esc(m.p.name)} · ${ctx(m.ctx)} 上下文 · ${price(m.inp)} / ${price(m.out)} 每百万</small></span>${icon('chev')}</button>`;
+}
+function overview() {
+  if (!live().length && !S.conns.length) {
+    return `<div class="empty-hero fade-in">
+      <h4>先连上一家模型服务商，小念才能开始工作</h4>
+      <p>小念用你自己的 Key 读信号、写卡片，钱直接付给服务商，我们不加价、不经手。拿不定主意就从下面两家里选一家，3 分钟搞定。</p>
+      <div class="quick">
+        <button data-sel="deepseek">${markOf(prov('deepseek'), 'lg')}<span><b>DeepSeek</b><small>国内直连，支付宝充 10 元够用好几个月</small></span>${icon('chevR')}</button>
+        <button data-sel="openrouter">${markOf(prov('openrouter'), 'lg')}<span><b>OpenRouter</b><small>一个 Key 用 Claude、GPT 等几百个模型</small></span>${icon('chevR')}</button>
+      </div>
+      <p class="sec-note">已经有 Key 了？直接在左边点那家服务商，把 Key 粘进去就行。</p>
+    </div>`;
+  }
+  const bad = S.conns.filter((c) => c.status === 'bad');
+  const pre = presetOf(S);
+  const rows = TASKS.map((t) => {
+    const m = resolve(S.div[t.key]) || resolve(S.def);
+    return `<div class="drow"><div class="lb"><b>${t.label}</b><small>${t.note} · ${t.advice}</small></div>
+      ${pickBtn(S.div[t.key], { anchor: `t:${t.key}`, follow: true })}
+      <div class="cost"><b>${m ? money(monthly(m, t.share)) : '—'}</b>每月约</div></div>`;
+  }).join('');
+  const total = TASKS.reduce((s, t) => s + monthly(resolve(S.div[t.key]) || resolve(S.def), t.share), 0);
+  const okN = live().length;
+  return `
+    <div class="health fade-in">
+      <div><h4><span class="dot ${okN ? 'ok' : 'bad'}"></span>${okN ? '小念正常工作中' : '现在没有能用的连接'}</h4>
+        <p>${okN ? `${okN} 家服务商可用${bad.length ? `，${bad.length} 家需要处理` : ''}。写卡用 ${esc((resolve(S.div.write) || resolve(S.def))?.name || '—')}，其余跟随默认。` : '所有连接都出了问题，小念暂停调用模型。'}</p></div>
+      <div class="stat"><div class="spark">${usage.days.map((n) => `<i style="height:${Math.round((n / 35) * 100)}%"></i>`).join('')}</div><b>${money(usage.cost)}</b><small>近 7 天 ${usage.calls} 次调用</small></div>
+    </div>
+    ${bad.map((c) => `<div class="warnline">${icon('alert')}<span class="grow"><b style="color:var(--warn)">${esc(prov(c.pid).name)}：${esc(c.err)}。</b>用到它的工作已自动改用默认模型。</span><button class="btn sm" data-sel="${c.pid}">去处理</button></div>`).join('')}
+    <section class="sec" data-flash="def">
+      <div class="sec-h"><h5>默认模型</h5></div>
+      <p class="sec-note">所有工作默认用它，不用逐项配置。</p>
+      ${pickBtn(S.def, { anchor: 'def' })}
+    </section>
+    <section class="sec" data-flash="div">
+      <div class="sec-h"><h5>按工作分工 <span class="n">可选</span></h5>
+        <div class="seg" id="preset">${[['save', '省钱'], ['balanced', '均衡'], ['best', '效果优先']].map(([k, l]) => `<button data-preset="${k}" class="${pre === k ? 'on' : ''}">${l}${k === 'balanced' ? ' <span class="r">荐</span>' : ''}</button>`).join('')}${pre === 'custom' ? '<button class="on">自定义</button>' : ''}</div></div>
+      <p class="sec-note">写卡决定卡片质量，用强一点的；归并这类杂活用便宜快的。点上面的预设一键分好。</p>
+      <div class="div">${rows}<div class="total"><span>按每月约 1,000 次调用估算</span><span>合计约 <b>${money(total)}</b> / 月</span></div></div>
+    </section>`;
+}
+
+/* ---------- 服务商详情 ---------- */
+function detail(pid) {
+  const p = prov(pid);
+  const c = conn(pid);
+  const d = S.drafts[pid] || (S.drafts[pid] = { key: '', phase: c ? (c.status === 'bad' ? 'bad' : 'idle') : 'idle', res: c?.status === 'bad' ? { title: c.err, tip: c.tip } : null, base: '' });
+  const back = `<button class="btn ghost sm pd-back" data-back>${icon('back')}服务商</button>`;
+  const status = c ? (c.status === 'bad' ? `<span class="chip bad">${esc(c.err)}</span>` : c.on ? '<span class="chip ok">已连接</span>' : '<span class="chip">已停用</span>') : '<span class="chip">未连接</span>';
+  const head = `<div class="pd-head">${markOf(p, 'lg')}<div class="grow"><h4>${esc(p.name)}${status}</h4>
+      <p>${esc(p.blurb)}${p.keyUrl ? ` · <a class="link" href="${p.keyUrl}" target="_blank" rel="noopener">去官网拿 Key ${icon('ext')}</a>` : ''}</p></div>
+      ${c ? `<label class="swl">${c.on ? '在用' : '停用'}<button class="sw ${c.on ? 'on' : ''}" data-toggle="${pid}" aria-label="启用 ${esc(p.name)}"></button></label>` : ''}</div>`;
+  const isCustom = pid === 'custom';
+  const showKey = S.reveal[pid];
+  const keyVal = d.key || (c ? (showKey ? c.key : mask(c.key)) : '');
+  const det = d.key ? detect(d.key) : null;
+  const other = det?.sure && det.id !== pid ? prov(det.id) : null;
+  const resBox = d.phase === 'busy' ? `<div class="result busy"><span class="spin"></span><div class="grow"><b>正在检查…</b><span>用这把 Key 向 ${esc(p.name)} 要一次模型列表，不花钱</span></div></div>`
+    : d.phase === 'ok' ? `<div class="result ok fade-in">${icon('check')}<div class="grow"><b>连上了，${d.res.ms} 毫秒</b><span>找到 ${d.res.n} 个可用模型，已经列在下面。</span></div></div>`
+    : d.phase === 'bad' ? `<div class="result bad fade-in">${icon('alert')}<div class="grow"><b>${esc(d.res.title)}</b><span>${esc(d.res.tip || '')}</span>
+        <div class="acts"><button class="btn sm" data-check="${pid}">重新检查</button>${p.keyUrl ? `<a class="btn sm ghost" href="${p.keyUrl}" target="_blank" rel="noopener">打开 ${esc(p.name)} 控制台 ${icon('ext')}</a>` : ''}</div></div></div>` : '';
+  const steps = !c ? `<div class="guide">
+      <div class="${d.key ? 'done' : ''}"><i>01</i>${p.keyUrl ? `到 <a class="link" href="${p.keyUrl}" target="_blank" rel="noopener">${esc(p.name)} 控制台 ↗</a> 新建一把 Key` : '准备好接口地址和 Key'}</div>
+      <div class="${d.key ? 'done' : ''}"><i>02</i>把 Key 粘到下面</div>
+      <div class="${d.phase === 'ok' ? 'done' : ''}"><i>03</i>小念自动检查、拉取模型，完成</div></div>` : '';
+  const urlField = `<input class="input mono" data-base="${pid}" placeholder="${esc(p.base || 'https://example.com/v1')}" value="${esc(d.base)}" />
+      <div class="urlprev">实际请求：${esc((d.base || p.base || 'https://example.com/v1').replace(/\/$/, ''))}/chat/completions</div>`;
+  const keySec = `<section class="sec">
+      <div class="sec-h"><h5>${icon('key')}API Key</h5>${c?.checked ? `<span class="sec-note">${esc(c.checked)} 检查过</span>` : ''}</div>
+      ${isCustom ? `<div class="sec-h"><h5 style="font-weight:500;font-size:var(--fs-sm)">接口地址</h5></div>${urlField}` : ''}
+      <div class="keyrow"><div class="keybox"><input class="input mono" id="key" data-key="${pid}" autocomplete="off" spellcheck="false"
+          placeholder="${c ? '粘贴新 Key 可替换' : `粘贴 ${p.hint || ''}开头的 Key，粘完自动检查`}" value="${esc(keyVal)}" ${c && !d.key && !showKey ? 'readonly' : ''} />
+          ${c ? `<button class="eye" data-reveal="${pid}" aria-label="显示 Key">${icon(showKey ? 'eyeOff' : 'eye')}</button>` : ''}</div>
+        ${c && !d.key ? `<button class="btn" data-replace="${pid}">换一把</button>` : ''}
+        <button class="btn ${c ? '' : 'primary'}" data-check="${pid}" ${!c && !d.key ? 'disabled' : ''}>${d.phase === 'busy' ? '<span class="spin"></span>' : ''}检查</button></div>
+      ${other ? `<div class="detect fade-in">${markOf(other, 'sm')}<span class="grow">这像是 <b>${esc(other.name)}</b> 的 Key。</span><button class="btn sm" data-move="${other.id}">换到 ${esc(other.name)} 并检查</button></div>` : ''}
+      ${resBox}
+      <div class="keyline"><span>只用来调用模型，保存后不会再完整显示。</span>${c ? '' : '<span>没有 Key？先点上面的控制台链接</span>'}</div>
+    </section>`;
+  const connected = c && c.status !== 'bad';
+  const ms = models(pid).filter((m) => !S.mq || m.name.toLowerCase().includes(S.mq.toLowerCase()) || m.id.includes(S.mq.toLowerCase()));
+  const modelSec = connected || d.phase === 'ok' ? `<section class="sec" data-flash="models">
+      <div class="sec-h"><h5>模型 <span class="n">${models(pid).length} 个可用</span></h5>
+        <div style="display:flex;gap:6px"><label class="msearch">${icon('search')}<input id="mq" placeholder="搜索" value="${esc(S.mq)}" /></label>
+        <button class="btn sm ghost" data-refresh="${pid}" title="从服务商重新拉取">${icon('refresh')}刷新</button></div></div>
+      <div class="mlist">${ms.map((m) => {
+        const v = `${pid}:${m.id}`;
+        const uses = usedBy(v);
+        return `<div class="mrow"><div><div class="nm"><b>${esc(m.name)}</b><span class="id">${esc(m.id)}</span></div>
+            <div class="facts"><span class="chip">${ctx(m.ctx)} 上下文</span><span class="chip">${price(m.inp)} / ${price(m.out)} 每百万</span>
+            ${m.tag === 'write' ? '<span class="chip acc">适合写卡</span>' : m.tag === 'cheap' ? '<span class="chip ok">便宜快</span>' : ''}${m.so === false ? '<span class="chip warn">写卡可能不稳</span>' : ''}</div></div>
+          <div class="use">${uses.map((u) => `<span class="chip acc">${icon('check')}${u}</span>`).join('')}
+            ${S.def === v ? '' : `<button class="btn sm set" data-setdef="${v}">设为默认</button>`}</div></div>`;
+      }).join('') || '<p class="sec-note" style="padding:14px">没有找到。</p>'}</div>
+      ${isCustom ? '<button class="btn sm ghost" style="justify-self:start">+ 手动添加模型名</button>' : ''}
+    </section>` : '';
+  const adv = isCustom ? '' : `<details class="adv" ${d.base ? 'open' : ''}><summary>${icon('chev')}高级：走代理或中转时改接口地址</summary><div class="in">${urlField}</div></details>`;
+  const danger = c ? `<div class="danger-zone"><span>断开后，用到 ${esc(p.name)} 的工作会改用默认模型。</span><button class="btn sm danger" data-remove="${pid}">${icon('trash')}断开</button></div>` : '';
+  return `${back}${head}${steps}${keySec}${modelSec}${adv}${danger}`;
+}
+
+/* ---------- 动作 ---------- */
+async function runCheck(pid) {
+  const d = S.drafts[pid];
+  const c = conn(pid);
+  const key = d.key || c?.key;
+  if (!key) return;
+  d.phase = 'busy'; draw();
+  const res = await check(pid, key);
+  d.res = res;
+  d.phase = res.ok ? 'ok' : 'bad';
+  if (res.ok) {
+    const now = '刚刚';
+    if (c) Object.assign(c, { key, status: 'ok', err: '', checked: now, on: true });
+    else S.conns.push({ pid, key, status: 'ok', checked: now, on: true });
+    d.key = '';
+    if (!S.def) {
+      const pr = preset('balanced', S.conns);
+      if (pr) { S.def = pr.def; S.div = pr.div; toast(`已连上 ${prov(pid).name}，并替你选好了默认模型`); }
+    } else toast(`已连上 ${prov(pid).name}，找到 ${res.n} 个模型`);
+    S.flash = 'models';
+  } else if (c) Object.assign(c, { status: 'bad', err: res.title, tip: res.tip });
+  draw();
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, a');
+  if (!t) return;
+  const ds = t.dataset;
+  if (ds.sel) { S.sel = ds.sel; S.mq = ''; S.mobile = ds.sel !== 'overview' || t.classList.contains('pl-ov'); draw(); document.getElementById('pd')?.scrollTo(0, 0); if (S.sel !== 'overview' && !conn(S.sel)) document.getElementById('key')?.focus(); return; }
+  if ('back' in ds) { S.mobile = false; draw(); return; }
+  if (ds.toggle) { const c = conn(ds.toggle); c.on = !c.on; toast(c.on ? `已启用 ${prov(c.pid).name}` : `已停用 ${prov(c.pid).name}，用到它的工作改用默认模型`); draw(); return; }
+  if (ds.reveal) { S.reveal[ds.reveal] = !S.reveal[ds.reveal]; draw(); return; }
+  if (ds.replace) { S.reveal[ds.replace] = false; S.drafts[ds.replace].key = ' '; draw(); const k = document.getElementById('key'); k.value = ''; S.drafts[ds.replace].key = ''; k.removeAttribute('readonly'); k.placeholder = '粘贴新的 Key，粘完自动检查'; k.focus(); return; }
+  if (ds.check) { runCheck(ds.check); return; }
+  if (ds.move) { const key = S.drafts[S.sel].key; S.drafts[S.sel].key = ''; S.sel = ds.move; S.drafts[ds.move] = { key, phase: 'idle', base: '' }; draw(); runCheck(ds.move); return; }
+  if (ds.refresh) { toast(`已从 ${prov(ds.refresh).name} 重新拉取，模型没有变化`); return; }
+  if (ds.setdef) { S.def = ds.setdef; toast(`默认模型改成 ${resolve(ds.setdef).name}`); draw(); return; }
+  if (ds.remove) { const p = prov(ds.remove); S.conns = S.conns.filter((c) => c.pid !== ds.remove); if (S.def?.startsWith(`${ds.remove}:`)) S.def = live()[0] ? `${live()[0].pid}:${models(live()[0].pid)[1]?.id || models(live()[0].pid)[0].id}` : null; for (const k in S.div) if (S.div[k]?.startsWith(`${ds.remove}:`)) delete S.div[k]; delete S.drafts[ds.remove]; toast(`已断开 ${p.name}`); draw(); return; }
+  if (ds.preset) { const pr = preset(ds.preset, S.conns); if (pr) { S.def = pr.def; S.div = pr.div; S.flash = 'div'; draw(); toast({ save: '全部用最便宜的能用模型', balanced: '写卡和归纳用强的，其余用便宜快的', best: '全部用写作最强的模型' }[ds.preset]); } return; }
+  if (ds.pickerAnchor) {
+    const a = ds.pickerAnchor;
+    const task = a.startsWith('t:') ? a.slice(2) : null;
+    picker(t, { value: task ? S.div[task] || '' : S.def || '', conns: S.conns, follow: Boolean(task), followLabel: `跟随默认${resolve(S.def) ? `（${resolve(S.def).name}）` : ''}`,
+      onPick: (v) => { if (task) { if (v) S.div[task] = v; else delete S.div[task]; } else S.def = v; draw(); } });
+  }
+});
+let typing;
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.id === 'q') { S.q = t.value; const pos = t.selectionStart; draw(); const q = document.getElementById('q'); q.focus(); q.setSelectionRange(pos, pos); return; }
+  if (t.id === 'mq') { S.mq = t.value; const pos = t.selectionStart; draw(); const q = document.getElementById('mq'); q.focus(); q.setSelectionRange(pos, pos); return; }
+  if (t.dataset.base) { S.drafts[t.dataset.base].base = t.value; t.nextElementSibling.textContent = `实际请求：${(t.value || prov(t.dataset.base).base || 'https://example.com/v1').replace(/\/$/, '')}/chat/completions`; return; }
+  if (t.dataset.key) {
+    const pid = t.dataset.key;
+    S.drafts[pid].key = t.value.trim();
+    S.drafts[pid].phase = 'idle';
+    clearTimeout(typing);
+    const pos = t.selectionStart;
+    draw();
+    const k = document.getElementById('key'); k.focus(); k.setSelectionRange(pos, pos);
+    const det = detect(t.value);
+    // 粘贴后（长度够、不像别家的）自动检查
+    if (t.value.trim().length >= 20 && !(det?.sure && det.id !== pid)) typing = setTimeout(() => runCheck(pid), 600);
+  }
+});
+if (M.kind === 'new') S.sel = 'overview';
+draw();
+</script>
+</body>
+</html>
