@@ -77,17 +77,82 @@ export async function saveAppearance(body) {
 
 /* ---------- 信号源 ---------- */
 
-/** 返回是否添加成功（成功后表单清空）。 */
-export async function addSource(text) {
+/** 站长加的直接进公共池，成员加的记成申请。返回是否成功（成功后表单清空）。 */
+export async function addSource(text, why = '') {
   try {
-    applyServerState(await client.addSource(text));
-    toast('已添加信号源');
+    const res = await client.addSource(text, why);
+    applyServerState(res);
+    if (res.requested) {
+      toast('已提交申请，站长看过后会出现在信源池');
+      set({ sourcesTab: 'req' });
+    } else toast('已加入公共池，下一轮抓取开始抓');
     return true;
   } catch (err) {
     report(err);
     return false;
   }
 }
+
+/** 输入即预览：识别、去重、试抓。出错时返回 { error }，由输入框下面显示。 */
+export async function previewSource(text) {
+  try {
+    return await client.previewSource(text);
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
+export const setSourcesTab = (tab) => {
+  set({ sourcesTab: tab });
+  if (tab === 'catalog' && !cur().wechatCatalog) loadWechatCatalog();
+};
+
+export async function loadWechatCatalog() {
+  try {
+    set({ wechatCatalog: await client.wechatCatalog() });
+  } catch (err) { report(err); }
+}
+
+async function busy(key, fn) {
+  if (cur().sourceBusy) return;
+  set({ sourceBusy: key });
+  try { await fn(); } catch (err) { report(err); } finally { set({ sourceBusy: null }); }
+}
+
+export const toggleCatalogItem = (name) => busy(`wx:${name}`, async () => {
+  const res = await client.toggleCatalog(name);
+  applyServerState(res);
+  set({ wechatCatalog: res.catalog });
+  toast(res.enabled ? `「${name}」上架：下一轮开始抓，所有人可开关` : `「${name}」已下架`);
+});
+
+/** 成员在目录里点一个号：按名称申请。 */
+export const requestCatalogItem = (name) => busy(`wx:${name}`, async () => {
+  const res = await client.addSource(name, '从公众号目录里申请');
+  applyServerState(res);
+  toast(`已申请「${name}」，它在目录里，站长点一下就能加`);
+});
+
+export const approveRequest = (id, name) => busy(`req:${id}`, async () => {
+  applyServerState(await client.approveRequest(id));
+  toast(`已通过：「${name}」进公共池`);
+});
+
+export const rejectRequest = (id, reason) => busy(`req:${id}`, async () => {
+  applyServerState(await client.rejectRequest(id, reason));
+  toast('已处理，申请人会看到原因');
+});
+
+export const withdrawRequest = (id) => busy(`req:${id}`, async () => {
+  applyServerState(await client.withdrawRequest(id));
+  toast('已撤回');
+});
+
+export const testXBridge = () => busy('bridge:x', async () => {
+  const res = await client.testXBridge();
+  applyServerState(res);
+  toast(res.bridge?.ok ? 'X 账号又能抓了' : `还是不行：${res.bridge?.error || '原因不明'}`);
+});
 
 export async function testSource(id) {
   if (cur().testingSourceId) return;
@@ -116,7 +181,7 @@ export async function importOpmlFile(file) {
   try {
     const res = await client.importOpml(await file.text());
     if (res.state) applyServerState(res.state);
-    set({ sourceImport: { added: res.added, skipped: res.skipped, invalid: res.invalid || [], overLimit: res.overLimit || 0 } });
+    set({ sourceImport: { added: res.added, skipped: res.skipped, invalid: res.invalid || [], overLimit: res.overLimit || 0, requested: Boolean(res.requested) } });
   } catch (err) {
     report(err);
   } finally {
@@ -155,7 +220,7 @@ export async function toggleSource(id) {
 export async function deleteSource(id) {
   try {
     applyServerState(await client.deleteSource(id));
-    toast('已删除信号源');
+    toast('已移出');
   } catch (err) { report(err); }
 }
 

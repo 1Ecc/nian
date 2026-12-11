@@ -114,7 +114,7 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
       if (!publicRoute && !session) return send(401, { error: '请先登录' });
       if (adminRoute && session.user.role !== 'owner') return send(403, { error: '仅管理员可执行此操作' });
       Object.assign(requestContext, session);
-      if (adminRoute || url.pathname.startsWith('/api/auth/')) {
+      if (url.pathname.startsWith('/api/admin/users') || url.pathname.startsWith('/api/auth/')) {
         return send(200, await auth(method, url.pathname, body, requestContext));
       }
       const out = await api(method, url.pathname, Object.fromEntries(url.searchParams), body, requestContext);

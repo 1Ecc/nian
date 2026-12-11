@@ -497,8 +497,12 @@ test('两个账号贯穿建档、信号、日批、拍板、改卡、跟进、�
     assert.equal((await send('PUT', '/api/profile', { confirmed: true, goals: [label + '目标'], hours: 8 })).status, 200);
     assert.equal((await send('PUT', '/api/me/dimensions/career', { about: label + '资料', goals: [label + '职业'], summary: label })).status, 200);
     assert.equal((await send('PUT', '/api/settings', { theme: session.user.role === 'owner' ? 'dark' : 'system', serverchanKey: sendKey })).status, 200);
-    const source = (await send('POST', '/api/sources', { text: 'https://' + host + '/feed', userId: 'external-user-id' })).body.sources.find(s => !s.builtin);
+    // 信源 v3 起新加的都进公共池；这里用一条老的个人订阅验证账号隔离。
+    app.db.run(`INSERT INTO sources (id,kind,name,descr,config,enabled,builtin,created_at,owner_user_id,origin)
+      VALUES (?, 'rss', ?, '', ?, 1, 0, ?, ?, 'private')`, 'u-' + host, host, JSON.stringify({ url: 'https://' + host + '/feed' }), new Date().toISOString(), session.user.id);
+    const source = (await send('GET', '/api/state')).body.sources.find(s => s.id === 'u-' + host);
     assert.ok(source?.id);
+    assert.equal(source.removable, true);
     assert.equal((await send('POST', '/api/drops', { text: label + '随手记材料' })).status, 200);
     await useConnection(session, connection(key));
     return source.id;

@@ -7,6 +7,7 @@ import { getSettings } from './settings.js';
 import { sourceRunnable, sourceWebsite } from './pipeline/sources.js';
 
 import { getMe } from './me.js';
+import { sourceStats, sourcesView } from './source-pool.js';
 import { funnel, listShifts } from './signals.js';
 import { cardSnapshot, trialDay, waitView } from './follow-views.js';
 import { buildFollow } from './follow-state.js';
@@ -73,6 +74,8 @@ export function buildState({ db, config, llm, day }) {
   const scannedThisMonth = db.get(`SELECT COUNT(*) AS n FROM ${visibleItems} WHERE day >= ?`, monthFrom).n;
   const minutes = Math.round(minutesSpent(db, config.tz, monthFrom, day) / 60000);
 
+  const canManage = db.user?.role === 'owner';
+  const statsOf = sourceStats(db, visibleItems, day);
   const sources = db.all(`WITH scanned AS (
     SELECT source_id, COUNT(*) AS n FROM ${visibleItems} WHERE day BETWEEN ? AND ? GROUP BY source_id
   ), picked AS (
@@ -82,7 +85,13 @@ export function buildState({ db, config, llm, day }) {
     FROM ${visibleSources} s LEFT JOIN scanned ON scanned.source_id = s.id LEFT JOIN picked ON picked.source_id = s.id
     ORDER BY s.builtin DESC, s.created_at`, weekFrom, day, weekFrom, day).map(s => {
       const cfg = JSON.parse(s.config);
+      const isPublic = s.owner_user_id === null && Boolean(s.builtin);
+      let funnelX = null;
+      try { funnelX = s.fetch_stats ? JSON.parse(s.fetch_stats) : null; } catch { funnelX = null; }
       return {
+        public: isPublic, origin: s.origin || (isPublic ? 'system' : 'private'), used: s.picked, funnel: funnelX,
+        ...statsOf(s.id, isPublic),
+        removable: isPublic ? canManage && s.origin !== 'system' : !s.builtin,
         id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin),
         runnable: sourceRunnable({ ...s, config: cfg }, config),
         scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
@@ -154,6 +163,7 @@ export function buildState({ db, config, llm, day }) {
       entries,
     },
     sources,
+    sourcesView: sourcesView(db, config, db.user),
     funnel: counts,
     drops,
     signals: { funnel: counts, shifts: counts.today.formed, emerging: counts.today.emerging, emergingItems, sources, drops },

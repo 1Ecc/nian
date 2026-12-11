@@ -22,7 +22,7 @@ export function publishedIso(value) {
 export async function readX(url, { id, handle }, options) {
   try {
     const { status } = JSON.parse(await fetchPublicText(`https://api.fxtwitter.com/2/status/${id}`, options));
-    const text = typeof status?.text === 'string' ? clip(status.text, 3000) : '';
+    const text = typeof status?.text === 'string' ? clip(status.text, options?.max ?? 3000) : '';
     if (!text) throw new Error('FxTwitter 没有返回帖文');
     const screenName = typeof status.author?.screen_name === 'string' && /^[a-z0-9_]{1,15}$/i.test(status.author.screen_name)
       ? status.author.screen_name : handle;
@@ -36,7 +36,7 @@ export async function readX(url, { id, handle }, options) {
     const data = JSON.parse(await fetchPublicText(`https://publish.twitter.com/oembed?${params}`, options));
     const html = typeof data?.html === 'string' ? data.html : '';
     const body = html.match(/<p\b[^>]*>([\s\S]*?)<\/p>/i)?.[1];
-    const text = clip(stripHtml(body || html), 3000);
+    const text = clip(stripHtml(body || html), options?.max ?? 3000);
     if (!text) throw new Error('X oEmbed 没有返回帖文');
     const authorName = typeof data.author_name === 'string' ? data.author_name.trim().replace(/^@/, '') : '';
     const screenName = authorName.toLowerCase() === handle.toLowerCase() ? authorName : handle;

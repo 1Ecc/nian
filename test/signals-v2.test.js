@@ -252,7 +252,7 @@ test('投喂的 DNS 检查拒绝内网解析并把检查过的地址直接交给
   assert.deepEqual(await resolve(true), [{ address: addresses[0], family: 4 }]);
 });
 
-test('单源连通测试可清除异常状态、记录失败并拒绝 X 账号测试', async () => {
+test('单源连通测试可清除异常状态、记录失败，X 账号走 fxtwitter 试抓', async () => {
   const { db, config, llm } = await radar();
   let shouldFail = true;
   const api = createApi({
@@ -262,9 +262,11 @@ test('单源连通测试可清除异常状态、记录失败并拒绝 X 账号�
   await api('POST', '/api/sources', {}, { text: 'https://news.example.org/rss.xml' });
   await api('POST', '/api/sources', {}, { text: '@karpathy' });
   const list = (await api('GET', '/api/state')).sources;
-  const rss = list.find(s => s.kind === 'rss' && !s.builtin);
+  const rss = list.find(s => s.kind === 'rss' && s.origin === 'admin');
   const xSrc = list.find(s => s.kind === 'x-account');
-  await assert.rejects(api('POST', `/api/sources/${xSrc.id}/test`, {}), { status: 409 });
+  const xRes = await api('POST', `/api/sources/${xSrc.id}/test`, {});
+  assert.equal(xRes.ok, false);
+  assert.match(xRes.error, /fxtwitter 不可用/);
   const failRes = await api('POST', `/api/sources/${rss.id}/test`, {});
   assert.equal(failRes.ok, false);
   assert.match(failRes.error, /network down/);

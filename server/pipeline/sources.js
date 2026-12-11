@@ -1,13 +1,11 @@
 // 刷：各个信号源的抓取。每个源返回统一结构的条目：
 //   { extId, url, title, summary, author, publishedAt, score }
 // 选型理由、访问限制和成本见 docs/调研-信号源.md。
-import { createHash } from 'node:crypto';
 import { fetch as proxyFetch, Socks5ProxyAgent } from 'undici';
-import { clip, decodeEntities, evidenceUrl, fetchJson, isPublicHttpUrl, sleep, stripHtml } from '../util.js';
+import { clip, decodeEntities, evidenceUrl, fetchJson, isPublicHttpUrl, nowIso, sleep, stripHtml } from '../util.js';
 import { UserError } from '../follow.js';
 import { fetchPublicText } from './drop-page.js';
 import { isWechatArticle, parseWechat, wechatBizFromHtml, WechatVerificationError } from '../readers/wechat.js';
-import { publishedIso } from '../readers/x.js';
 
 const UA = 'nian/0.1 (personal, non-commercial)';
 
@@ -219,46 +217,89 @@ async function fetchFeed(url, ctx) {
 }
 
 // ---------- X 账号与公众号的站点级订阅桥 ----------
+// X 默认走免费的 fxtwitter 时间线接口（非官方，可能中断）；站长也可以改用自建 RSSHub。不接付费接口。
 const X_BRIDGE_MISSING = 'X 账号还没接数据桥（NIAN_X_BRIDGE）';
 const WECHAT_BRIDGE_MISSING = '公众号还没接订阅桥（NIAN_WECHAT_RSS_BASE）';
-const xBridgeOn = ({ xBridge }) => xBridge === 'rsshub' || xBridge === 'twitterapi';
+const X_BRIDGES = new Set(['fxtwitter', 'rsshub']);
+const xBridgeOn = ({ xBridge }) => X_BRIDGES.has(xBridge);
 const wechatBridgeOn = (cfg, { wechatRssBase }) => Boolean(cfg?.feedUrl || wechatRssBase);
+const X_PAGES = 3;
+const X_LOOKBACK_DAYS = 3;
 
 function xHandle(text) {
   const home = text.match(/^https?:\/\/(?:www\.)?(?:x\.com|(?:mobile\.)?twitter\.com)\/@?([a-z0-9_]{1,15})(?:\/status\/\d+)?\/?(?:[?#].*)?$/i);
   return home?.[1] || text.match(/^@([a-z0-9_]{1,15})$/i)?.[1] || '';
 }
 
-function fromTweet(tweet, author, handle) {
-  const text = typeof tweet?.text === 'string' ? clip(tweet.text, 400) : '';
-  const id = typeof tweet?.id === 'string' || Number.isSafeInteger(tweet?.id) ? String(tweet.id) : '';
-  const url = evidenceUrl(tweet?.url) || (id ? `https://x.com/${handle}/status/${encodeURIComponent(id)}` : '');
-  const publishedAt = publishedIso(tweet?.createdAt);
-  if (!id && !url && !text) return null;
-  const extId = id || url || createHash('sha256').update(JSON.stringify([text, publishedAt])).digest('hex');
-  return {
-    extId, url, title: clip(text, 100) || 'X 帖子', summary: text, author, publishedAt,
-    score: Number.isFinite(tweet?.likeCount) ? tweet.likeCount : null,
-  };
+/** 某时区里某天 00:00 对应的 UTC 时刻。 */
+function zonedMidnight(day, tz) {
+  const guess = Date.parse(`${day}T00:00:00Z`);
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    .formatToParts(new Date(guess)).reduce((o, p) => ({ ...o, [p.type]: p.value }), {});
+  const asLocal = Date.parse(`${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:00Z`);
+  return guess - (asLocal - guess);
 }
 
-async function fetchTwitterApi(handle, author, ctx) {
-  const key = ctx.twitterApiKey;
-  if (!key) throw new Error('twitterapi.io 缺少密钥（NIAN_TWITTERAPI_KEY）');
-  const query = new URLSearchParams({ userName: handle });
-  let tweets;
-  try {
-    const data = await fetchJson(`https://api.twitterapi.io/twitter/user/last_tweets?${query}`, {
-      headers: { 'X-API-Key': key }, fetchImpl: ctx.fetchImpl, redirect: 'error',
-    });
-    tweets = data?.data?.tweets ?? data?.tweets;
-    if (!Array.isArray(tweets)) throw new Error();
-  } catch {
-    // 上游错误或注入的 fetch 可能回显请求内容，统一返回固定文案。
-    throw new Error('twitterapi.io 抓取失败，请检查数据桥与密钥配置');
+/**
+ * X 账号的收帖窗口：前一天 00:00（站点时区）起；上次成功更早时从上次成功起补抓，最多回溯 3 天。
+ */
+export function xWindowStart({ now = new Date(), tz = 'Asia/Shanghai', lastOkAt = null } = {}) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now);
+  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  let start = zonedMidnight(yesterday, tz);
+  const last = Date.parse(lastOkAt || '');
+  if (Number.isFinite(last) && last < start) start = Math.max(last, +now - X_LOOKBACK_DAYS * 86400000);
+  return start;
+}
+
+const tweetTime = (t) => {
+  if (Number.isFinite(t?.created_timestamp)) return t.created_timestamp * 1000;
+  const ms = Date.parse(t?.created_at || '');
+  return Number.isFinite(ms) ? ms : NaN;
+};
+
+/** fxtwitter 时间线：翻页直到越过窗口，过滤转发、回复和旧帖。返回条目，并在 stats 上记下漏斗。 */
+async function fetchFxTwitter(handle, author, source, ctx) {
+  const base = (ctx.fxtwitterBase || 'https://api.fxtwitter.com').replace(/\/+$/, '');
+  const start = xWindowStart({ now: ctx.now ? new Date(ctx.now) : new Date(), tz: ctx.tz, lastOkAt: source.last_ok_at });
+  const stats = { got: 0, rt: 0, reply: 0, old: 0, keep: 0, at: nowIso(), via: 'fxtwitter' };
+  const out = [];
+  let cursor = '';
+  for (let page = 0; page < X_PAGES; page += 1) {
+    const url = `${base}/2/profile/${encodeURIComponent(handle)}/statuses${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`;
+    let data;
+    try {
+      data = JSON.parse(await fetchPublicText(url, { headers: { 'User-Agent': `Mozilla/5.0 ${UA}` }, fetchImpl: ctx.fetchImpl, allowFakeIp: Boolean(ctx.allowFakeIp), timeoutMs: 15000 }));
+    } catch (err) {
+      const why = /返回 (\d+)/.exec(err?.message || '')?.[1];
+      throw new Error(`fxtwitter 不可用${why ? `（${why}）` : ''}`, { cause: err });
+    }
+    if (data?.code && data.code !== 200) throw new Error(`fxtwitter 不可用（${data.code}${data.message ? ` ${String(data.message).slice(0, 40)}` : ''}）`);
+    const results = Array.isArray(data?.results) ? data.results : [];
+    let oldest = Infinity;
+    for (const t of results) {
+      stats.got += 1;
+      const at = tweetTime(t);
+      if (Number.isFinite(at)) oldest = Math.min(oldest, at);
+      const by = String(t?.author?.screen_name || '');
+      if (t?.reposted_by || (by && by.toLowerCase() !== handle.toLowerCase())) { stats.rt += 1; continue; }
+      if (t?.replying_to) { stats.reply += 1; continue; }
+      if (!Number.isFinite(at) || at < start) { stats.old += 1; continue; }
+      const text = typeof t.text === 'string' ? t.text : '';
+      const id = /^\d+$/.test(String(t.id || '')) ? String(t.id) : '';
+      if (!id || !text) continue;
+      out.push({
+        extId: id, url: evidenceUrl(t.url) || `https://x.com/${handle}/status/${id}`, title: clip(text, 100), summary: clip(text, 400),
+        author, publishedAt: new Date(at).toISOString(), score: Number.isFinite(t.likes) ? t.likes : null,
+      });
+    }
+    cursor = data?.cursor?.bottom || '';
+    if (!cursor || !results.length || oldest < start) break;
+    await sleep(ctx.politeMs ?? 1500);
   }
-  return since(tweets.map(tweet => fromTweet(tweet, author, handle))
-    .filter(it => it && !Object.values(it).some(value => typeof value === 'string' && value.includes(key))), ctx.sinceIso).slice(0, 40);
+  stats.keep = out.length;
+  Object.defineProperty(out, 'stats', { value: stats, enumerable: false });
+  return out;
 }
 
 async function fetchXAccount(source, ctx) {
@@ -267,7 +308,7 @@ async function fetchXAccount(source, ctx) {
   const handle = /^[a-z0-9_]{1,15}$/i.test(saved) ? saved : xHandle(saved);
   if (!handle) throw new Error('请添加有效的 X 账号主页或 @账号名');
   const author = `X：@${handle}`;
-  if (ctx.xBridge === 'twitterapi') return fetchTwitterApi(handle, author, ctx);
+  if (ctx.xBridge === 'fxtwitter') return fetchFxTwitter(handle, author, source, ctx);
   const items = await fetchFeed(rsshubUrl(`/twitter/user/${handle}`, ctx.rsshubBase), ctx);
   return items.slice(0, 40).map(it => ({ ...it, author, score: null }));
 }
@@ -276,7 +317,7 @@ async function fetchWechatMp(source, ctx) {
   const cfg = source.config;
   if (!wechatBridgeOn(cfg, ctx)) throw new Error(WECHAT_BRIDGE_MISSING);
   if (!cfg.feedUrl && !cfg.biz) throw new Error('没有识别到公众号标识，请重新添加公众号文章链接');
-  // WeWe RSS 的订阅路径约定。we-mp-rss 用户可直接填写 feedUrl。
+  // 目录上架的号直接带 feedUrl（Wechat2RSS）；旧的自建桥按 WeWe RSS 路径约定。
   const url = cfg.feedUrl || `${ctx.wechatRssBase.replace(/\/+$/, '')}/feeds/${encodeURIComponent(cfg.biz)}.atom`;
   const items = await fetchFeed(url, ctx);
   return items.slice(0, 40).map(it => ({ ...it, author: `公众号：${cfg.name || source.name}`, score: null }));
@@ -326,8 +367,8 @@ export const SOURCE_KINDS = {
 /** 抓取信号源时的上下文：站点级的代理与 X、公众号桥配置。调用方传入的 ctx 可覆盖（测试注入 fetchImpl 等）。 */
 export function sourceContext(config, ctx = {}) {
   return {
-    aihotSocksProxy: config.aihotSocksProxy, xBridge: config.xBridge, twitterApiKey: config.twitterApiKey,
-    wechatRssBase: config.wechatRssBase, allowFakeIp: !config.allowRemote, ...ctx,
+    aihotSocksProxy: config.aihotSocksProxy, xBridge: config.xBridge, fxtwitterBase: config.fxtwitterBase,
+    wechatRssBase: config.wechatRssBase, tz: config.tz, allowFakeIp: !config.allowRemote, ...ctx,
   };
 }
 
@@ -349,7 +390,7 @@ export const sourceFeedUrl = feedUrl;
 export function sourceWebsite(source, config) {
   if (source.kind === 'rss' && (config?.rsshub || config?.htmlUrl)) return evidenceUrl(config.htmlUrl);
   if (source.kind === 'rss') return source.builtin && source.id === 'ph' ? 'https://www.producthunt.com/' : evidenceUrl(config?.url);
-  if (source.kind === 'wechat-mp') return evidenceUrl(config?.articleUrl);
+  if (source.kind === 'wechat-mp') return evidenceUrl(config?.articleUrl) || (config?.catalog ? 'https://wechat2rss.xlab.app/' : '');
   if (source.kind === 'x-account') {
     const handle = config?.handle;
     return typeof handle === 'string' && /^[A-Za-z0-9_]{1,15}$/.test(handle)
@@ -383,7 +424,7 @@ export function sourceFromText(text, options = {}) {
     const enabled = Number(xBridgeOn(options));
     return {
       kind: 'x-account', name: `@${handle}`, config: { handle }, enabled,
-      descr: enabled ? '通过 X 数据桥抓取' : '已记下。站点配置 NIAN_X_BRIDGE 后即可抓取',
+      descr: enabled ? (options.xBridge === 'rsshub' ? '经自建 RSSHub 抓取' : '经 fxtwitter 免费读取，只收前一天和当天的原帖') : '已记下。站点配置 NIAN_X_BRIDGE 后即可抓取',
     };
   }
   if (urlInput) {

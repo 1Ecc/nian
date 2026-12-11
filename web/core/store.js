@@ -165,6 +165,11 @@ export function createInitialState() {
       /** 最近一次 OPML 导入的结果：{ added, skipped, invalid, overLimit }；importing 为 true 时在读文件/上传 */
       sourceImport: null,
       importingSources: false,
+      /** 信号源页：当前分页 pool|catalog|req；公众号目录 { items, total, enabled, syncedAt } 打开目录时才拉 */
+      sourcesTab: 'pool',
+      wechatCatalog: null,
+      /** 正在处理的申请 / 目录项 / X 桥试抓，防重复点 */
+      sourceBusy: null,
       account: { loading: false, sessions: [], users: [] },
     },
   };

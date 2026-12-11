@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>信源与丢给小念 · A / B 效果图</title>
+<link rel="stylesheet" href="../me-v3/shared.css">
+<style>
+body { background: var(--surface-2); }
+.hub { display: grid; grid-template-columns: 340px minmax(0, 1fr); height: 100vh; }
+.info { padding: 24px 22px; overflow: auto; display: grid; gap: 22px; align-content: start; background: var(--bg); border-right: 1px solid var(--line); }
+.info h1 { font: 700 var(--fs-xl)/1.3 var(--font-serif); }
+.info .lede { font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.7; }
+.vs { display: grid; gap: 8px; }
+.v { text-align: left; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); display: grid; gap: 4px; transition: all .15s var(--ease); }
+.v:hover { border-color: var(--line-strong); }
+.v.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.v b { font: 700 var(--fs-md) var(--font-serif); display: flex; gap: 8px; align-items: baseline; }
+.v b i { font-style: normal; font: 800 var(--fs-lg) var(--font-sans); color: var(--accent); }
+.v span { font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.55; }
+.ctrls { display: grid; gap: 10px; }
+.seg { display: flex; padding: 3px; border-radius: 10px; background: var(--surface-2); gap: 2px; }
+.seg button { flex: 1; height: 30px; border: 0; border-radius: 8px; background: none; font-size: var(--fs-sm); color: var(--ink-3); }
+.seg button.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-card); }
+.detail { display: grid; gap: 14px; font-size: var(--fs-sm); line-height: 1.7; }
+.detail h3 { font-size: var(--fs-xs); color: var(--ink-3); letter-spacing: .06em; margin-bottom: 4px; }
+.detail ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; color: var(--ink-2); }
+.detail p { color: var(--ink-2); }
+.try { padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); }
+.try ol { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.stage { display: grid; place-items: center; overflow: auto; padding: 18px; }
+.frame { width: 100%; height: 100%; border: 0; border-radius: 14px; background: var(--bg); box-shadow: var(--shadow-modal); transition: width .35s var(--ease), height .35s var(--ease); }
+.frame.mobile { width: 390px; height: 844px; max-height: 100%; border-radius: 36px; border: 10px solid #111; }
+.open { font-size: var(--fs-xs); }
+@media (max-width: 900px) { .hub { grid-template-columns: 1fr; height: auto; } .stage { height: 90vh; padding: 0; } .frame { border-radius: 0; } }
+
+.eyebrow { font-size: var(--fs-xs); color: var(--ink-3); letter-spacing: .06em; }
+.link { color: var(--accent); text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="hub">
+  <aside class="info">
+    <div style="display:grid;gap:8px">
+      <span class="eyebrow">小念 Nian · 信源 + 丢给小念 · 2026-12-11</span>
+      <h1>信源 & 丢给小念 · 两版效果图</h1>
+      <p class="lede">两版做的是同一套后端：<b>信源全站一个公共池</b>，成员加的源要站长点头；<b>X 走免费 fxtwitter</b>，每天全站只抓一次，只留前一天和当天的原帖；<b>公众号从 Wechat2RSS 目录里挑</b>；<b>丢给小念贴链接当场读全文</b>（先只对站长开放）。目录、X 时间线、公众号文章都是今天实抓的真数据。</p>
+    </div>
+    <div class="vs" id="vs"></div>
+    <div class="ctrls">
+      <div class="seg" id="view"><button data-v="sources" class="on">信源</button><button data-v="drop">丢给小念</button></div>
+      <div class="seg" id="role"><button data-v="admin" class="on">站长</button><button data-v="member">成员</button></div>
+      <div class="seg" id="x"><button data-v="ok" class="on">fxtwitter 正常</button><button data-v="down">fxtwitter 挂了</button></div>
+      <div class="seg" id="dev"><button data-v="desktop" class="on">桌面</button><button data-v="mobile">手机</button></div>
+      <div class="seg" id="theme"><button data-v="light" class="on">亮</button><button data-v="dark">暗</button></div>
+      <a class="link open" id="open" target="_blank">在新标签页打开这一版 ↗</a>
+    </div>
+    <div class="detail" id="detail"></div>
+  </aside>
+  <main class="stage"><iframe class="frame" id="frame" title="效果图"></iframe></main>
+</div>
+<script>
+const V = {
+  a: {
+    name: '设置里做透', tag: '放在「设置 → 信号源」· 三个页签 + 升级版丢给小念弹窗',
+    one: '不加新页面。设置里的「信号源」变成三个页签：信源池、公众号目录、审核（成员看到的是「我的申请」）。丢给小念还是那个弹窗，贴上链接后向右展开，当场显示读取过程和读到的全文。',
+    idea: '改动最小、最快上线：信源是低频的管理动作，放在设置里合理。把以前看不见的后端都摆出来：顶部一行写清今早这一轮（抓到 → 去重 → 变化 → 卡），每个 X 账号能展开看「今早读到 19 条 → 去掉转发 9、回复 1、旧帖 9 → 留下 0 条」。',
+    solve: ['<b>成员贴的源先进申请</b>：输入时当场识别、试抓，能看到「已在池里」「在目录里」「目录里没有」，不用等审完才知道结果', '<b>站长审核卡</b>：申请人的原话、试抓结果、最新一条，一键「通过，加入公共池」或者挑一个拒绝原因；AI 预审位置已留好', '<b>fxtwitter 挂了</b>：顶部红条说明哪里坏了、影响多大；站长还能展开 4 步自建 RSSHub 的说明', '<b>公众号目录</b>：395 个号，默认只列「和做东西相关」的 20 个，勾上就上架；也如实写了目录里八成是安全类', '<b>丢给小念</b>：当场读，显示「5,956 字 · 13 张图，全部存下；以前只用前 1,000 字」；知乎这种要登录的网站直接给一个粘正文的框', '成员贴链接 → 黄色提示「读链接灰度中，只对站长开放」，写念头不受影响'],
+    cost: ['熟悉、改动小，现有组件大多能复用', '信源藏在设置里，平时不太会去看；「哪个源最有用」这类洞察不够显眼', '弹窗里空间有限，审核卡多了要往下滚'],
+    try: ['点「审核」页签，通过 @simonw、拒绝一个、把卡兹克「记下」', '在「加一个信源」里点各个示例，看识别结果', '展开 @karpathy 右边的箭头，看今早读到了什么', '切到「fxtwitter 挂了」，再切「成员」', '切到「丢给小念」，依次点「公众号文章」「知乎」「B 站视频」', '切「成员」后贴一个链接'],
+  },
+  b: {
+    name: '信源台', tag: '独立页面 · 报纸版式 · 「剪报台」抽屉', star: true,
+    one: '「信源」单独成为一页，像一份报纸的编辑部：报头一句话说清今早收了多少、用上多少；下面是名册（每个源一张卡，按进卡多少排）、公众号报刊架，右边是来稿登记簿（审核 / 我的投稿）。丢给小念变成右侧的「剪报台」，读到的内容剪成一张剪报。',
+    idea: '小念的价值在「从很多源里挑出对你有用的」，所以信源值得被看见：每张卡显示 7 天用上条数、进卡数、用上率、几个人在看；流水线按来源上色，一眼看出「X 量只占 3%，卡却占 25%」。剪报台把「读到全文」画成一把尺：绿色是现在读到的，灰色是以前只用的 1,000 字。',
+    solve: ['<b>名册按「进卡」多少排</b>：哪个源最有用一目了然，便于站长取舍', '<b>启事</b>：fxtwitter 挂了，用报纸「启事」的样式说明，站长看到自建 RSSHub 的步骤', '<b>来稿登记簿</b>：成员投稿 → 站长盖章「已入池 / 退稿」，和晨报里的「来稿登记簿」是同一种感觉', '<b>报刊架</b>：公众号目录做成一格格刊头，亮着的在抓；成员点没亮的就是申请', '<b>剪报台</b>：读取过程一步一步出现 → 剪报卡（全文印章、读取量对比尺、可展开全文）→ 「小念先看了一眼」→ 三个去向', '要登录的网站显示成撕开的剪报，加一个粘正文的框；成员看到「内测」印章'],
+    cost: ['要在导航里加一个「信源」（或者从「信号」页的「信号源 x/y」进来），改动更大', '流水线和用上率需要后端按来源统计（已有 llm_calls / 源健康度，补一个聚合接口）', '「小念先看了一眼」每条约多花 ¥0.003，用的是用户自己的模型，可以关掉'],
+    try: ['先看报头和流水线，切换名册的筛选，比较各源的用上率', '在右边「加一个信源」里点示例；处理来稿登记簿里的申请', '在报刊架切「和做东西相关」，点一个上架', '切「fxtwitter 挂了」看启事', '左下「丢给小念」→ 点「公众号文章」看剪报，再点「知乎」看撕开的剪报', '切「成员」，看投稿、报刊架申请和剪报台内测'],
+  },
+};
+const st = { v: 'b', view: 'sources', role: 'admin', x: 'ok', dev: 'desktop', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' };
+const $ = (s) => document.querySelector(s);
+const KEYS = ['view', 'role', 'x', 'dev', 'theme'];
+function draw() {
+  document.documentElement.dataset.theme = st.theme;
+  $('#vs').innerHTML = Object.entries(V).map(([k, x]) => `<button class="v ${st.v === k ? 'on' : ''}" data-k="${k}"><b><i>${k.toUpperCase()}</i>${x.name}${x.star ? ' <span style="font:600 11px var(--font-sans);color:var(--accent)">· 推荐</span>' : ''}</b><span>${x.tag}</span></button>`).join('');
+  const x = V[st.v];
+  $('#detail').innerHTML = `<p><b>${x.one}</b></p>
+    <div><h3>思路</h3><p>${x.idea}</p></div>
+    <div><h3>解决了什么</h3><ul>${x.solve.map((s) => `<li>${s}</li>`).join('')}</ul></div>
+    <div><h3>取舍</h3><ul>${x.cost.map((s) => `<li>${s}</li>`).join('')}</ul></div>
+    <div class="try"><h3>建议这样试</h3><ol>${x.try.map((s) => `<li>${s}</li>`).join('')}</ol></div>`;
+  const src = `${st.v}.html?view=${st.view}&role=${st.role}&x=${st.x}&theme=${st.theme}`;
+  if ($('#frame').getAttribute('src') !== src) $('#frame').src = src;
+  $('#frame').className = 'frame ' + st.dev;
+  $('#open').href = src;
+  for (const k of KEYS) $('#' + k).querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === st[k]));
+}
+$('#vs').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { st.v = b.dataset.k; draw(); } };
+for (const k of KEYS) $('#' + k).onclick = (e) => { const b = e.target.closest('button'); if (b) { st[k] = b.dataset.v; draw(); } };
+const h = location.hash.slice(1); if (V[h]) st.v = h;
+draw();
+</script>
+</body>
+</html>

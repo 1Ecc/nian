@@ -13,6 +13,7 @@ import { recordSourceFailure, recordSourceSuccess } from './source-health.js';
 import { addUsage, pendingSiftScopes, siftDay } from './sift.js';
 import { publicSiftConfigured, runPublicDay } from './public-sift.js';
 import { translateDay } from './translate.js';
+import { syncCatalog } from './wechat-catalog.js';
 
 export function seedSources(db) {
   for (const s of DEFAULT_SOURCES) {
@@ -37,13 +38,15 @@ function saveRun(db, run) {
   );
 }
 
-function insertItem(db, day, sourceId, it, ownerId, rescued = false) {
+const DROP_SUMMARY = 1500;
+
+function insertItem(db, day, sourceId, it, ownerId, rescued = false, summaryMax = 1200) {
   const id = `${sourceId}:${it.extId}`;
   const now = nowIso();
   const { changes } = db.run(`INSERT OR IGNORE INTO items
     (id,source_id,url,title,summary,author,published_at,fetched_at,day,score,owner_user_id)
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-  id, sourceId, it.url || '', clip(it.title, 300), clip(it.summary, 1200), it.author || '',
+  id, sourceId, it.url || '', clip(it.title, 300), clip(it.summary, summaryMax), it.author || '',
   it.publishedAt, now, day, it.score ?? null, ownerId);
   if (rescued) saveRescue(db, id, true, now);
   return Number(changes);
@@ -68,10 +71,24 @@ async function fetchSources({ db, day, sinceIso, ctx, sources }) {
         if (it.title && it.extId) fresh += insertItem(db, day, s.id, it, s.owner_user_id);
       }
       recordSourceSuccess(db, s);
+      if (result.value.stats) db.run('UPDATE sources SET fetch_stats=? WHERE id=? AND owner_user_id IS ?', JSON.stringify(result.value.stats), s.id, s.owner_user_id);
     });
     bySource[s.id] = { fetched: result.value.length, fresh };
   });
   return bySource;
+}
+
+/** 同一轮里 X 源全部失败，记为桥中断；任何一个成功就恢复。界面据此提示「X 今天抓不到」。 */
+export function recordXBridge(system, sources, bySource, now = nowIso()) {
+  const xs = sources.filter(s => s.kind === 'x-account' && bySource[s.id]);
+  if (!xs.length) return;
+  const prior = system.kvGet('bridge:x', { ok: true });
+  const failed = xs.filter(s => bySource[s.id].error);
+  if (failed.length === xs.length) {
+    system.kvSet('bridge:x', { ok: false, since: prior.ok === false ? prior.since : now, error: bySource[failed[0].id].error, checkedAt: now });
+  } else {
+    system.kvSet('bridge:x', { ok: true, since: null, error: '', checkedAt: now });
+  }
 }
 
 const supported = sources => sources.filter(s => Object.hasOwn(SOURCE_KINDS, s.kind));
@@ -95,10 +112,13 @@ export async function fetchSharedSources({ db, day, ctx = {}, backfill = false, 
     const bySource = saved.bySource ?? {};
     const backfilled = new Set(saved.backfilled ?? []);
     const pending = sources.filter(s => !bySource[s.id] || bySource[s.id].error || (backfill && !backfilled.has(s.id)));
+    // 公众号目录每天同步一次，不挡抓取（测试注入 fetchImpl 时不同步）。
+    if (!ctx.fetchImpl) syncCatalog(system, { day, allowFakeIp: Boolean(ctx.allowFakeIp) }).catch(() => {});
     if (pending.length) {
       const sinceIso = new Date(Date.now() - (backfill ? 7 : 1) * 86400000).toISOString();
       const latest = await fetchSources({ db: system, day, sinceIso, ctx: { ...ctx, backfill }, sources: pending });
       Object.assign(bySource, latest);
+      recordXBridge(system, pending, latest);
       for (const [id, result] of Object.entries(latest)) {
         if (backfill && !result.error) backfilled.add(id);
       }
@@ -110,26 +130,29 @@ export async function fetchSharedSources({ db, day, ctx = {}, backfill = false, 
   return work;
 }
 
-/** 用户丢进来的东西：有链接就去读一下正文，然后作为优先条目进当天的筛选。 */
+/** 用户丢进来的东西：提交时已读过的直接用存下的全文；没读过的链接只替站长读（成员的链接读取在灰度中）。 */
 async function ingestDrops({ db, day, ctx }) {
   const drops = db.all(`SELECT * FROM drops WHERE user_id = $user AND status = 'new'`);
+  const canRead = db.user?.role === 'owner';
   for (const d of drops) {
     const url = d.text.match(/https?:\/\/[^\s"'<>）)]+/i)?.[0] || '';
-    let article;
-    if (url && isPublicHttpUrl(url)) {
+    let article = null;
+    try { article = d.article ? JSON.parse(d.article) : null; } catch { article = null; }
+    if (article && !article.text) article = null;
+    if (!article && url && canRead && isPublicHttpUrl(url)) {
       try {
         article = await readLink(url, ctx);
       } catch { /* 读不到正文就只用用户贴的文字 */ }
     }
     const title = clip(article?.title || d.text.replace(url, '').trim() || url, 100);
     const author = article?.author || '你丢的';
-    const summary = article ? `${article.author ? '（你丢的）' : ''}${d.text}\n${clip(article.text, 1000)}`.slice(0, 1200) : d.text;
+    const summary = article ? `${article.author ? '（你丢的）' : ''}${d.text}\n${clip(article.text, DROP_SUMMARY)}`.slice(0, DROP_SUMMARY + 200) : d.text;
     db.tx(() => {
       if (!db.get("SELECT id FROM drops WHERE user_id = $user AND id=? AND status='new'", d.id)) return;
       const id = `drop:${d.id}`;
       const added = insertItem(db, day, 'drop', {
         extId: d.id, url, title, summary, author, publishedAt: article?.publishedAt || d.created_at, score: null,
-      }, db.userId, true);
+      }, db.userId, true, DROP_SUMMARY + 200);
       // 通用入库会压平空白。投喂保留用户原话与网页正文之间的换行。
       if (added && article) db.run('UPDATE items SET summary=? WHERE id=? AND owner_user_id=$user', summary, id);
       db.run("UPDATE drops SET status='queued',item_id=? WHERE user_id = $user AND id=?", id, d.id);

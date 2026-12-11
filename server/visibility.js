@@ -7,7 +7,7 @@ const sourceAllowed = `NOT EXISTS (SELECT 1 FROM user_source_prefs p
   WHERE p.user_id=$user AND p.source_id=i.source_id AND p.enabled=0)`;
 
 export const visibleSources = `(SELECT s.id,s.kind,s.name,s.descr,s.config,s.builtin,s.last_ok_at,s.last_error,s.last_error_at,s.consecutive_failures,s.created_at,
-    s.owner_user_id, COALESCE(p.enabled,s.enabled) AS enabled
+    s.owner_user_id,s.origin,s.added_by,s.fetch_stats, COALESCE(p.enabled,s.enabled) AS enabled
   FROM sources s LEFT JOIN user_source_prefs p ON p.source_id=s.id AND p.user_id=$user
   WHERE s.owner_user_id IS NULL OR s.owner_user_id=$user)`;
 

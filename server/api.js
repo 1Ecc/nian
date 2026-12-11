@@ -14,9 +14,11 @@ import { z } from 'zod';
 import { getProfile, saveProfile, cleanProfile } from './profile.js';
 import { runDailyForUser } from './pipeline/run.js';
 import { ProfileDraft } from './pipeline/schemas.js';
-import { SOURCE_KINDS, resolveWechatSource, sourceContext, sourceFeedUrl, sourceFromText, sourceRunnable, sourceWebsite } from './pipeline/sources.js';
+import { SOURCE_KINDS, sourceContext, sourceFeedUrl, sourceFromText, sourceRunnable, sourceWebsite } from './pipeline/sources.js';
 import { recordSourceFailure, recordSourceSuccess } from './pipeline/source-health.js';
 import { buildOpml, parseOpml } from './opml.js';
+import { addSource, approveRequest, glanceDrop, isAdmin, previewSource, readDrop, rejectRequest, removePublic, requestMany, submitDrop, testXBridge, toggleCatalog, withdrawRequest } from './source-pool.js';
+import { listCatalog } from './pipeline/wechat-catalog.js';
 import { buildMorning, channels, PUSH_TITLE, sendAll } from './push.js';
 import { buildState } from './state.js';
 import { exportData, getSettings, saveSettings as saveAppSettings } from './settings.js';
@@ -53,6 +55,8 @@ function userApi({ db, config, llm, ctx, now, user }) {
   const sourceCtx = { ...sourceContext(config, ctx), allowFakeIp: !config.allowRemote };
 
   const range = q => signalRange(q, today);
+  const poolCtx = () => ({ db, config, user, sourceCtx });
+  const admin = () => { if (!isAdmin(user)) throw new UserError('仅管理员可执行此操作', 403); };
 
   const logged = withCallLog(llm, db);
   const meContext = () => ({ db, config, llm: logged, day: today() });
@@ -148,17 +152,18 @@ function userApi({ db, config, llm, ctx, now, user }) {
       return meResult();
     }],
 
-    ['POST', /^\/api\/sources$/, async (_m, body) => {
-      const text = clip(String(body.text || ''), 300);
-      if (text.length < 2) throw new UserError('贴一个账号、链接或关键词');
-      const parsed = sourceFromText(text, config);
-      const s = parsed.kind === 'wechat-mp' ? await resolveWechatSource(parsed, sourceCtx) : parsed;
-      db.run(
-        'INSERT INTO sources (id, kind, name, descr, config, enabled, builtin, created_at, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, $user)',
-        `u-${crypto.randomUUID()}`, s.kind, s.name, s.descr, JSON.stringify(s.config), s.enabled, nowIso(),
-      );
-      return state();
+    ['POST', /^\/api\/sources\/preview$/, async (_m, body) => previewSource(body.text, poolCtx())],
+    ['POST', /^\/api\/sources$/, async (_m, body) => ({ ...await addSource(body, poolCtx()), ...state() })],
+    ['POST', /^\/api\/source-requests\/([\w-]+)\/withdraw$/, ([id]) => { withdrawRequest(db, id); return state(); }],
+    ['POST', /^\/api\/admin\/source-requests\/([\w-]+)\/approve$/, ([id]) => { admin(); approveRequest(db, id, { user, config }); return state(); }],
+    ['POST', /^\/api\/admin\/source-requests\/([\w-]+)\/reject$/, ([id], body) => { admin(); rejectRequest(db, id, { user }, body.reason); return state(); }],
+    ['GET', /^\/api\/wechat-catalog$/, () => listCatalog(db)],
+    ['POST', /^\/api\/admin\/wechat-catalog\/toggle$/, (_m, body) => {
+      admin();
+      const enabled = toggleCatalog(db, String(body.name || ''), { user });
+      return { enabled, catalog: listCatalog(db), ...state() };
     }],
+    ['POST', /^\/api\/admin\/bridges\/x\/test$/, async () => { admin(); return { bridge: await testXBridge(db, sourceCtx), ...state() }; }],
     ['GET', /^\/api\/sources\/export\.opml$/, () => {
       const feeds = db.all(`SELECT * FROM ${visibleSources} WHERE kind='rss' ORDER BY builtin DESC, created_at`).map((s) => {
         const cfg = JSON.parse(s.config);
@@ -169,6 +174,20 @@ function userApi({ db, config, llm, ctx, now, user }) {
     ['POST', /^\/api\/sources\/import-opml$/, (_m, body) => {
       const found = parseOpml(body.opml);
       if (!found.length) throw new UserError('文件里没有找到订阅源');
+      if (!isAdmin(user)) {
+        const feeds = [];
+        const invalid = [];
+        for (const f of found) {
+          try {
+            const s = sourceFromText(clip(f.xmlUrl, 300));
+            if (s.kind !== 'rss') throw new UserError('不是订阅地址');
+            feeds.push({ ...f, config: s.config });
+          } catch (err) {
+            invalid.push({ url: clip(f.xmlUrl, 200), reason: err instanceof UserError ? err.message : '无法识别' });
+          }
+        }
+        return { ...requestMany(db, feeds), invalid, requested: true, state: state() };
+      }
       const known = new Set(db.all(`SELECT config FROM ${visibleSources} WHERE kind='rss'`).map((r) => feedKey(sourceFeedUrl(JSON.parse(r.config)))));
       let added = 0;
       let skipped = 0;
@@ -188,8 +207,9 @@ function userApi({ db, config, llm, ctx, now, user }) {
           if (known.has(key)) { skipped += 1; continue; }
           known.add(key);
           db.run(
-            'INSERT INTO sources (id, kind, name, descr, config, enabled, builtin, created_at, owner_user_id) VALUES (?, ?, ?, ?, ?, 1, 0, ?, $user)',
-            `u-${crypto.randomUUID()}`, s.kind, clip(f.title, 60) || s.name, '从 OPML 导入的订阅', JSON.stringify(s.config), nowIso(),
+            `INSERT INTO sources (id, kind, name, descr, config, enabled, builtin, created_at, owner_user_id, origin, added_by)
+              VALUES (?, ?, ?, ?, ?, 1, 1, ?, NULL, 'admin', $user)`,
+            `p-${crypto.randomUUID()}`, s.kind, clip(f.title, 60) || s.name, '从 OPML 导入的订阅', JSON.stringify(s.config), nowIso(),
           );
           added += 1;
         }
@@ -246,18 +266,16 @@ function userApi({ db, config, llm, ctx, now, user }) {
     }],
     ['DELETE', /^\/api\/sources\/([\w-]+)$/, ([id]) => {
       const deleted = db.run('DELETE FROM sources WHERE id=? AND builtin=0 AND owner_user_id=$user', id);
-      if (!deleted.changes) throw new UserError('没有可删除的信号源', 404);
+      if (!deleted.changes) {
+        if (!isAdmin(user)) throw new UserError('没有可删除的信号源', 404);
+        removePublic(db, id);
+      }
       return state();
     }],
 
-    ['POST', /^\/api\/drops$/, (_m, body) => {
-      const text = clip(String(body.text || ''), 2000);
-      const urls = text.match(/(?:[a-z][\w+.-]*:\/\/|javascript:|data:|file:)[^\s"'<>）)]+/gi) || [];
-      if (urls.some(url => !isPublicHttpUrl(url))) throw new UserError('请使用公开的 HTTP 或 HTTPS 链接');
-      if (!text) throw new UserError('贴一个链接，或者一段你看到的话');
-      db.run(`INSERT INTO drops (user_id, id, text, created_at, status) VALUES ($user,?, ?, ?, 'new')`, crypto.randomUUID(), text, nowIso());
-      return state();
-    }],
+    ['POST', /^\/api\/drops\/read$/, async (_m, body) => readDrop(body.url, poolCtx())],
+    ['POST', /^\/api\/drops\/glance$/, async (_m, body) => glanceDrop(body.url, { db, user, llm: logged, day: today(), profile: getProfile(db, config) })],
+    ['POST', /^\/api\/drops$/, async (_m, body) => { await submitDrop(body, poolCtx()); return state(); }],
 
     ['PUT', /^\/api\/profile$/, (_m, body) => { saveProfile(db, config, body); return state(); }],
     // 丢一段话，让模型起草档案。只返回草稿，不落库，由用户逐项确认。

@@ -74,7 +74,7 @@ function renderTab(tab) {
 
 const TAB_TEXTS = {
   appearance: ['外观与主题', '暖白亮色', '深邃暗色', '跟随系统', '强调色', '琥珀金', '靛蓝'],
-  sources: ['信号源管理', '订阅链接、X 账号、公众号文章链接、关键词或 RSSHub 路由', 'rsshub://github/trending/daily/any', 'RSSHub 路由大全', '导入 OPML', '导出 OPML', 'Hacker News', '近 7 天：看了', '正常 · ', '连续 3 次没取到 · 最近一次：对方拒绝访问（403）', '重试'],
+  sources: ['信号源', '全站共用一个信源池', '公共池里的信源', '信源池', '公众号目录', '想多盯一个信源？', 'RSSHub 路由', '导入 OPML', '导出 OPML', 'Hacker News', '近 7 天看了', '正常 · ', '连续 3 次没取到 · 最近一次：对方拒绝访问（403）', '重试', 'role="switch"'],
   push: ['每日写卡', '公共信号每天 06:00 统一处理', '每天定时写卡', '写卡时间', '微信与推送通知', 'Server酱 SendKey', '已配置 (SCT29****8K)', '企业微信群机器人 Webhook', '推送时间', '保存推送设置',
     '更多通知方式', 'ntfy://nian****me', '添加通知地址', 'ntfy://你的主题', 'bark://设备 Key', 'schan://SendKey', '发送测试消息', '推送记录', '已推微信（Server酱）'],
   data: ['数据主权与本地访问范围', '导出我的数据（JSON）', '目前只能在这台电脑上打开'],
@@ -905,6 +905,42 @@ test('丢给小念：弹窗用原生 dialog，含说明、输入框和两个去�
   assert.doesNotMatch(out, /style="/);
 });
 
+test('信号源 v3：站长看到审核页签和 X 桥中断横幅（含自建 RSSHub 步骤），成员只看到我的申请和灰度提示', () => {
+  const fx = seed();
+  const view = (canManage) => ({
+    canManage, bridges: { x: { via: 'fxtwitter', ok: false, since: new Date(Date.now() - 3600e3).toISOString(), error: 'fxtwitter 不可用（404）' } },
+    requests: { pending: canManage ? 1 : 0, mine: canManage ? [] : [{ id: 'r1', kind: 'rss', name: 'n.example', raw: 'https://n.example/feed', status: 'rejected', reason: '更新太少', at: new Date().toISOString() }],
+      review: canManage ? [{ id: 'r2', who: '小李', kind: 'x-account', name: '@someone', raw: '@someone', why: '常发小工具', status: 'pending', at: new Date().toISOString(), preview: { lines: [{ tone: 'ok', text: '试抓：读到 3 条' }] } }] : [] },
+    catalog: { total: 395, enabled: 2 },
+  });
+  const sources = [...fx.state.sources, { id: 'x1', kind: 'x-account', name: '@karpathy', on: true, public: true, origin: 'admin', watch: 3, spark: [1, 0, 2, 0, 1, 0, 3], scanned: 7, picked: 1, removable: true,
+    funnel: { got: 20, rt: 6, reply: 9, old: 3, keep: 2, via: 'fxtwitter' } }];
+  store.setServerState({ ...fx.state, sources, sourcesView: view(true) });
+  let out = renderTab('sources');
+  for (const text of ['审核', 'X 账号今天抓不到', '自建 RSSHub', 'NIAN_X_BRIDGE=rsshub', '再试一次', '移出', '395']) assert.ok(out.includes(text), `站长缺少「${text}」`);
+  assert.match(out, /sp-cnt is-hot[^>]*>1</);
+  store.patch('settings', { sourcesTab: 'req' });
+  out = renderTab('sources');
+  for (const text of ['待审核', '小李', '常发小工具', '试抓：读到 3 条', '通过，加入公共池', 'AI 预审']) assert.ok(out.includes(text), `审核页缺少「${text}」`);
+
+  store.setServerState({ ...fx.state, sources: sources.map((s) => ({ ...s, removable: false })), sourcesView: view(false) });
+  out = renderTab('sources');
+  for (const text of ['我的申请', 'n.example', '没通过', '原因：更新太少', '站长已收到提醒']) assert.ok(out.includes(text), `成员缺少「${text}」`);
+  assert.ok(!out.includes('NIAN_X_BRIDGE'), '成员看不到部署步骤');
+  assert.ok(!out.includes('通过，加入公共池'));
+  store.patch('settings', { sourcesTab: 'pool' });
+  assert.ok(!renderTab('sources').includes('>移出<'), '成员不能移出公共源');
+});
+
+test('丢给小念 v3：成员贴链接时提示灰度并禁止提交；纯念头照常', () => {
+  seed();
+  store.patch('session', { user: { id: 'm', role: 'member' } });
+  store.patch('shell', { dropOpen: true });
+  const out = renderToString(html`<${DropDialog} />`);
+  assert.ok(out.includes('贴一段你看到的话'));
+  assert.ok(!out.includes('链接读取在灰度中'), '没贴链接时不提示');
+});
+
 test('无账号模式：默认今日/跟进/我清晰展示示例，点击弹示例预览弹窗，信号只开两格、设置只露三项', () => {
   const fx = seed();
   store.patch('session', { checked: true, authenticated: false, user: null, authDialogOpen: false, authPrompt: '', guestPreviewModal: null });
@@ -964,7 +1000,7 @@ test('无账号模式：默认今日/跟进/我清晰展示示例，点击弹示
 
   store.patch('settings', { open: true, tab: 'sources' });
   setOut = renderToString(html`<${SettingsDialog} />`);
-  assert.ok(setOut.includes('登录管理自定义源'));
+  assert.ok(setOut.includes('登录管理信源'));
   assert.ok(!setOut.includes('导入 OPML'));
 
   store.patch('settings', { open: true, tab: 'account' });

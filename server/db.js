@@ -176,6 +176,18 @@ CREATE TABLE IF NOT EXISTS learned_proposals (
   append_about TEXT NOT NULL DEFAULT '', timeline_title TEXT NOT NULL DEFAULT '', timeline_desc TEXT NOT NULL DEFAULT '',
   text TEXT NOT NULL, evidence TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, resolved_at TEXT
 );
+CREATE TABLE IF NOT EXISTS source_requests (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, raw_text TEXT NOT NULL, why TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL, name TEXT NOT NULL, config TEXT NOT NULL DEFAULT '{}', feed_key TEXT NOT NULL DEFAULT '',
+  preview TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'pending', reason TEXT NOT NULL DEFAULT '',
+  reviewed_by TEXT, reviewed_at TEXT, source_id TEXT, ai_verdict TEXT, ai_reason TEXT, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS source_requests_status ON source_requests(status, created_at);
+CREATE INDEX IF NOT EXISTS source_requests_user ON source_requests(user_id, created_at);
+CREATE TABLE IF NOT EXISTS wechat_catalog (
+  name TEXT PRIMARY KEY, category TEXT NOT NULL DEFAULT '', feed_url TEXT NOT NULL, related INTEGER NOT NULL DEFAULT 0,
+  synced_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS feedback_events (
   id TEXT PRIMARY KEY, event_type TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
   payload_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
@@ -183,7 +195,9 @@ CREATE TABLE IF NOT EXISTS feedback_events (
 `;
 
 const additions = {
-  sources: { last_error_at: 'TEXT', consecutive_failures: 'INTEGER NOT NULL DEFAULT 0' },
+  // origin：system 内置（不可移除）/ admin 站长添加 / request 申请通过 / catalog 公众号目录上架 / private 私有源
+  sources: { last_error_at: 'TEXT', consecutive_failures: 'INTEGER NOT NULL DEFAULT 0',
+    origin: "TEXT NOT NULL DEFAULT 'system'", added_by: 'TEXT', fetch_stats: 'TEXT' },
   items: { source_id: "TEXT NOT NULL DEFAULT ''", url: "TEXT NOT NULL DEFAULT ''",
     title: "TEXT NOT NULL DEFAULT ''", summary: "TEXT NOT NULL DEFAULT ''", author: "TEXT NOT NULL DEFAULT ''",
     published_at: 'TEXT', fetched_at: "TEXT NOT NULL DEFAULT ''", score: 'REAL',
@@ -193,7 +207,7 @@ const additions = {
     missing_evidence: "TEXT NOT NULL DEFAULT ''", days_seen: 'INTEGER NOT NULL DEFAULT 1',
     prioritized: 'INTEGER NOT NULL DEFAULT 0', sent_to_wait_id: 'TEXT', created_at: 'TEXT',
     sift_scope: "TEXT CHECK(sift_scope IN ('public','private'))" },
-  drops: { rescue_item_id: 'TEXT' },
+  drops: { rescue_item_id: 'TEXT', dest: "TEXT NOT NULL DEFAULT 'daily'", article: 'TEXT' },
   llm_calls: { provider: 'TEXT', reasoning: 'INTEGER', attempts: 'INTEGER' },
   me_dimension_events: { added_goal: "TEXT NOT NULL DEFAULT ''", added_summary: "TEXT NOT NULL DEFAULT ''" },
   waits: { origin: "TEXT NOT NULL DEFAULT 'card'", ready_items_json: "TEXT NOT NULL DEFAULT '[]'",
@@ -394,6 +408,8 @@ export function openDb(file) {
       db.exec('CREATE INDEX IF NOT EXISTS items_public_shift ON items(public_shift_id);');
       migrateUsers(handle);
       migrateLegacySignalOwnership(handle);
+      // 信源 v3：个人订阅标成 private（origin 列默认 system，只该给内置源）。
+      db.exec("UPDATE sources SET origin='private' WHERE owner_user_id IS NOT NULL AND origin='system'");
       numberWorks(handle);
     });
     db.exec('PRAGMA optimize = 0x10002;');

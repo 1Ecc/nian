@@ -50,6 +50,18 @@ export function createDemoBackend(options = demoOptions()) {
     lastSuccessAt: null, lastErrorAt: null, consecutiveFailures: 0, error: null, websiteUrl: '', ...over,
   });
   const refreshSources = () => { db.state.signals.sources = db.state.sources; };
+  // 信源 v3：演示账号是站长，看得到审核；X 桥正常。
+  db.state.sourcesView ??= {
+    canManage: true, bridges: { x: { via: 'fxtwitter', ok: true, since: null, error: '' } },
+    requests: { pending: 1, mine: [], review: [{ id: 'demo-req', who: '小李', at: stamp(), raw: '@simonw', why: '常发 LLM 小工具的实测', kind: 'x-account', name: '@simonw', status: 'pending',
+      preview: { lines: [{ tone: 'ok', text: 'fxtwitter 试抓：20 条，前一天和当天的原帖 4 条' }, { tone: 'muted', text: '去掉转发 6、回复 9、更早的 1' }] } }] },
+    catalog: { total: 6, enabled: 1, syncedAt: stamp() },
+  };
+  const demoCatalog = [['机器之心', 'AI', true], ['量子位', 'AI', true], ['新智元', 'AI', true], ['极客公园', '科技', true], ['思想花火', '安全', false], ['吾爱破解论坛', '安全', false]];
+  const catalogList = () => {
+    const on = new Set(db.state.sources.filter((x) => x.kind === 'wechat-mp').map((x) => x.name));
+    return { syncedAt: stamp(), total: demoCatalog.length, enabled: on.size, items: demoCatalog.map(([name, category, related]) => ({ name, category, related, enabled: on.has(name), sourceId: null })) };
+  };
   const findSource = (id) => db.state.sources.find((s) => s.id === id);
   const config = () => clone(db.modelConfig);
   const listOf = (q, all) => all.filter((x) => !q.kind || x.kind === q.kind);
@@ -447,6 +459,45 @@ export function createDemoBackend(options = demoOptions()) {
     ['GET', /^\/api\/settings\/export$/, () => ({ exportedAt: stamp(), demo: true, state: state() })],
     ['POST', /^\/api\/push\/test$/, () => ({ results: [{ channel: 'serverchan', ok: true }] })],
 
+    ['POST', /^\/api\/sources\/preview$/, (_m, b) => {
+      const text = String(b.text || '').trim();
+      const kind = /^@|x\.com\//i.test(text) ? 'x-account' : /^https?:|^rsshub:/i.test(text) ? 'rss' : demoCatalog.some(([n]) => n === text) ? 'wechat-mp' : 'keyword';
+      const dup = db.state.sources.find((x) => x.name.toLowerCase() === text.toLowerCase());
+      if (dup) return { kind, name: dup.name, lines: [{ tone: 'ok', text: '已在公共池' }], dup: { id: dup.id, name: dup.name }, catalog: false, canSubmit: false };
+      const lines = [{ tone: 'ok', text: `认出：${{ 'x-account': 'X 账号', rss: '订阅地址', 'wechat-mp': '公众号', keyword: '关键词' }[kind]} · ${text}` },
+        kind === 'keyword' ? { tone: 'ok', text: '按关键词处理：在 AIHOT 和 Hacker News 里搜' } : { tone: 'ok', text: '试抓：近 7 天 6 篇（演示数据）' }];
+      return { kind, name: text, lines, dup: null, catalog: kind === 'wechat-mp', canSubmit: true };
+    }],
+    ['GET', /^\/api\/wechat-catalog$/, () => catalogList()],
+    ['POST', /^\/api\/admin\/wechat-catalog\/toggle$/, (_m, b) => {
+      const name = String(b.name || '');
+      const at = db.state.sources.findIndex((x) => x.kind === 'wechat-mp' && x.name === name);
+      if (at >= 0) db.state.sources.splice(at, 1);
+      else db.state.sources.push(demoSource({ id: `wx-${Date.now()}`, kind: 'wechat-mp', name, desc: 'Wechat2RSS 目录', public: true, origin: 'catalog', removable: true, watch: 1 }));
+      refreshSources();
+      const catalog = catalogList();
+      db.state.sourcesView.catalog = { total: catalog.total, enabled: catalog.enabled, syncedAt: catalog.syncedAt };
+      return { enabled: at < 0, catalog, ...state() };
+    }],
+    ['POST', /^\/api\/admin\/source-requests\/([\w-]+)\/(approve|reject)$/, ([id, action], b) => {
+      const r = db.state.sourcesView.requests.review.find((x) => x.id === id);
+      if (r) {
+        r.status = action === 'approve' ? 'approved' : 'rejected';
+        r.reason = action === 'reject' ? String(b.reason || '') : null;
+        if (action === 'approve') db.state.sources.push(demoSource({ id: `req-${Date.now()}`, kind: r.kind, name: r.name, public: true, origin: 'request', removable: true, watch: 1 }));
+      }
+      db.state.sourcesView.requests.pending = db.state.sourcesView.requests.review.filter((x) => x.status === 'pending').length;
+      refreshSources();
+      return state();
+    }],
+    ['POST', /^\/api\/admin\/bridges\/x\/test$/, () => ({ bridge: db.state.sourcesView.bridges.x, ...state() })],
+    ['POST', /^\/api\/drops\/read$/, (_m, b) => ({
+      url: b.url, title: '演示：一篇读到全文的文章', author: '公众号：演示号', publishedAt: stamp(), kind: 'wechat', quality: 'full', chars: 5919, images: 6,
+      reader: '公众号读取器', site: '微信公众号', text: '这是演示数据。真实环境里，站长贴的链接会当场读全文，并把读取过程、读到多少字一起摆在这里。'.repeat(8),
+      steps: [{ tone: 'ok', text: '认出：公众号文章' }, { tone: 'ok', text: '用「公众号正文」读取器：读到全文 5,919 字 · 6 张配图' }],
+      sub: { kind: 'wechat-mp', name: '演示号', inPool: false, inCatalog: true, sourceId: null },
+    })],
+    ['POST', /^\/api\/drops\/glance$/, () => ({ ok: true, gist: '演示：一句话讲清这篇在说什么、新在哪里。', rel: '和你正在做的事有关' })],
     ['POST', /^\/api\/sources$/, (_m, b) => {
       const text = String(b.text || '').trim();
       const route = /^rsshub:\/\//i.test(text) ? `/${text.slice(9)}` : /^\/(?!\/)/.test(text) ? text : '';

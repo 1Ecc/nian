@@ -13,7 +13,7 @@
 | [04-我/](04-我/README.md) | 关于你：懂你几分、「小念眼里的你」人设卡（画线句可溯源）、默认收起 / 没有就不显示的新认识卡组、7 方向格子与右侧抽屉（详情 + 引导对话）、就地编辑的牌面 | `review` | `v3.1` | [prd.md](04-我/prd.md), [design.md](04-我/design.md), [prompt.md](04-我/prompt.md) | [ADR-0001](ADR/0001-decision-driven-personal-agent.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
 | [05-设置与连接/](05-设置与连接/README.md) | 系统设置、信号源、推送与数据导出；模型连接 v3「一页说清」：粘贴即连、每家一条连接、按工作跨服务商选模型、用量与月费估算（已删本机订阅） | `review` | `v3.0` | [prd.md](05-设置与连接/prd.md), [design.md](05-设置与连接/design.md), [model-connect-v3.md](05-设置与连接/model-connect-v3.md) | [ADR-0012](ADR/0012-byok-only-and-cross-provider-routing.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md) |
 | [06-账号与认证/](06-账号与认证/README.md) | 统一账号、直接注册、站点管理与个人设备授权 | `review` | `v2.5` | [prd.md](06-账号与认证/prd.md), [design.md](06-账号与认证/design.md), [todo.md](06-账号与认证/todo.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0004](ADR/0004-progressive-disclosure-and-plain-language.md), [ADR-0005](ADR/0005-multi-user-account-and-auth-isolation.md), [ADR-0006](ADR/0006-shared-signal-processing.md), [ADR-0007](ADR/0007-unified-accounts-and-device-grants.md), [ADR-0008](ADR/0008-explicit-site-admin-provisioning.md) |
-| [07-管线与信源/](07-管线与信源/design.md) | 刷/筛/写卡/预告的稳定、成本与质量优化；X 与公众号信源桥、链接读取器 | `active` | `v0.2` | [design.md](07-管线与信源/design.md), [todo.md](07-管线与信源/todo.md) | [ADR-0003](ADR/0003-byok-and-local-cli-models.md), [ADR-0006](ADR/0006-shared-signal-processing.md), [ADR-0010](ADR/0010-source-bridges-and-link-readers.md) |
+| [07-管线与信源/](07-管线与信源/design.md) | 刷/筛/写卡/预告的稳定、成本与质量优化；信源 v3：站长审核的公共池、X 走 fxtwitter 免费桥、Wechat2RSS 公众号目录、丢给小念当场读全文（站长灰度） | `active` | `v0.3` | [design.md](07-管线与信源/design.md), [todo.md](07-管线与信源/todo.md), [sources-v3.md](07-管线与信源/sources-v3.md), [调研-信源审核与免费订阅.md](07-管线与信源/调研-信源审核与免费订阅.md) | [ADR-0006](ADR/0006-shared-signal-processing.md), [ADR-0010](ADR/0010-source-bridges-and-link-readers.md), [ADR-0013](ADR/0013-public-source-pool-and-free-bridges.md) |
 | [08-性能与成本/](08-性能与成本/design.md) | 前端交付、模型调用层、管线并发、公共筛选全站一次与每日定时写卡 | `active` | `v0.1` | [design.md](08-性能与成本/design.md), [todo.md](08-性能与成本/todo.md) | [ADR-0006](ADR/0006-shared-signal-processing.md), [ADR-0009](ADR/0009-frontend-stack-and-borrowed-infrastructure.md), [ADR-0011](ADR/0011-platform-public-sift-and-daily-schedule.md) |
 
 > 状态说明：`draft` 草案梳理中 · `review` Spec/原型/后端已落盘待 ecc 验收 · `accepted` 已验收定案 · `active` 持续生效约束。
@@ -34,6 +34,7 @@
 | `ADR-0010` | X 与公众号信源走可替换的桥，单条链接走读取器；管线按批隔离失败 | `accepted` | 2026-12-08 | [0010-source-bridges-and-link-readers.md](ADR/0010-source-bridges-and-link-readers.md) |
 | `ADR-0011` | 公共筛选由平台连接全站跑一次，每日固定时刻处理 | `accepted` | 2026-12-08 | [0011-platform-public-sift-and-daily-schedule.md](ADR/0011-platform-public-sift-and-daily-schedule.md) |
 | `ADR-0012` | 模型接入只留自带 Key，模型按工作跨服务商选择 | `accepted` | 2026-12-11 | [0012-byok-only-and-cross-provider-routing.md](ADR/0012-byok-only-and-cross-provider-routing.md) |
+| `ADR-0013` | 信源改为站长审核的公共池，X 与公众号默认走免费桥，丢给小念当场读全文 | `accepted` | 2026-12-11 | [0013-public-source-pool-and-free-bridges.md](ADR/0013-public-source-pool-and-free-bridges.md) |
 
 ## 常用跨板块直达（`../global/`）
 

@@ -47,8 +47,12 @@ export function loadConfig(overrides = {}) {
     dataDir: path.resolve(root, env.NIAN_DATA_DIR || 'data'),
     webDir: path.join(root, 'web'),
     aihotSocksProxy: env.NIAN_AIHOT_SOCKS_PROXY || '',
-    xBridge: xBridge === 'rsshub' || xBridge === 'twitterapi' ? xBridge : 'off',
-    twitterApiKey: env.NIAN_TWITTERAPI_KEY?.trim() || '',
+    // X 订阅桥：默认走免费的 fxtwitter；付费接口不再接入（旧的 twitterapi 按 off 处理）。
+    xBridge: !xBridge ? 'fxtwitter' : ['fxtwitter', 'rsshub', 'off'].includes(xBridge) ? xBridge : 'off',
+    fxtwitterBase: env.NIAN_FXTWITTER_BASE?.trim().replace(/\/+$/, '') || 'https://api.fxtwitter.com',
+    // 丢给小念读链接的兜底：Jina Reader（免费、有频率限制）。
+    jinaReader: env.NIAN_JINA_READER?.trim() !== 'off',
+    jinaKey: env.NIAN_JINA_KEY?.trim() || '',
     wechatRssBase: env.NIAN_WECHAT_RSS_BASE?.trim().replace(/\/+$/, '') || '',
     tz: env.NIAN_TZ || 'Asia/Shanghai',
     publicAt: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(env.NIAN_PUBLIC_AT ?? '') ? env.NIAN_PUBLIC_AT : '06:00',

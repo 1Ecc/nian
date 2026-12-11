@@ -39,9 +39,9 @@ export function sourceHealth(src, now = Date.now()) {
 
 /** 导入结果的一句话汇总。 */
 export function importSummary(r) {
-  const parts = [`新增 ${r.added} 个`];
+  const parts = [r.requested ? `提交了 ${r.added} 个申请` : `新增 ${r.added} 个`];
   if (r.skipped) parts.push(`${r.skipped} 个已有，跳过`);
   if (r.invalid?.length) parts.push(`${r.invalid.length} 个没能导入`);
-  if (r.overLimit) parts.push(`超出单次 100 个的 ${r.overLimit} 个没处理`);
+  if (r.overLimit) parts.push(`超出单次上限的 ${r.overLimit} 个没处理`);
   return `导入完成：${parts.join('，')}`;
 }
