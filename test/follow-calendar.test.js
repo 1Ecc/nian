@@ -58,3 +58,10 @@ test('周历数据：在试按总天数算收尾日，已结算的带成 / 止�
   const range = weekRange(items, '2026-12-10');
   assert.deepEqual(range, { thisWeek: '2026-12-07', min: '2026-11-09', max: '2026-12-14' });
 });
+
+test('没收尾的事过了计划结束日，仍延到今天、留在这一周', async () => {
+  const { calendarItems, overlapsWeek, mondayOf } = await import('../web/features/follow/calendar.js');
+  const [item] = calendarItems({ trials: [{ id: 't1', title: '超期', startDay: '2026-12-01', total: 7 }] }, '2026-12-14');
+  assert.equal(item.endDay, '2026-12-14');
+  assert.ok(overlapsWeek(item, mondayOf('2026-12-14')));
+});

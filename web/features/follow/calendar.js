@@ -63,7 +63,8 @@ export function calendarItems(follow, today) {
     const total = Math.max(1, Number(t.total) || 1);
     const steps = t.steps || [];
     return {
-      id: t.id, title: t.title, live: true, due: Boolean(t.due), startDay, endDay: addDays(startDay, total - 1),
+      // 没收尾的事一直延到今天：过了计划结束日也还在「这一周」里，等你验收。
+      id: t.id, title: t.title, live: true, due: Boolean(t.due), startDay, endDay: [addDays(startDay, total - 1), today].sort().at(-1),
       done: steps.filter((s) => s.done).length, total: steps.length,
     };
   });

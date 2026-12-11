@@ -205,6 +205,8 @@ html[data-theme="dark"] .today-page {
   padding: 4px var(--deck-bleed, 0px) 40px;
   overflow-x: clip;
   cursor: grab;
+  /* 横向滑动归卡组，竖向仍交给页面滚动；否则手机浏览器会抢走手势并发 pointercancel */
+  touch-action: pan-y;
   /* 左右渐隐；底部 40px 也渐隐，比当前卡高的邻卡不会被齐刷刷切断 */
   -webkit-mask-image:
     linear-gradient(90deg, transparent 0, #000 var(--deck-fade, 0px), #000 calc(100% - var(--deck-fade, 0px)), transparent 100%),
