@@ -39,7 +39,7 @@ const { SignalsPage } = await web('features/signals/SignalsPage.js');
 const { humanReason, itemOrigin, splitShift } = await web('features/signals/parts.js');
 const { RunEmptyState } = await web('features/shared/RunEmptyState.js');
 const { MePage } = await web('features/me/MePage.js');
-const { MeChatPane } = await web('features/me/MeChatPane.js');
+const { MeDrawer } = await web('features/me/MeDrawer.js');
 const today = await web('features/today/model.js');
 const todayActions = await web('features/today/actions.js');
 const { TodayPage } = await web('features/today/TodayPage.js');
@@ -631,18 +631,27 @@ function seedMe() {
 }
 const renderMe = () => renderToString(html`<${MePage} />`);
 
-test('我·页面：关于你、人设卡、新认识卡组、七个方向与牌面', () => {
+test('我·页面：关于你、人设卡、新认识默认收起、七个方向与牌面', () => {
   seedMe();
+  store.patch('me', { deckMode: 'auto' });
   const out = renderMe();
-  for (const text of ['关于你', '把握', '小念眼里的你', '一个想用 AI 亲手把念头做出来的产品人。', '原型派', '展开全部', '认识你的天数', '聊过的次数', '看过你的拍板',
-    '这周的新认识', '1 / ', '收起', '不想看这个', '从你的拍板里看出来的', '对，记下', '不太对', '跳过', '记下后',
-    '七个方向', '圈越满，小念越有把握', '痴迷独立游戏与 AI 叙事创作', '还没聊过。点一下，30 秒聊三句。',
-    '你的牌面', '聊聊更新', '能投入的', '小时 / 周', '¥500', '手里的牌', '不碰的', '现实限制']) {
+  for (const text of ['关于你', '懂你', '小念眼里的你', '一个想用 AI 亲手把念头做出来的产品人。', '原型派', '展开全部', '认识你的天数', '聊过的次数', '看过你的拍板',
+    '这周的新认识', '条待看', '展开', '不想看这个', '对的话记下，不对就划掉',
+    '七个方向', '圈越满，小念越懂这块', '痴迷独立游戏与 AI 叙事创作', '还没聊过。点一下，30 秒聊三句。',
+    '你的牌面', '跟小念聊聊更新', '能投入的', '小时 / 周', '够同时开', '在试满了也让我开新的', '每月愿意为尝试花',
+    '手里的牌', '+ 一张', '不碰的', '本周替你挡掉 22 条', '挡 12', '现实限制', '+ 加一条']) {
     assert.ok(out.includes(text), `缺少「${text}」`);
   }
+  assert.ok(!out.includes('把握'), '不再用「把握」二字');
   assert.ok(out.indexOf('痴迷独立游戏') < out.indexOf('还没聊过。点一下'), '点亮的维度排在前面');
   assert.match(out, /class="me-ref[^"]*" data-ref-index="0"/);
-  assert.match(out, /class="me-kcard pos-0 is-disc"/);
+  assert.match(out, /class="me-deck-peek"/, '有新认识时默认收起成一行');
+  assert.doesNotMatch(out, /me-kcard/);
+  assert.doesNotMatch(out, /me-p-mark/, '人设卡不放 logo');
+  assert.equal((out.match(/class="me-day[ "]/g) || []).length, 7, '能投入的按一周七天拆');
+  assert.match(out, /aria-label="改「8 年互联网产品与技术架构判断力」"/, '手里的牌点字就地改');
+  assert.match(out, /aria-label="删掉「纯信息差搬运 \/ 矩阵洗稿起号」"/);
+  assert.doesNotMatch(out, />改</, '不再有单独的「改」按钮');
   assert.doesNotMatch(out, /style="/);
 });
 
@@ -656,18 +665,20 @@ test('我·人设卡：没让小念写过时按档案拼一段并提示重写；
   assert.ok(fallback.includes('在「兴趣」上，痴迷独立游戏与 AI 叙事创作'));
   store.setServerState({ ...server(), me: { ...me, portrait: { ...me.portrait, stale: true } } });
   assert.ok(renderMe().includes('你的档案有了变化，这一段可能过时了。'));
+  store.patch('me', { deckMode: 'auto' });
   store.setServerState({ ...server(), me: { ...me, portrait: null, dimensions: me.dimensions.map((d) => ({ ...d, lit: false })) } });
   const blank = renderMe();
   assert.ok(blank.includes('还是一张白纸。') && blank.includes('下面几张卡答完'));
-  assert.ok(blank.includes('还没聊过 · 职业') && blank.includes('我们先定个大概方向吧'), '一个都没聊过时卡组问 7 个方向');
+  assert.ok(blank.includes('快速认识') && blank.includes('聊三句 · 职业') && blank.includes('我们先定个大概方向吧'), '一个都没聊过时卡组展开问 7 个方向');
+  assert.match(blank, /class="me-kcard pos-0/);
 });
 
-test('我·新认识卡组：收起成一行、不看时人设卡上留提醒、条件为空时提示去补', () => {
+test('我·新认识卡组：展开、不看时人设卡上留提醒、没有新认识就整块不显示', () => {
   seedMe();
-  store.patch('me', { deckMode: 'collapsed' });
-  const collapsed = renderMe();
-  assert.match(collapsed, /class="me-deck-peek"/);
-  assert.ok(collapsed.includes('对的话记下，不对就划掉'));
+  store.patch('me', { deckMode: 'open' });
+  const open = renderMe();
+  for (const text of ['1 / ', '收起', '从你的拍板里看出来的', '对，记下', '不太对', '跳过', '记下后']) assert.ok(open.includes(text), `缺少「${text}」`);
+  assert.match(open, /class="me-kcard pos-0 is-disc"/);
   store.patch('me', { deckMode: 'hidden' });
   const hidden = renderMe();
   assert.doesNotMatch(hidden, /这周的新认识/);
@@ -677,47 +688,39 @@ test('我·新认识卡组：收起成一行、不看时人设卡上留提醒、
   assert.ok(renderMe().includes('这一轮认识完了'));
   store.patch('me', { deckEnd: 'gone' });
   assert.doesNotMatch(renderMe(), /me-deck-sec/);
-  store.patch('me', { deckEnd: null });
+  store.patch('me', { deckEnd: null, deckMode: 'auto' });
   store.setServerState({
     ...server(),
     me: { ...server().me, pendingDiscoveries: [], conditions: { invest: { hoursPerWeek: 0, budgetPerMonth: 0 }, have: [], wont: [], limits: [] } },
   });
   const empty = renderMe();
-  assert.ok(empty.includes('每周大概能挤出多少时间') && empty.includes('还没填。填了之后'));
-  assert.ok(empty.includes('还没写。写下不想碰的'));
+  assert.doesNotMatch(empty, /me-deck-sec|这周的新认识/, '没有新认识就不显示');
+  assert.ok(empty.includes('还没填。填了之后') && empty.includes('写下不想碰的'));
   assert.doesNotMatch(empty, /style="/);
 });
 
-test('我·维度详情弹窗：关于你、目标、动态（可撤回）与菜单', () => {
+test('我·牌面：自己拆过的一周按天显示，允许超出上限时勾上', () => {
   seedMe();
-  store.patch('me', { dimDialog: { dimId: 'interest', menuOpen: true, editing: false } });
+  const me = server().me;
+  store.setServerState({ ...server(), me: { ...me, conditions: { ...me.conditions, invest: { hoursPerWeek: 9, budgetPerMonth: 0, days: [0, 2, 0, 2, 0, 5, 0], allowOverCap: true } } } });
   const out = renderMe();
-  for (const text of ['关于你', '目标', '动态', '今天', '11月24日', '不对', '继续聊聊', '手动编辑内容', '清空并重新聊']) assert.ok(out.includes(text), `缺少「${text}」`);
-  assert.match(out, /<dialog[^>]*class="ui-dialog me-detail-dialog"/);
-  assert.match(out, /aria-haspopup="menu"[^>]*aria-expanded="true"/);
-  store.patch('me', { dimDialog: { dimId: 'interest', menuOpen: false, editing: true } });
-  const edit = renderMe();
-  assert.ok(edit.includes('目标（每行一条，可留空）') && edit.includes('列表 1 行摘要') && edit.includes('保存修改'));
-  assert.ok(!edit.includes('继续聊聊'));
-  assert.doesNotMatch(edit, /style="/);
+  assert.ok(out.includes('按你拆的来') && out.includes('改回自动分'));
+  assert.ok(out.includes('周六 5 小时'));
+  assert.match(out, /<input type="checkbox" checked/);
 });
 
-test('我·条件弹窗：投入表单带预设，列表可增删', () => {
+test('我·抽屉：方向详情（可撤回、可改文字）与对话（小念 / 你、选项、草稿）', () => {
   seedMe();
-  store.patch('me', { condDialog: 'invest' });
-  const invest = renderMe();
-  for (const text of ['每周能腾出的时间（小时）', '每月愿意投入的预算（¥）', '4h', '14h', '¥1200', '保存']) assert.ok(invest.includes(text), `缺少「${text}」`);
-  store.patch('me', { condDialog: 'have' });
-  const have = renderMe();
-  assert.ok(have.includes('小念归纳') && have.includes('加上') && have.includes('例如：熟悉 Python'));
-  assert.match(have, /aria-label="移除「/);
-  store.patch('me', { condDialog: 'wont' });
-  store.setServerState({ ...server(), me: { ...server().me, conditions: { ...server().me.conditions, wont: [] } } });
-  assert.ok(renderMe().includes('还没有写条目，在下面加一条就行。'));
-});
+  store.patch('me', { drawer: { mode: 'dim', dimId: 'interest', editing: false }, meChat: null });
+  const detail = renderToString(html`<${MeDrawer} />`);
+  for (const text of ['兴趣', '关于你', '目标', '动态', '11月24日', '不对，撤回', '继续聊聊']) assert.ok(detail.includes(text), `缺少「${text}」`);
+  assert.match(detail, /class="me-drawer" role="dialog"/);
+  assert.doesNotMatch(detail, />念</, '不再用「念」字头像');
 
-test('我·对话栏：消息、快捷回答、预览与提交；无模型时提示去配置', () => {
-  seedMe();
+  store.patch('me', { drawer: { mode: 'dim', dimId: 'interest', editing: true } });
+  const edit = renderToString(html`<${MeDrawer} />`);
+  assert.ok(edit.includes('一句话（格子上显示的）') && edit.includes('改好了') && !edit.includes('继续聊聊'));
+
   const dimChat = {
     id: 's1', mode: 'dimension', dimId: 'interest', round: 1, savedRound: -1,
     messages: [
@@ -727,24 +730,24 @@ test('我·对话栏：消息、快捷回答、预览与提交；无模型时提
     ],
     draft: { about: '喜欢独立游戏', goals: ['做出 Demo'], summary: '想做小游戏' },
   };
-  store.patch('me', { meChat: dimChat });
-  const out = renderToString(html`<${MeChatPane} />`);
-  for (const text of ['小念 · 聊聊「兴趣」', '不限轮次，聊透再记下来', '你最近最想做成什么？', '明白了，先从最小的切口开始。', '「兴趣」小念理解预览', '喜欢独立游戏', '做出 Demo', '更新这张卡']) assert.ok(out.includes(text), `缺少「${text}」`);
-  assert.ok(out.includes('>好的<') && !out.includes('>拍短片<'), '只有最后一条小念的回复带快捷回答');
+  store.patch('me', { drawer: { mode: 'dim', dimId: 'interest', editing: false }, meChat: dimChat });
+  const out = renderToString(html`<${MeDrawer} />`);
+  for (const text of ['你最近最想做成什么？', '明白了，先从最小的切口开始。', '将写进「兴趣」', '想做小游戏', '喜欢独立游戏', '做出 Demo', '对，更新', '再聊两句']) assert.ok(out.includes(text), `缺少「${text}」`);
+  assert.match(out, /class="me-bub is-me">做个小游戏</);
+  assert.ok(!out.includes('>好的<'), '草稿出来时先不给选项');
   assert.match(out, /type="submit" aria-label="发送"/);
   assert.doesNotMatch(out, /style="/);
 
-  store.patch('me', { meChat: { ...dimChat, savedRound: 1 }, busyMeChat: true });
-  const saved = renderToString(html`<${MeChatPane} />`);
-  assert.ok(saved.includes('已点亮并同步左侧 ✓') && saved.includes('小念在整理回应…') && !saved.includes('>好的<'));
+  store.patch('me', { meChat: { ...dimChat, draftHiddenRound: 1 } });
+  assert.ok(renderToString(html`<${MeDrawer} />`).includes('>好的<'), '再聊两句后草稿收起、选项回来');
 
-  store.patch('me', { busyMeChat: false, meChat: { id: 's2', mode: 'conditions', round: 1, savedRound: -1, messages: [], draft: { hoursPerWeek: 12, addWont: ['不露脸'] } } });
+  store.patch('me', { drawer: { mode: 'cond' }, meChat: { id: 's2', mode: 'conditions', round: 1, savedRound: -1, messages: [], draft: { hoursPerWeek: 12, addWont: ['不露脸'] } } });
   store.setServerState({ ...server(), llm: { provider: 'none', live: false } });
-  const cond = renderToString(html`<${MeChatPane} />`);
-  for (const text of ['小念 · 更新我的条件', '整理好的条件调整', '每周约 12 小时', '新增「不做的」', '确认更新条件', '对话生成需要启用大模型', '去配置']) assert.ok(cond.includes(text), `缺少「${text}」`);
+  const cond = renderToString(html`<${MeDrawer} />`);
+  for (const text of ['更新你的牌面', '将写进「你的牌面」', '每周约 12 小时', '不碰的', '对，记下', '去连接模型']) assert.ok(cond.includes(text), `缺少「${text}」`);
 
-  store.patch('shell', { route: 'today' });
-  assert.equal(renderToString(html`<${MeChatPane} />`), '', '离开「我」页后不渲染');
+  store.patch('me', { drawer: null, meChat: null });
+  assert.equal(renderToString(html`<${MeDrawer} />`), '', '没打开就不渲染');
 });
 
 /* ---------- 今日 ---------- */
@@ -852,6 +855,23 @@ test('今日·没有卡时按原因给页头与下一步：扫描中 / 跑失败
   assert.ok(!out.includes('小念正在扫描并整理今天的信号'), '扫描态不再叠横幅');
   assert.ok(!out.includes('立即扫描今天'), '扫描态不再叠空卡');
   assert.doesNotMatch(out, /style="/);
+});
+
+test('今日·在试满了：没卡时给三条路（加时间 / 换掉一个 / 照样开），允许超出后不再拦', () => {
+  seed();
+  const trials = Array.from({ length: 3 }, (_, i) => ({ id: `t${i}`, title: `在试 ${i}`, weeklyHours: 3 }));
+  const full = {
+    ...server(),
+    today: { ...server().today, cards: [], dueTrials: [], scannedCount: 80, emptyNote: '今天没有够格的变化。' },
+    follow: { ...server().follow, trials, slots: { ...server().follow.slots, maxSlots: 3 } },
+    me: { ...server().me, conditions: { ...server().me.conditions, invest: { hoursPerWeek: 8, budgetPerMonth: 0 } } },
+  };
+  store.setServerState(full);
+  const out = renderToday();
+  for (const text of ['这周在试的 3/3 个都占着', '每周加 2 小时', '现在 8 小时', '换掉一个在试', '照样开', '立即扫描今天']) assert.ok(out.includes(text), `缺少「${text}」`);
+  assert.match(out, /href="#\/follow"/);
+  store.setServerState({ ...full, me: { ...full.me, conditions: { ...full.me.conditions, invest: { hoursPerWeek: 8, budgetPerMonth: 0, allowOverCap: true } } } });
+  assert.ok(!renderToday().includes('每周加 2 小时'), '允许超出上限后不再提示');
 });
 
 test('今日·「先聊两句」对话栏：预览、快捷切口、消息与定稿；没连模型时锁住输入', () => {

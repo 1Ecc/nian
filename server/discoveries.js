@@ -25,11 +25,11 @@ function learningEvidence(db) {
 }
 
 export async function summarize({ db, config, llm, day }) {
-  const me = getMe(db, config);
+  const me = getMe(db, config, day);
   const evidence = learningEvidence(db);
   if (!Object.keys(evidence).length) return [];
   const context = { dimensions: me.dimensions.filter(d => d.lit).map(({ id, summary, about, goals }) => ({ id, summary, about, goals })),
-    conditions: me.conditions, pendingDiscoveries: me.pendingDiscoveries.map(p => p.text) };
+    conditions: db.kvGet('me_conditions'), pendingDiscoveries: me.pendingDiscoveries.map(p => p.text) };
   const out = await askModel(llm, { day, step: 'learn', model: config.llm.learnModel || config.llm.translateModel,
     effort: 'low', system: prompt, schema: LearnOutput, user: JSON.stringify({ me: context, evidence }) });
   return db.tx(() => {

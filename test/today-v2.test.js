@@ -77,6 +77,7 @@ const shiftKeys = (shared) => [...shared.matchAll(/^(S\d+) /gm)].map(match => ma
 
 test('恰好 8 个变化时仍用一次 translate，保留模型和默认落选理由', async (t) => {
   const context = fixture(t);
+  context.db.kvSet('me_conditions', { wont: [{ text: '露脸' }] });
   seedShifts(context.db, 8);
   const llm = createFixtureLlm({ translate: {
     ...noDrafts, skipped: [{ shiftKey: 'S1', reason: '只在海外可用' }],
@@ -85,8 +86,86 @@ test('恰好 8 个变化时仍用一次 translate，保留模型和默认落选�
   assert.deepEqual(llm.calls.map(req => req.step), ['translate']);
   assert.equal(shiftKeys(llm.calls[0].shared).length, 8);
   assert.deepEqual([stats.ranked, stats.rankUsage, stats.skipped], [false, null, 8]);
+  assert.equal(context.db.kvGet(`wont_hits:${DAY}`), null);
   assert.deepEqual(context.db.all('SELECT fate_reason FROM user_shift_states ORDER BY shift_id').map(r => r.fate_reason),
     ['只在海外可用', ...Array(7).fill('今天没有排进前 3')]);
+});
+
+test('槽位已满或时间用尽时照常挑卡写卡，并按超限偏好传入成本提示', async (t) => {
+  const fullNote = '在试已满：照常挑卡写卡；建议试一下的卡在成本里提醒用户先收口一件在试或加时间';
+  const allowedNote = '用户允许超出上限开新的在试';
+  for (const { hours, weeklyHours, allowOverCap } of [
+    { hours: 6, weeklyHours: 3, allowOverCap: false },
+    { hours: 8, weeklyHours: 8, allowOverCap: false },
+    { hours: 8, weeklyHours: 8, allowOverCap: true },
+  ]) {
+    const context = fixture(t);
+    const { db } = context;
+    db.kvSet('profile', { ...db.kvGet('profile'), hours });
+    db.kvSet('me_conditions', { invest: { allowOverCap } });
+    seedTrial(db, 'open');
+    db.run("UPDATE trials SET weekly_hours=? WHERE user_id=$user AND id='open'", weeklyHours);
+    seedShifts(db, 9);
+    const llm = createFixtureLlm({
+      rank: { picks: [rankPick('S1')], skipped: [], waitChecks: [], emptyNote: '' },
+      translate: { cards: [cardDraft('S1')], emptyNote: '' },
+    });
+    const stats = await translateDay({ ...context, llm });
+    assert.equal(stats.cards, 1);
+    assert.deepEqual(llm.calls.map(req => req.step), ['rank', 'translate']);
+    for (const { user } of llm.calls) {
+      const lines = user.split('\n');
+      const occupied = lines.findIndex(line => line.startsWith('在试占用：'));
+      assert.equal(lines[occupied + 1], allowOverCap ? allowedNote : fullNote);
+      assert.ok(!lines.includes(allowOverCap ? fullNote : allowedNote));
+    }
+  }
+});
+
+test('挑卡按当前不做的逐条记录，每个候选最多记一次且同一天重跑覆盖', async (t) => {
+  const context = fixture(t);
+  const { db } = context;
+  seedShifts(db, 9);
+  db.kvSet('me_conditions', { wont: [{ text: '露脸' }, { text: '重运营、重销售' }] });
+  const key = `wont_hits:${DAY}`;
+  const rank = { waitChecks: [], skipped: [], emptyNote: '' };
+  const llm = createFixtureLlm({
+    rank: ({ user }) => {
+      assert.match(user, /不做的：\["露脸","重运营、重销售"\]/);
+      return {
+        ...rank, picks: [rankPick('S1')], wontHits: [
+          { shiftKey: 'S1', wont: '露脸' },
+          { shiftKey: 'S2', wont: '重运营' },
+          { shiftKey: 'S2', wont: '  露脸  ' },
+          { shiftKey: 'S2', wont: '重运营、重销售' },
+          { shiftKey: 'S3', wont: '露脸' },
+          { shiftKey: 'S4', wont: '重运营、重销售' },
+          { shiftKey: 'S5', wont: '用个人账号露脸' },
+          { shiftKey: 'S6', wont: 1 },
+          { shiftKey: 'S99', wont: '露脸' },
+          null,
+        ],
+      };
+    },
+    translate: { cards: [cardDraft('S1')], emptyNote: '' },
+  });
+  await translateDay({ ...context, llm });
+  assert.deepEqual(db.kvGet(key), { 露脸: 2, '重运营、重销售': 1 });
+  assert.equal(db.systemDb().kvGet(key), null);
+
+  const rerun = async (result) => {
+    db.run("UPDATE user_shift_states SET fate='pool' WHERE user_id=$user");
+    await translateDay({ ...context, llm: createFixtureLlm({ rank: { ...rank, picks: [], ...result } }) });
+  };
+  await rerun({ wontHits: [{ shiftKey: 'S2', wont: '重运营、重销售' }] });
+  assert.deepEqual(db.kvGet(key), { '重运营、重销售': 1 });
+  await rerun({});
+  assert.deepEqual(db.kvGet(key), {});
+
+  db.kvDelete(key);
+  db.kvSet('me_conditions', { wont: [] });
+  await rerun({ wontHits: [{ shiftKey: 'S2', wont: '露脸' }] });
+  assert.equal(db.kvGet(key), null);
 });
 
 test('9 个变化先挑卡再写卡，过滤未知、重复和超限变化，保留挑选槽位与在等检查', async (t) => {

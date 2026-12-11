@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from 'preact/hooks';
-import { getDueTrials } from '../../core/cards.js';
+import { computeEnergySummary, getDueTrials } from '../../core/cards.js';
 import { html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
@@ -10,6 +10,7 @@ import { openSettings } from '../settings/index.js';
 import { refreshState, runNow } from '../shared/run.js';
 import { consumeJump } from './actions.js';
 import { Deck, clampIndex } from './Deck.js';
+import { CapacityNote } from './CapacityNote.js';
 import { ScanStage } from './ScanStage.js';
 import {
   describeTodayHead, formatTodayDate, formatTodayShortDate, getTodayDeck,
@@ -86,6 +87,7 @@ function EmptyDeck({ head, server }) {
   return html`
     <div class="today-card">
       <p>${server.today?.emptyNote || server.run?.note || '每一条看过的原始信号去了哪里、为什么被略过，都可以在信号页里查到。'}</p>
+      <${CapacityNote} energy=${computeEnergySummary(server)} block />
       <div class="empty-card-actions">
         ${!head.hasModel ? html`<${Button} size="sm" variant="primary" onClick=${() => openSettings('models')}>去配置模型</${Button}>` : null}
         ${!head.runError ? html`

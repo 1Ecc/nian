@@ -1,4 +1,4 @@
-/* 右侧对话栏的共用样式：今日「先聊两句」（features/today/RefinePane）与「我」的对话（features/me/MeChatPane）。 */
+/* 右侧对话栏的共用样式：今日「先聊两句」（features/today/RefinePane）（「我」的对话在 features/me/MeDrawer 自己的抽屉里）。 */
 .chat-inner {
   height: 100%;
   display: flex;

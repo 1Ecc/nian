@@ -124,6 +124,7 @@ export const RankOutput = TranslateOutput.omit({ cards: true }).extend({
   picks: z.array(z.object({
     shiftKey: z.string(), slot: CardDraft.shape.slot, waitId: z.string(), why: z.string(),
   })),
+  wontHits: z.array(z.object({ shiftKey: z.string(), wont: z.string() })),
 });
 
 export function parseRankLenient(raw) {
@@ -134,7 +135,10 @@ export function parseRankLenient(raw) {
     const parsed = RankOutput.shape[key].element.safeParse(entry);
     return parsed.success ? [parsed.data] : [];
   });
-  return { picks: entries('picks'), waitChecks: entries('waitChecks'), skipped: entries('skipped'), emptyNote: string(raw.emptyNote) };
+  return {
+    picks: entries('picks'), waitChecks: entries('waitChecks'), skipped: entries('skipped'),
+    wontHits: entries('wontHits'), emptyNote: string(raw.emptyNote),
+  };
 }
 
 const patchText = (max) => z.string().trim().min(1).max(max);

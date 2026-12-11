@@ -10,9 +10,10 @@ const prompt = fs.readFileSync(new URL('./pipeline/prompts/portrait.md', import.
 const CONDITION_REFS = ['have', 'wont', 'limits', 'invest'];
 
 export async function writePortrait({ db, config, llm, day }) {
-  const me = getMe(db, config);
+  const me = getMe(db, config, day);
   const lit = me.dimensions.filter(d => d.lit);
-  const { invest, ...lists } = me.conditions;
+  const conditions = db.kvGet('me_conditions');
+  const { invest, ...lists } = conditions;
   const filled = Object.entries(lists).filter(([, list]) => list.length).map(([key]) => key);
   if (Number(invest?.hoursPerWeek) > 0 || Number(invest?.budgetPerMonth) > 0) filled.push('invest');
   if (!lit.length) throw new UserError('先和小念聊一个方向，它才有东西可写', 409);
@@ -20,10 +21,10 @@ export async function writePortrait({ db, config, llm, day }) {
   const out = await askModel(llm, { day, step: 'portrait', model: config.llm.learnModel || config.llm.translateModel,
     effort: 'low', system: prompt, schema: PortraitOutput,
     user: JSON.stringify({ dimensions: lit.map(({ id, name, summary, about, goals }) => ({ id, name, summary, about, goals })),
-      conditions: Object.fromEntries([...CONDITION_REFS].filter(k => filled.includes(k)).map(k => [k, me.conditions[k]])) }) });
+      conditions: Object.fromEntries([...CONDITION_REFS].filter(k => filled.includes(k)).map(k => [k, conditions[k]])) }) });
   const lines = out.lines.filter(line => allowed.has(line.ref));
   if (!lines.length) throw new UserError('模型暂时没有给出可用的结果，请重试', 502);
-  const saved = { headline: out.headline, tags: out.tags, lines, basis: portraitBasis(me), writtenAt: nowIso() };
+  const saved = { headline: out.headline, tags: out.tags, lines, basis: portraitBasis({ dimensions: me.dimensions, conditions }), writtenAt: nowIso() };
   db.kvSet('me_portrait', saved);
-  return getMe(db, config).portrait;
+  return getMe(db, config, day).portrait;
 }

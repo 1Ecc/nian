@@ -272,7 +272,20 @@ export function createDemoBackend(options = demoOptions()) {
         d.timeline = d.timeline.filter((e) => e.id !== tid);
         return state();
       }],
-      ['PUT', /^\/api\/me\/conditions$/, (_m, b) => { Object.assign(db.state.me.conditions, b); return state(); }],
+      ['PUT', /^\/api\/me\/conditions$/, (_m, b) => {
+        const c = db.state.me.conditions;
+        if (b.invest) {
+          c.invest = { ...c.invest, ...b.invest };
+          if (b.invest.days) c.invest.hoursPerWeek = Math.round(b.invest.days.reduce((x, y) => x + y, 0) * 10) / 10;
+          else if (b.invest.hoursPerWeek !== undefined) delete c.invest.days;
+        }
+        for (const key of ['have', 'wont', 'limits']) {
+          if (!b[key]) continue;
+          const prior = new Map(c[key].map((x) => [x.text, x]));
+          c[key] = b[key].map((x) => ({ ...(key === 'wont' ? { blocked: prior.get(x.text)?.blocked ?? 0 } : {}), ...x }));
+        }
+        return state();
+      }],
       ['POST', /^\/api\/me\/dialog$/, (_m, b) => {
         let session = b.sessionId && meSessions.get(b.sessionId);
         if (!session) {

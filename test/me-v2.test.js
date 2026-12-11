@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { createFixtureLlm, createSwitchableLlm, LlmPending } from '../server/llm/index.js';
 import { activateConnection, saveConnection } from '../server/llm/connections.js';
+import { shiftDay } from '../server/util.js';
 import { z } from 'zod';
 import { createApi, setup, item, seedItems } from './helpers.js';
 
@@ -11,10 +12,10 @@ const ids = ['career', 'interest', 'efficiency', 'finance', 'health', 'growth', 
 const day = '2026-11-12';
 const draft = { about: '喜欢自己做小工具', summary: '动手做工具', goals: [] };
 const answer = { reply: '最近做过哪个工具？', options: ['画图', '整理笔记', '查资料'], draft };
-function app(handlers = {}) {
+function app(handlers = {}, now = () => new Date(day + 'T04:00:00Z')) {
   const { db, config } = setup();
   const llm = createFixtureLlm(handlers);
-  const api = createApi({ db, config, llm, now: () => new Date(day + 'T04:00:00Z') });
+  const api = createApi({ db, config, llm, now });
   const read = path => api('GET', path);
   const post = (path, body = {}) => api('POST', path, {}, body);
   const put = (path, body) => api('PUT', path, {}, body);
@@ -31,11 +32,61 @@ test('旧档案与种子可首次初始化，保留未确认状态，不凭空�
   assert.equal(me.dimensions[0].id, 'other');
   assert.deepEqual(me.dimensions[0].goals, seed.goals);
   assert.deepEqual(me.dimensions.slice(1).map(d => d.id), ids.slice(0, 6));
-  assert.deepEqual(me.conditions, { invest: { hoursPerWeek: 8, budgetPerMonth: 500 }, have: [{ text: '画图' }], wont: [{ text: '露脸' }], limits: [] });
+  assert.deepEqual(me.conditions, { invest: { hoursPerWeek: 8, budgetPerMonth: 500 }, have: [{ text: '画图' }], wont: [{ text: '露脸', blocked: 0 }], limits: [] });
   assert.equal(db.kvGet('profile'), null);
   const state = await read('/api/state');
   assert.equal(state.profileReady, false);
   assert.deepEqual(state.me, me);
+});
+
+test('每周投入按七天汇总，老档案保留兼容的分布与超限偏好', async () => {
+  const { put, read } = app();
+  const path = '/api/me/conditions';
+  const days = [0, 1.15, 0, 0, 0, 2, 1];
+  const edit = await put(path, { invest: { days, allowOverCap: true } });
+  const invest = { hoursPerWeek: 4.2, budgetPerMonth: 300, days, allowOverCap: true };
+  assert.deepEqual(edit.me.conditions.invest, invest);
+  assert.equal(edit.state.profile.hours, 4.2);
+  assert.equal(edit.state.follow.slots.allowOverCap, true);
+  assert.equal(edit.state.follow.slots.isFull, false);
+  assert.deepEqual((await read('/api/me')).conditions.invest, invest);
+  assert.deepEqual((await read('/api/state')).me.conditions.invest, invest);
+
+  const both = await put(path, { invest: { days, hoursPerWeek: 9 } });
+  assert.deepEqual(both.me.conditions.invest, invest);
+  const sameHours = await put('/api/profile', { hours: 4.2, budget: 500 });
+  assert.deepEqual(sameHours.me.conditions.invest, { ...invest, budgetPerMonth: 500 });
+  const newHours = await put('/api/profile', { hours: 5 });
+  assert.deepEqual(newHours.me.conditions.invest, { hoursPerWeek: 5, budgetPerMonth: 500, allowOverCap: true });
+
+  await put(path, { invest: { days } });
+  const flagOnly = await put(path, { invest: { allowOverCap: false } });
+  assert.deepEqual(flagOnly.me.conditions.invest, { ...invest, budgetPerMonth: 500, allowOverCap: false });
+  const hoursOnly = await put(path, { invest: { hoursPerWeek: 4.2 } });
+  assert.deepEqual(hoursOnly.me.conditions.invest, { hoursPerWeek: 4.2, budgetPerMonth: 500, allowOverCap: false });
+  assert.equal(hoursOnly.state.follow.slots.allowOverCap, false);
+  for (const invalid of [{ days: days.slice(1) }, { days: [...days, 0] }, { days: [25, ...days.slice(1)] },
+    { days: [-1, ...days.slice(1)] }, { days: ['1', ...days.slice(1)] }, { allowOverCap: 1 }]) {
+    await assert.rejects(put(path, { invest: invalid }), { status: 400 });
+  }
+});
+
+test('不碰的按用户时区汇总最近七天，次数只进入视图', async () => {
+  const now = () => new Date(`${shiftDay(day, -1)}T16:05:00Z`);
+  const { db, put, read } = app({}, now);
+  const wont = [{ text: '露脸', fromAuto: true }, { text: '重运营' }, { text: '线下' }];
+  await put('/api/me/conditions', { wont });
+  db.kvSet(`wont_hits:${day}`, { 露脸: 3, 重运营: 1 });
+  db.kvSet(`wont_hits:${shiftDay(day, -6)}`, { 露脸: 2, 已删除的条件: 1 });
+  db.kvSet(`wont_hits:${shiftDay(day, -7)}`, { 露脸: 100 });
+  db.kvSet(`wont_hits:${shiftDay(day, 1)}`, { 露脸: 200 });
+
+  const me = await read('/api/me');
+  assert.deepEqual(me.conditions.wont, wont.map((row, i) => ({ ...row, blocked: [5, 1, 0][i] })));
+  assert.equal(me.stats.blockedWeek, 7);
+  assert.deepEqual((await read('/api/state')).me, me);
+  assert.deepEqual(db.kvGet('me_conditions').wont, wont);
+  assert.deepEqual((await put('/api/me/conditions', { wont })).me.conditions.wont, me.conditions.wont);
 });
 
 test('双向同步旧档案，排序、手动编辑和重置维度，保留其他条件与偏好', async () => {
@@ -162,7 +213,7 @@ test('学习只接受真实证据，确认维度或条件、撤回动态、拒�
   const [career, wont] = proposals;
   await post(`/api/learn/${wont.id}/confirm`);
   await post(`/api/learn/${wont.id}/confirm`);
-  assert.deepEqual((await read('/api/me')).conditions.wont, [{ text: '重运营', fromAuto: true }]);
+  assert.deepEqual((await read('/api/me')).conditions.wont, [{ text: '重运营', fromAuto: true, blocked: 0 }]);
   const confirmed = await post(`/api/me/discoveries/${career.id}/confirm`);
   const dim = confirmed.me.dimensions.find(d => d.id === 'career');
   assert.match(dim.about, /偏爱验证工具/);
@@ -272,13 +323,18 @@ test('「小念眼里的你」：按点亮的维度写人设卡，只留有依�
   await assert.rejects(post('/api/me/portrait'), /先和小念聊一个方向/);
   assert.equal((await read('/api/me')).portrait, null);
   await put('/api/me/dimensions/career', draft);
+  await put('/api/me/conditions', { wont: ['露脸'] });
+  db.kvSet(`wont_hits:${day}`, { 露脸: 2 });
   const res = await post('/api/me/portrait');
   assert.deepEqual(seen.dimensions.map(d => d.id), ['career']);
+  assert.deepEqual(seen.conditions.wont, [{ text: '露脸' }]);
   assert.equal(res.portrait.headline, '一个喜欢自己动手做小工具的人。');
   assert.deepEqual(res.portrait.lines.map(l => l.ref), ['career', 'invest'], '没点亮的维度不能当依据');
   assert.equal(res.portrait.stale, false);
   assert.deepEqual(res.state.me.portrait, res.portrait);
-  await put('/api/me/conditions', { wont: ['露脸'] });
+  db.kvSet(`wont_hits:${day}`, { 露脸: 4 });
+  assert.equal((await read('/api/me')).portrait.stale, false);
+  await put('/api/me/conditions', { wont: ['重运营'] });
   assert.equal((await read('/api/me')).portrait.stale, true);
 });
 
