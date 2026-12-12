@@ -6,7 +6,7 @@ import { readPushSettings } from '../server/push.js';
 import { userSecretsRoot } from '../server/secrets.js';
 import { saveItemState } from '../server/visibility.js';
 import { createFixtureLlm } from '../server/llm/index.js';
-import { saveConnection } from '../server/llm/connections.js';
+import { connect } from '../server/llm/connections.js';
 import { createServer, cardDraft, item, requestInProcess, seedItems, setup } from './helpers.js';
 
 const DAY = '2026-11-27';
@@ -106,7 +106,7 @@ test('设置返回最近十条脱敏推送，业务导出排除配置密钥、�
   const { config, db, request } = fixture(t);
   await request('/api/settings', { serverchanKey: sendKey, wecomWebhook: webhook }, 'PUT');
   const modelKey = 'inactive-model-credential';
-  saveConnection(config, { mode: 'byok', providerId: 'deepseek', translateModel: 'm', apiKey: modelKey }, db.user);
+  await connect({ ...config, user: db.user }, { providerId: 'deepseek', apiKey: modelKey }, { fetchImpl: async () => Response.json({ data: ['m'] }) });
   addCard(db, 'card', 1, {
     yours: `业务描述 ${modelKey} ${sendKey}`,
     signals: [{ url: 'https://public.example/story' }],

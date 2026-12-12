@@ -1,4 +1,4 @@
-// 服务商目录只描述能力；不持有用户凭据、连接或订阅。
+// 服务商目录只描述能力；不持有用户凭据或连接。
 // 预设模型来自 catalog.json（scripts/sync-model-catalog.mjs 从 models.dev 同步的快照）；
 // 快照缺失或损坏时回退到下面手写的清单。运行时从不联网取目录。
 import fs from 'node:fs';
@@ -6,20 +6,36 @@ import fs from 'node:fs';
 const PRESET_COUNT = 8;
 const BASE_PROVIDERS = [
   { id: 'openai', name: 'OpenAI', mark: 'O', protocol: 'openai', baseUrl: 'https://api.openai.com/v1',
+    keyUrl: 'https://platform.openai.com/api-keys', keyPrefix: 'sk-proj-', blurb: '通用推理与写作', recommended: false,
+    picks: { write: 'gpt-6.2-sol', cheap: 'gpt-6-luna' },
     models: ['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'o4-mini'] },
   { id: 'anthropic', name: 'Anthropic', mark: 'A', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com',
+    keyUrl: 'https://console.anthropic.com/settings/keys', keyPrefix: 'sk-ant-', blurb: '擅长长文与写作', recommended: false,
+    picks: { write: 'claude-sonnet-5-5', cheap: 'claude-haiku-5-5' },
     models: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-sonnet-5-5', 'claude-opus-5-5'] },
   { id: 'deepseek', name: 'DeepSeek', mark: 'D', protocol: 'openai', baseUrl: 'https://api.deepseek.com/v1',
+    keyUrl: 'https://platform.deepseek.com/api_keys', keyPrefix: 'sk-', blurb: '国内直连 · 价格低', recommended: false,
+    picks: { write: 'deepseek-v4-pro', cheap: 'deepseek-flash' },
     models: ['deepseek-chat', 'deepseek-reasoner', 'deepseek-flash', 'deepseek-v4-pro'] },
   { id: 'qwen', name: '通义千问', mark: '千', protocol: 'openai', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    keyUrl: 'https://bailian.console.aliyun.com/', keyPrefix: 'sk-', blurb: '阿里云百炼 · 国内直连', recommended: false,
+    picks: { write: 'qwen4-max', cheap: 'qwen4-35b-a3b' },
     models: ['qwen-plus', 'qwen-max', 'qwen-turbo', 'qwq-plus'] },
   { id: 'moonshot', name: 'Kimi', mark: 'K', protocol: 'openai', baseUrl: 'https://api.moonshot.cn/v1',
+    keyUrl: 'https://platform.moonshot.cn/console/api-keys', keyPrefix: 'sk-', blurb: '长上下文 · 国内直连', recommended: false,
+    picks: { write: 'kimi-k3.1-pro', cheap: 'kimi-k3' },
     models: ['kimi-k2-0905-preview', 'moonshot-v1-8k', 'moonshot-v1-32k'] },
   { id: 'zhipu', name: '智谱', mark: '智', protocol: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys', keyPrefix: 'id.secret', blurb: '国内直连 · 有免费模型', recommended: false,
+    picks: { write: 'glm-5.4', cheap: 'glm-5.3-flash' },
     models: ['glm-4.5', 'glm-4-plus', 'glm-4-air'] },
   { id: 'openrouter', name: 'OpenRouter', mark: 'R', protocol: 'openai', baseUrl: 'https://openrouter.ai/api/v1',
+    keyUrl: 'https://openrouter.ai/keys', keyPrefix: 'sk-or-', blurb: '一个 Key 用几百个模型', recommended: true,
+    picks: { write: 'openai/gpt-6.2-sol', cheap: 'qwen/qwen4-35b-a3b' },
     models: ['anthropic/claude-sonnet-4', 'openai/gpt-4.1', 'deepseek/deepseek-chat', 'google/gemini-2.5-pro'] },
   { id: 'custom', name: '自定义接口', mark: '＋', protocol: 'openai', baseUrl: '',
+    keyUrl: '', keyPrefix: '', blurb: 'OpenAI 兼容接口', recommended: false,
+    picks: { write: '', cheap: '' },
     models: [] },
 ];
 

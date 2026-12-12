@@ -14,7 +14,7 @@ export function createPublicModelFetch({ allowFakeIp = false } = {}) {
     const body = request.method === 'GET' ? Buffer.alloc(0) : Buffer.from(await request.arrayBuffer());
     return new Promise((resolve, reject) => {
       const req = https.request(url, {
-        method: 'POST', lookup, agent: false, signal: request.signal,
+        method: request.method, lookup, agent: false, signal: request.signal,
         headers: { ...Object.fromEntries(request.headers), ...(body.length ? { 'Content-Length': body.length } : {}), 'Accept-Encoding': 'identity' },
       }, res => {
         if (res.statusCode >= 300 && res.statusCode < 400) {

@@ -24,6 +24,8 @@ export function buildSnapshot(raw, now = new Date()) {
       .map((m) => ({
         id: m.id, name: m.name || m.id, contextWindow: num(m.limit?.context),
         inputCostPerM: num(m.cost?.input), outputCostPerM: num(m.cost?.output),
+        ...(Number.isFinite(m.cost?.cache_read) && { cacheReadCostPerM: m.cost.cache_read }),
+        ...(Number.isFinite(m.cost?.cache_write) && { cacheWriteCostPerM: m.cost.cache_write }),
         structuredOutput: m.structured_output === true, toolCall: m.tool_call === true,
         releaseDate: m.release_date || '',
       }))

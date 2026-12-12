@@ -27,7 +27,8 @@ const { html } = await web('core/html.js');
 const store = await web('core/store.js');
 const { createDemoFixtures } = await web('dev/fixtures.js');
 const { SettingsDialog } = await web('features/settings/SettingsDialog.js');
-const draft = await web('features/settings/model-draft.js');
+const { rowMenu } = await web('features/settings/SourcesPane.js');
+const mv = await web('features/settings/model-view.js');
 const health = await web('features/settings/source-health.js');
 const { createDemoBackend } = await web('dev/demo-api.js');
 const { describeEmptyState } = await web('core/empty-state.js');
@@ -62,7 +63,6 @@ function seed() {
   store.patch('settings', {
     open: true,
     modelConfig: fx.modelConfig,
-    modelDevices: fx.devices,
     account: { loading: false, sessions: fx.sessions, users: fx.users },
   });
   return fx;
@@ -75,16 +75,14 @@ function renderTab(tab) {
 
 const TAB_TEXTS = {
   appearance: ['外观与主题', '暖白亮色', '深邃暗色', '跟随系统', '强调色', '琥珀金', '靛蓝'],
-  models: ['已连接', 'DeepSeek 连接', '使用中', 'DeepSeek · deepseek-v4-pro', '本机 Claude 订阅', '我的 MacBook（在线）', '+ 添加连接',
-    '模型分工', '写卡', '归并', '先聊两句', '归纳', '本机订阅的电脑', '书房台式机', '解除配对', 'npm run device', '已经拿到授权码？'],
-  sources: ['信号源管理', '订阅链接、X 账号、公众号文章链接、关键词或 RSSHub 路由', 'rsshub://github/trending/daily/any', 'RSSHub 路由大全', '导入 OPML', '导出 OPML', 'Hacker News', '近 7 天：看了', '正常 · ', '连续 3 次没取到 · 最近一次：对方拒绝访问（403）', '重试'],
+  sources: ['信号源', '全站共用一个信源池', '公共池里的信源', '信源池', '公众号目录', '想多盯一个信源？', 'RSSHub 路由', '导入 OPML', '导出 OPML', 'Hacker News', '近 7 天看了', '正常 · ', '连续 3 次没取到 · 最近一次：对方拒绝访问（403）', '重试', 'role="switch"'],
   push: ['每日写卡', '公共信号每天 06:00 统一处理', '每天定时写卡', '写卡时间', '微信与推送通知', 'Server酱 SendKey', '已配置 (SCT29****8K)', '企业微信群机器人 Webhook', '推送时间', '保存推送设置',
     '更多通知方式', 'ntfy://nian****me', '添加通知地址', 'ntfy://你的主题', 'bark://设备 Key', 'schan://SendKey', '发送测试消息', '推送记录', '已推微信（Server酱）'],
   data: ['数据主权与本地访问范围', '导出我的数据（JSON）', '目前只能在这台电脑上打开'],
   account: ['当前账号', '@demo', '修改密码', '已登录会话（2）', '退出其他全部会话', '用户管理（2）', '小明', '退出当前账号'],
 };
 
-test('设置弹窗：六个标签各自渲染出关键文案，且标签栏符合 ARIA', () => {
+test('设置弹窗：通用标签渲染关键文案，且标签栏符合 ARIA', () => {
   seed();
   for (const [tab, texts] of Object.entries(TAB_TEXTS)) {
     const out = renderTab(tab);
@@ -163,155 +161,81 @@ test('设置弹窗：关闭时不渲染内容', () => {
   assert.doesNotMatch(renderToString(html`<${SettingsDialog} />`), /外观与主题/);
 });
 
-test('模型连接：草稿纯函数（选服务商、默认名、请求体、候选模型与说明、授权码）', () => {
+test('模型连接 v3：状态横幅、连接卡片、默认模型、预设与分工；不再出现本机订阅', () => {
+  const fx = seed();
+  store.patch('settings', { modelUsage: fx.modelUsage, connect: null, routingOpen: false });
+  let out = renderTab('models');
+  for (const text of ['小念正常工作中', '写卡用', 'Claude Sonnet 5.5', '2 条连接正常', '近 7 天', '模型连接', 'DeepSeek', 'Anthropic',
+    'sk-ant-••••a3f9', '连接正常', '添加连接', '粘贴 Key，自动认出是哪家', '用哪个模型', '省钱', '均衡', '效果优先', '/ 月', '自定义分工', '不会再完整显示']) {
+    assert.ok(out.includes(text), `模型连接缺少：${text}`);
+  }
+  assert.doesNotMatch(out, /本机订阅|npm run device|授权码|使用中/);
+  assert.match(out, /aria-label="DeepSeek 的操作"/);
+  assert.match(out, /role="radiogroup" aria-label="预设"/);
+  // 分工展开：每项可跟随默认模型
+  store.patch('settings', { routingOpen: true });
+  out = renderTab('models');
+  for (const text of ['写卡', '归并', '先聊两句', '归纳', '跟随默认模型', '约 $']) assert.ok(out.includes(text), `分工缺少：${text}`);
+  // 一条连接出错：横幅给原因和「重新检查」，卡片标红写下一步
+  const cfg = structuredClone(fx.modelConfig);
+  cfg.connections[1].check = { ...cfg.connections[1].check, ok: false, code: 'insufficient_balance' };
+  store.patch('settings', { modelConfig: cfg });
+  out = renderTab('models');
+  assert.ok(out.includes('账户余额不足') && out.includes('重新检查') && out.includes('到服务商控制台充值后再检查一次'));
+});
+
+test('模型连接 v3：没有连接时直接摆出粘贴框，服务商小卡带推荐，用哪个模型灰着', () => {
+  const fx = seed();
+  const empty = { ...structuredClone(fx.modelConfig), connections: [], routing: { default: null, write: null, sift: null, refine: null, learn: null }, effective: { write: null, sift: null, refine: null, learn: null }, live: false };
+  store.patch('settings', { modelConfig: empty, modelUsage: null, connect: { key: '', providerId: '', baseUrl: '', phase: 'idle', stage: 0, session: 1 } });
+  let out = renderTab('models');
+  for (const text of ['还没连上模型', '粘贴一把 Key', '粘贴 API Key', '还没有 Key？', 'OpenRouter', '荐', '连上之后再选', '走代理或中转？']) {
+    assert.ok(out.includes(text), `空状态缺少：${text}`);
+  }
+  assert.doesNotMatch(out, /aria-label="收起"/, '一条都没有时不能收起粘贴框');
+  // 认出 Anthropic 的 Key、失败与成功三种状态
+  store.patch('settings', { connect: { key: 'sk-ant-api03-xxxxxxxx', providerId: '', baseUrl: '', phase: 'bad', stage: 1, session: 1, error: mv.errorOf({ code: 'invalid_key' }) } });
+  out = renderTab('models');
+  assert.ok(out.includes('认出来了：这是 <b>Anthropic</b> 的 Key') && out.includes('Key 不对') && out.includes('验证 Key'));
+  store.patch('settings', { modelConfig: fx.modelConfig, connect: { key: '', providerId: 'openai', baseUrl: '', phase: 'ok', stage: 3, session: 2, count: 3, autoRouted: true } });
+  out = renderTab('models');
+  assert.ok(out.includes('连上了 OpenAI') && out.includes('已替你选好') && out.includes('完成'));
+});
+
+test('模型连接 v3：纯函数（识别 Key、预设、花费、实际生效的模型）', () => {
   const fx = createDemoFixtures();
   const cfg = fx.modelConfig;
-  const byok = draft.draftForChoice(cfg, fx.devices, 'openrouter');
-  assert.equal(byok.baseUrl, 'https://openrouter.ai/api/v1');
-  assert.equal(draft.defaultConnName(cfg, 'byok', 'openrouter'), 'OpenRouter 连接');
-  const sub = draft.draftForChoice(cfg, fx.devices, draft.SUBSCRIPTION);
-  assert.deepEqual([sub.mode, sub.deviceId], ['subscription', 'dev-macbook']);
-  assert.equal(draft.defaultConnName(cfg, 'subscription', 'anthropic'), 'Claude 订阅');
-
-  const payload = draft.draftToPayload({ ...byok, name: '  ', apiKey: '', translateModel: 'x' }, cfg);
-  assert.equal(payload.name, 'OpenRouter 连接');
-  assert.ok(!('apiKey' in payload) && !('deviceId' in payload));
-  assert.deepEqual(draft.modelsRequest({ ...byok, apiKey: ' k ' }), { providerId: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'k' });
-  const editing = draft.draftFromConnection(cfg.connections[0]);
-  assert.deepEqual(draft.modelsRequest(editing), { connectionId: 'conn-deepseek' }, '编辑时没填新 Key 用已保存的');
-  assert.equal(editing.siftModel, 'deepseek-v4-flash');
-  assert.equal(editing.refineModel, '', '跟随写卡的留空');
-
-  const choices = draft.modelChoices(cfg, 'deepseek', null, ['my-own-model']);
-  assert.equal(choices[0].id, 'my-own-model', '已选但不在目录里的也列出来');
-  assert.ok(choices.some((m) => m.id === 'deepseek-v4-pro'));
-  assert.deepEqual(draft.filterModels(choices, 'FLASH').map((m) => m.id), ['deepseek-v4-flash', 'deepseek-flash']);
-  assert.deepEqual(draft.modelFacts(cfg.providers[2].modelInfo['deepseek-v4-flash']),
-    ['上下文 1M', '每百万 token 输入 $0.15 · 输出 $0.6', '支持结构化输出']);
-  assert.match(draft.modelFacts({ structuredOutput: false }).join(), /不支持结构化输出/);
-  assert.equal(draft.normalizeUserCode('wdjb mjht'), 'WDJB-MJHT');
-  assert.equal(draft.deviceCommand('http://localhost:4180'), 'npm run device');
-  assert.equal(draft.deviceCommand('https://nian.example.com'), 'npm run device -- https://nian.example.com');
+  assert.deepEqual(mv.detectProvider('sk-ant-api03-abc'), { id: 'anthropic', sure: true });
+  assert.equal(mv.detectProvider('sk-or-v1-abc').id, 'openrouter');
+  assert.equal(mv.detectProvider('sk-proj-abc').id, 'openai');
+  assert.equal(mv.detectProvider(`${'a'.repeat(32)}.${'B'.repeat(16)}`).id, 'zhipu');
+  assert.equal(mv.detectProvider('sk-abc').sure, false);
+  assert.equal(mv.detectProvider(''), null);
+  assert.equal(mv.presetOf(cfg), 'custom', '演示数据的默认是 DeepSeek Flash，比最便宜的 Haiku 贵，不算任何预设');
+  assert.equal(mv.presetOf({ ...cfg, effective: undefined, routing: mv.presetRouting(cfg, 'balanced') }), 'balanced');
+  const save = mv.presetRouting(cfg, 'save');
+  assert.ok(save.default && !save.write && !save.sift, '省钱：只设默认');
+  const best = mv.presetRouting(cfg, 'best');
+  assert.equal(mv.resolveRef(cfg, best.default).id, 'claude-sonnet-5-5');
+  assert.ok(mv.routingCost(cfg, save) < mv.routingCost(cfg, mv.presetRouting(cfg, 'balanced')));
+  assert.ok(mv.routingCost(cfg, mv.presetRouting(cfg, 'balanced')) <= mv.routingCost(cfg, best));
+  assert.equal(mv.formatMoney(0.004), '不到 $0.01');
+  assert.equal(mv.formatMoney(12.4), '$12');
+  assert.equal(mv.monthlyCost({ inputCostPerM: 2, outputCostPerM: 10 }, 0.5), 7);
+  assert.equal(mv.monthlyCost({}), null);
+  // 没有后端 effective 时：覆盖项所在连接暂停了就回退默认
+  const paused = structuredClone(cfg);
+  delete paused.effective;
+  paused.connections.find((c) => c.providerId === 'anthropic').enabled = false;
+  assert.equal(mv.effectiveRef(paused, 'write').model, 'deepseek-flash');
+  assert.deepEqual(Object.keys(mv.routingPayload({ default: { connectionId: 'a', model: 'm', extra: 1 } })), ['default', 'write', 'sift', 'refine', 'learn']);
 });
 
-const IDLE_FETCH = { status: 'idle', models: [], code: '', error: '' };
-function renderWizard(wizard) {
-  store.patch('settings', { tab: 'models', wizard: { fetch: IDLE_FETCH, query: '', test: null, testing: false, saving: false, ...wizard } });
-  return renderToString(html`<${SettingsDialog} />`);
-}
-
-test('添加连接·第一步：服务商卡片（OpenRouter 推荐）与本机订阅', () => {
+test('通知地址删除后原位显示撤销', () => {
   seed();
-  const out = renderWizard({ step: 'provider', draft: null });
-  assert.match(out, /<dialog[^>]*class="ui-dialog conn-wizard"/);
-  for (const text of ['添加模型连接', '选服务商', 'OpenAI', 'Anthropic', 'DeepSeek', '通义千问', 'Kimi', '智谱', 'OpenRouter', '一个 Key 用多家模型', '推荐', '自定义接口', '本机订阅']) {
-    assert.ok(out.includes(text), `缺少「${text}」`);
-  }
-  assert.match(out, /aria-current="step"[^>]*>.*?选服务商/);
-  assert.doesNotMatch(out, /style="/);
-});
-
-test('添加连接·第二步：Key、高级里的接口地址、按错误码说人话；编辑时 Key 可留空', () => {
-  const fx = seed();
-  let out = renderWizard({ step: 'setup', draft: draft.draftForChoice(fx.modelConfig, fx.devices, 'deepseek'), fetch: { ...IDLE_FETCH, status: 'error', code: 'invalid_key' } });
-  for (const text of ['API Key', '粘贴你的 API Key', '高级', '接口地址', '检查并获取模型', '跳过，手动填模型', 'Key 不对', '是不是这家服务商的 Key']) assert.ok(out.includes(text), `缺少「${text}」`);
-  assert.match(out, /role="alert"/);
-
-  out = renderWizard({ step: 'setup', draft: draft.draftForChoice(fx.modelConfig, fx.devices, 'custom') });
-  assert.ok(!out.includes('<summary>高级</summary>'), '自定义接口直接填地址');
-  assert.match(out, /type="url"[^>]*required/);
-
-  out = renderWizard({ step: 'setup', draft: draft.draftFromConnection(fx.modelConfig.connections[0]) });
-  assert.ok(out.includes('编辑「DeepSeek 连接」') && out.includes('已保存，留空不修改'));
-  assert.ok(!out.includes('换一家'));
-
-  out = renderWizard({ step: 'setup', draft: draft.draftForChoice(fx.modelConfig, fx.devices, draft.SUBSCRIPTION) });
-  for (const text of ['选电脑', '用哪个订阅', 'ChatGPT / Codex', 'Claude', '在哪台电脑上运行', '我的 MacBook · 在线']) assert.ok(out.includes(text), `缺少「${text}」`);
-  assert.doesNotMatch(out, /style="/);
-});
-
-test('添加连接·第三步：模型列表带上下文、单价、结构化输出，可搜索、手填，保存并使用', () => {
-  const fx = seed();
-  const d = { ...draft.draftForChoice(fx.modelConfig, fx.devices, 'openrouter'), apiKey: 'k', translateModel: 'openai/gpt-6.2-sol' };
-  const models = draft.catalogModels(fx.modelConfig, 'openrouter');
-  const out = renderWizard({ step: 'model', draft: d, fetch: { status: 'ok', models, code: '', error: '' } });
-  for (const text of ['选模型', `拿到 ${models.length} 个可用模型`, '搜索模型', '上下文 400K', '每百万 token 输入 $2.5', '支持结构化输出', '不支持结构化输出',
-    '列表里没有？手动填写模型名', '连接名称', 'OpenRouter 连接', '试一下', '保存并使用', '上一步']) assert.ok(out.includes(text), `缺少「${text}」`);
-  assert.match(out, /role="radiogroup"/);
-  assert.match(out, /value="openai\/gpt-6.2-sol" checked/);
-  assert.doesNotMatch(out, /style="/);
-});
-
-test('模型分工：给使用中的连接按工作选模型，留空跟随写卡；没有使用中的连接时提示先启用', () => {
-  const fx = seed();
-  let out = renderTab('models');
-  assert.ok(out.includes('正在使用「DeepSeek 连接」'));
-  assert.ok(out.includes('跟随写卡（deepseek-v4-pro）'));
-  assert.match(out, /<option selected value="deepseek-v4-flash"/);
-  assert.ok(out.includes('保存分工'));
-  store.patch('settings', { modelConfig: { ...fx.modelConfig, activeConnectionId: null } });
-  out = renderTab('models');
-  assert.ok(out.includes('先在上面启用一条连接'));
-  assert.ok(out.includes('现在没有在用的连接'));
-});
-
-test('删除先从列表拿掉，原位留「撤销」；通知地址同样', () => {
-  seed();
-  store.patch('settings', { pendingRemovals: { 'conn:conn-claude-sub': '本机 Claude 订阅', 'notify:ntfy-3fa9c1': 'ntfy ntfy://nian****me' } });
-  let out = renderTab('models');
-  assert.ok(out.includes('已移除「本机 Claude 订阅」') && out.includes('撤销'));
-  out = renderTab('push');
-  assert.ok(out.includes('已移除「ntfy ntfy://nian****me」'));
-});
-
-test('电脑授权弹窗：核对名称、地址、时间后明确点允许或拒绝；错误与输入授权码', async () => {
-  seed();
-  const { DeviceAuthDialog } = await web('features/settings/models/DeviceAuthDialog.js');
-  const request = { userCode: 'WDJB-MJHT', name: 'ecc-mbp', ip: '203.0.113.24', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 9 * 60e3).toISOString() };
-  store.patch('settings', { deviceAuth: { code: 'WDJB-MJHT', status: 'ready', request, error: '' } });
-  let out = renderToString(html`<${DeviceAuthDialog} />`);
-  for (const text of ['允许电脑接入', 'ecc-mbp', 'WDJB-MJHT', '203.0.113.24', '发起时间', '还剩约 9 分钟', '允许', '拒绝']) assert.ok(out.includes(text), `缺少「${text}」`);
-  store.patch('settings', { deviceAuth: { code: 'BBBB-BBBB', status: 'error', request: null, error: '授权码无效或已过期。' } });
-  out = renderToString(html`<${DeviceAuthDialog} />`);
-  assert.ok(out.includes('输入电脑终端上显示的 8 位授权码') && out.includes('授权码无效或已过期'));
-  store.patch('settings', { deviceAuth: { code: 'WDJB-MJHT', status: 'approved', request, error: '' } });
-  out = renderToString(html`<${DeviceAuthDialog} />`);
-  assert.ok(out.includes('已允许「ecc-mbp」接入') && out.includes('去模型连接'));
-  assert.doesNotMatch(out, /style="/);
-});
-
-test('#/devices?code=… 只查看授权请求，绝不自动允许；无效码与试错过多给人话', async () => {
-  seed();
-  const api = await web('core/api.js');
-  const { createDemoBackend } = await web('dev/demo-api.js');
-  const { syncRouteFromHash } = await web('features/shell/routing.js');
-  const actions = await web('features/settings/actions.js');
-  const calls = [];
-  const demo = createDemoBackend({ onboarding: '', auth: '' });
-  api.setTransport((method, path, body) => { calls.push(path); return demo(method, path, body); });
-  const settle = () => new Promise((r) => setTimeout(r, 0));
-  globalThis.location = { hash: '#/devices?code=wdjb-mjht', search: '', origin: 'http://localhost:4180' };
-  try {
-    syncRouteFromHash();
-    await settle();
-    const auth = store.slices.settings.peek().deviceAuth;
-    assert.equal(auth.status, 'ready');
-    assert.equal(auth.request.userCode, 'WDJB-MJHT');
-    assert.deepEqual(calls, ['/api/model-devices/authorize/lookup']);
-
-    await actions.decideDeviceAuth('approve');
-    assert.equal(store.slices.settings.peek().deviceAuth.status, 'approved');
-
-    actions.openDeviceAuth('BBBB-BBBB');
-    await settle();
-    assert.match(store.slices.settings.peek().deviceAuth.error, /无效或已过期/);
-    actions.openDeviceAuth('zzzz zzzz');
-    await settle();
-    assert.match(store.slices.settings.peek().deviceAuth.error, /15 分钟/);
-  } finally {
-    delete globalThis.location;
-    api.setTransport(null);
-  }
+  store.patch('settings', { pendingRemovals: { 'notify:ntfy-3fa9c1': 'ntfy ntfy://nian****me' } });
+  const out = renderTab('push');
+  assert.ok(out.includes('已移除「ntfy ntfy://nian****me」') && out.includes('撤销'));
 });
 
 test('store：resetSession 从同一个工厂重置，登录态保留；applyServerState 认得包了一层的返回', () => {
@@ -977,9 +901,85 @@ test('丢给小念：弹窗用原生 dialog，含说明、输入框和两个去�
   store.patch('shell', { dropOpen: true });
   const out = renderToString(html`<${DropDialog} />`);
   assert.match(out, /<dialog[^>]*class="ui-dialog is-narrow"/);
-  for (const text of ['丢给小念', '刷到一条线索', '放入明天早上自动筛选优先评估', '直接放进「跟进 → 在等」替我守着条件', '丢进去', '取消']) assert.ok(out.includes(text), `缺少「${text}」`);
+  for (const text of ['丢给小念', '刷到一条线索', '明早优先评估', '放进明天早上的筛选', '放进「在等」', '替你守着条件', '丢进去', '取消']) assert.ok(out.includes(text), `缺少「${text}」`);
   assert.match(out, /type="radio" name="dest" value="daily" checked/);
   assert.doesNotMatch(out, /style="/);
+});
+
+test('信号源 v3：站长看到审核页签和 X 桥中断横幅（含自建 RSSHub 步骤），成员只看到我的申请和灰度提示', () => {
+  const fx = seed();
+  const view = (canManage) => ({
+    canManage, bridges: { x: { via: 'fxtwitter', ok: false, since: new Date(Date.now() - 3600e3).toISOString(), error: 'fxtwitter 不可用（404）' } },
+    requests: { pending: canManage ? 1 : 0, mine: canManage ? [] : [{ id: 'r1', kind: 'rss', name: 'n.example', raw: 'https://n.example/feed', status: 'rejected', reason: '更新太少', at: new Date().toISOString() }],
+      review: canManage ? [{ id: 'r2', who: '小李', kind: 'x-account', name: '@someone', raw: '@someone', why: '常发小工具', status: 'pending', at: new Date().toISOString(), preview: { lines: [{ tone: 'ok', text: '试抓：读到 3 条' }] } }] : [] },
+    catalog: { total: 395, enabled: 2 },
+  });
+  const sources = [...fx.state.sources, { id: 'x1', kind: 'x-account', name: '@karpathy', on: true, public: true, origin: 'admin', watch: 3, spark: [1, 0, 2, 0, 1, 0, 3], scanned: 7, picked: 1, removable: true,
+    funnel: { got: 20, rt: 6, reply: 9, old: 3, keep: 2, via: 'fxtwitter' } }];
+  store.setServerState({ ...fx.state, sources, sourcesView: view(true) });
+  let out = renderTab('sources');
+  for (const text of ['审核', 'X 账号今天抓不到', '自建 RSSHub', 'NIAN_X_BRIDGE=rsshub', '再试一次', '「@karpathy」的更多操作', '395']) assert.ok(out.includes(text), `站长缺少「${text}」`);
+  assert.match(out, /sp-cnt is-hot[^>]*>1</);
+  store.patch('settings', { sourcesTab: 'req' });
+  out = renderTab('sources');
+  for (const text of ['待审核', '小李', '常发小工具', '试抓：读到 3 条', '通过，加入公共池', 'AI 预审']) assert.ok(out.includes(text), `审核页缺少「${text}」`);
+
+  store.setServerState({ ...fx.state, sources: sources.map((s) => ({ ...s, removable: false })), sourcesView: view(false) });
+  out = renderTab('sources');
+  for (const text of ['我的申请', 'n.example', '没通过', '原因：更新太少', '站长已收到提醒']) assert.ok(out.includes(text), `成员缺少「${text}」`);
+  assert.ok(!out.includes('NIAN_X_BRIDGE'), '成员看不到部署步骤');
+  assert.ok(!out.includes('通过，加入公共池'));
+  store.patch('settings', { sourcesTab: 'pool' });
+  const labels = (src) => rowMenu(src).map((m) => m.label);
+  assert.deepEqual(labels({ id: 'x1', public: true, removable: false }), ['测试一下'], '成员的公共源只能测试');
+  assert.deepEqual(labels({ id: 'x1', public: true, removable: true }), ['测试一下', '移出公共池']);
+  assert.deepEqual(labels({ id: 'p1', public: false, removable: true }), ['测试一下', '删除这个订阅']);
+});
+
+test('信号源 v3.1：今早这一轮漏斗、看了/用上/进卡、已在池里的申请、设置导航待审角标', () => {
+  const fx = seed();
+  const day = fx.state.day;
+  const sources = [{ id: 'x1', kind: 'x-account', name: '@karpathy', on: true, public: true, origin: 'admin', watch: 3, spark: [1, 0, 2, 0, 1, 0, 3], scanned: 70, used: 9, cards: 2, picked: 2, removable: true }];
+  const sourcesView = {
+    canManage: true, bridges: { x: { via: 'fxtwitter', ok: true } },
+    requests: { pending: 2, mine: [], review: [{ id: 'r1', who: '阿青', kind: 'x-account', name: '@karpathy', raw: '@karpathy', status: 'pending', inPool: true, at: new Date().toISOString(), preview: { lines: [] } }] },
+    catalog: { total: 395, enabled: 2 },
+    round: { day, at: `${day}T07:38:00+08:00`, fetched: 1872, deduped: 1204, shifts: 86, cards: 4 },
+  };
+  store.setServerState({ ...fx.state, sources, sourcesView });
+  let out = renderTab('sources');
+  for (const text of ['今早', '这一轮', '1,872', '1,204', '去重后', '筛进变化', '张卡', '用上 <b>9</b>', '进卡 <b>2</b>']) assert.ok(out.includes(text), `缺少「${text}」`);
+  assert.match(out, /settings-menu-badge[^>]*>2</);
+  store.patch('settings', { sourcesTab: 'req' });
+  out = renderTab('sources');
+  for (const text of ['通过（已在池里）', '已经在公共池里']) assert.ok(out.includes(text), `缺少「${text}」`);
+  store.patch('settings', { sourcesTab: 'pool' });
+
+  store.setServerState({ ...fx.state, sources, sourcesView: { ...sourcesView, round: null } });
+  out = renderTab('sources');
+  assert.ok(out.includes('近 7 天') && out.includes('次进卡'), '没有 round 时退回近 7 天');
+  assert.doesNotMatch(out, /style="/);
+});
+
+test('丢给小念 v3.1：没贴链接时列出最近丢的，读到全文的标「全文」', () => {
+  const fx = seed();
+  store.setServerState({ ...fx.state, drops: [
+    { id: 'd1', text: 'https://mp.weixin.qq.com/s/x', title: 'Agent 记忆的三种做法', quality: 'full', chars: 5956, dest: 'daily', status: 'new', at: new Date().toISOString() },
+    { id: 'd2', text: '一个念头', title: null, quality: null, dest: 'daily', status: '读完了，没有写成卡：太泛', at: new Date().toISOString() },
+  ] });
+  store.patch('shell', { dropOpen: true });
+  const out = renderToString(html`<${DropDialog} />`);
+  for (const text of ['最近丢的', 'Agent 记忆的三种做法', '全文', '念头', '等明早筛选', '读完了，没有写成卡：太泛']) assert.ok(out.includes(text), `缺少「${text}」`);
+  assert.doesNotMatch(out, /style="/);
+});
+
+test('丢给小念 v3：成员贴链接时提示灰度并禁止提交；纯念头照常', () => {
+  seed();
+  store.patch('session', { user: { id: 'm', role: 'member' } });
+  store.patch('shell', { dropOpen: true });
+  const out = renderToString(html`<${DropDialog} />`);
+  assert.ok(out.includes('贴一段你看到的话'));
+  assert.ok(!out.includes('链接读取在灰度中'), '没贴链接时不提示');
 });
 
 test('无账号模式：默认今日/跟进/我清晰展示示例，点击弹示例预览弹窗，信号只开两格、设置只露三项', () => {
@@ -1041,7 +1041,7 @@ test('无账号模式：默认今日/跟进/我清晰展示示例，点击弹示
 
   store.patch('settings', { open: true, tab: 'sources' });
   setOut = renderToString(html`<${SettingsDialog} />`);
-  assert.ok(setOut.includes('登录管理自定义源'));
+  assert.ok(setOut.includes('登录管理信源'));
   assert.ok(!setOut.includes('导入 OPML'));
 
   store.patch('settings', { open: true, tab: 'account' });

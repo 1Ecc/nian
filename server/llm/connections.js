@@ -1,197 +1,251 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
-import { isPublicHttpUrl } from '../util.js';
-import { PROVIDERS, catalogSyncedAt, getProvider } from './providers.js';
-import { buildModels, connectionModels } from './models.js';
+import { randomUUID } from 'node:crypto';
+import { UserError } from '../follow.js';
 import { readSecret, secretsRoot, writeSecret } from '../secrets.js';
-import { SUBSCRIPTION_ADAPTERS, buildSubscription } from './subscriptions.js';
+import { PROVIDERS, catalogSyncedAt, getProvider } from './providers.js';
+import { endpoint, listProviderModels, mergeCatalog, modelFailure } from './model-list.js';
 
-const location = (config) => path.join(secretsRoot(config), 'llm-connections.json');
-const readLegacy = config => readSecret(path.join(secretsRoot(config), 'llm.json'), '旧模型配置格式不正确');
-const empty = () => ({ version: 2, activeConnectionId: null, connections: [], models: [], subscriptions: [], credentials: {} });
-const clean = (v, max = 300) => String(v ?? '').trim().slice(0, max);
+const location = config => path.join(secretsRoot(config), 'llm-connections.json');
+export const hasConnectionsFile = config => fs.existsSync(location(config));
+const legacySettings = config => readSecret(path.join(secretsRoot(config), 'llm.json'), '旧模型配置格式不正确');
+const works = ['write', 'sift', 'refine', 'learn'];
+const emptyRouting = () => ({ default: null, write: null, sift: null, refine: null, learn: null });
+const empty = () => ({ version: 3, connections: [], routing: emptyRouting(), credentials: {} });
+const save = (config, state) => writeSecret(location(config), state);
+const now = () => new Date().toISOString();
+const route = (connectionId, model) => model ? { connectionId, model } : null;
 
-export function endpoint(value) {
-  const raw = String(value ?? '').trim();
-  let url;
-  try { url = new URL(raw); } catch { throw new Error('接口地址要是完整的 http:// 或 https:// 地址'); }
-  if (raw.length > 1000 || !/^https?:\/\//i.test(raw) || url.username || url.password || /[?#]/.test(raw)) throw new Error('接口地址只接受 http(s)，不能包含账号、查询参数或片段');
-  return url.toString().replace(/\/+$/, '');
-}
-
-export function rejectCliCommand(value) {
-  if (value != null && value !== '') {
-    throw new Error('订阅模式由本机内置适配器自动定位命令行，不支持自定义可执行路径');
+function legacyRouting(id, models) {
+  const routing = emptyRouting();
+  routing.default = route(id, models.translateModel || models.siftModel);
+  for (const work of ['sift', 'refine', 'learn']) {
+    const model = models[work + 'Model'];
+    if (model && model !== routing.default?.model) routing[work] = route(id, model);
   }
+  return routing;
 }
 
-function buildConnection(state, input, id, { legacy = false } = {}) {
-
-  const prev = state.connections.find((c) => c.id === id);
-  if (!['byok', 'subscription'].includes(input.mode)) throw new Error('请选择订阅连接或自带密钥');
-  const provider = getProvider(input.providerId);
-  const mode = input.mode;
-  const baseUrl = mode === 'byok' ? endpoint(input.baseUrl || provider.baseUrl) : '';
-  const cliCommand = mode === 'subscription' ? clean(input.cliCommand) : '';
-  if (cliCommand && /[\r\n\0]/.test(cliCommand)) throw new Error('请填写命令名称或完整路径，不要填写命令参数');
-  const sameTarget = prev?.providerId === provider.id && prev.mode === mode && prev.baseUrl === baseUrl;
-  const key = mode === 'byok' ? clean(input.apiKey, 4000) || (sameTarget ? state.credentials[id]?.apiKey || '' : '') : '';
-  if (!legacy && mode === 'byok' && !key) throw new Error('请填写你自己的 API 密钥');
-  const models = buildModels(id, provider.id, legacy ? { ...input, mode: 'legacy' } : input);
-  const subscription = mode === 'subscription' ? buildSubscription(id, provider.id) : null;
-  const connection = {
-    id, name: clean(input.name, 60) || `${provider.name} · ${mode === 'byok' ? '我的密钥' : '我的订阅'}`,
-    providerId: provider.id, mode, baseUrl, cliCommand, deviceId: mode === 'subscription' ? clean(input.deviceId, 80) : '',
-    modelIds: Object.fromEntries(models.map(m => [m.purpose, m.id])), subscriptionId: subscription?.id || null,
-    credentialSource: input.credentialSource === 'environment' && legacy ? 'environment' : 'connection',
-    updatedAt: new Date().toISOString(), test: null,
-  };
-  return { connection, models, subscription, credential: { apiKey: key } };
-}
-
-function replace(state, built) {
-  const id = built.connection.id;
-  const previousIds = Object.values(state.connections.find(c => c.id === id)?.modelIds || {});
-  state.connections = [...state.connections.filter((c) => c.id !== id), built.connection];
-  state.models = [...state.models.filter((m) => !previousIds.includes(m.id)), ...built.models];
-  state.subscriptions = state.subscriptions.filter((s) => s.id !== `${id}-subscription`);
-  if (built.subscription) state.subscriptions.push(built.subscription);
-  state.credentials[id] = built.credential;
+function migrateV2(old) {
+  const state = empty();
+  const retained = new Map();
+  for (const c of old.connections) {
+    if (c.mode !== 'byok') continue;
+    const prev = retained.get(c.providerId);
+    if (!prev || c.id === old.activeConnectionId ||
+        (prev.id !== old.activeConnectionId && c.updatedAt >= prev.updatedAt)) retained.set(c.providerId, c);
+  }
+  for (const c of retained.values()) {
+    const { id, providerId, name, baseUrl, updatedAt } = c;
+    state.connections.push({ id, providerId, name, baseUrl, updatedAt, enabled: true, check: c.test ?? null, models: [] });
+    state.credentials[id] = { apiKey: old.credentials?.[id]?.apiKey || '' };
+    if (id === old.activeConnectionId) {
+      const models = Object.fromEntries(Object.entries(c.modelIds || {}).map(([work, ref]) =>
+        [work + 'Model', old.models.find(m => m.id === ref)?.name]));
+      state.routing = legacyRouting(id, models);
+    }
+  }
   return state;
 }
 
-/** 读取旧单连接配置或环境配置，在内存中迁移；首次写入才落盘，旧文件保留。 */
-export function readConnections(config, user = config.user) {
-  if (user !== config.user) config = { ...config, user };
+function fromLegacy(old) {
+  const state = empty();
+  if (!['anthropic', 'openai'].includes(old?.provider) || (old.provider === 'openai' && !old.baseUrl)) return state;
+  const baseUrl = endpoint(old.baseUrl || getProvider('anthropic').baseUrl);
+  const provider = old.provider === 'anthropic' ? getProvider('anthropic') : PROVIDERS.find(p => p.baseUrl === baseUrl) || getProvider('custom');
+  const id = 'legacy';
+  state.connections.push({ id, providerId: provider.id, name: provider.name + ' · 默认连接', baseUrl,
+    enabled: true, updatedAt: now(), models: [], check: null });
+  state.credentials[id] = { apiKey: old.apiKey || '' };
+  state.routing = legacyRouting(id, { ...old, translateModel: old.translateModel || old.siftModel || (provider.id === 'anthropic' ? 'claude-opus-5-5' : '') });
+  return state;
+}
+
+export function readConnections(config) {
   const state = readSecret(location(config), '模型连接配置格式不正确');
-  if (state) {
-    if (state.version !== 2 || !Array.isArray(state.connections)) throw new Error('模型连接配置格式不正确');
-    return state;
+  if (!state) return fromLegacy(legacySettings(config) || (!config.user && config.llm));
+  if (Array.isArray(state.connections)) {
+    if (state.version === 2) return migrateV2(state);
+    if (state.version === 3 && state.routing && state.credentials) return state;
   }
-  const fallback = empty();
-  const saved = readLegacy(config);
-  const old = saved || (!user ? config.llm : null);
-  if (!['anthropic', 'openai', 'cli'].includes(old?.provider) || (old.provider === 'openai' && !old.baseUrl)) return fallback;
-  const providerId = old.provider === 'cli' || old.provider === 'anthropic' ? 'anthropic'
-    : PROVIDERS.find((p) => p.id !== 'custom' && old.baseUrl?.replace(/\/+$/, '') === p.baseUrl)?.id || 'custom';
-  const translateModel = old.translateModel || old.siftModel || (old.provider === 'anthropic' ? 'claude-opus-5-5' : '');
-  const defaultName = `${getProvider(providerId).name} · 默认连接`;
-  const input = { ...old, translateModel, siftModel: old.siftModel || translateModel, providerId, mode: old.provider === 'cli' ? 'subscription' : 'byok', name: defaultName, credentialSource: saved ? 'connection' : 'environment' };
-  const built = buildConnection(fallback, input, 'legacy', { legacy: true });
-  replace(fallback, built);
-  fallback.activeConnectionId = 'legacy';
-  return fallback;
+  throw new Error('模型连接配置格式不正确');
 }
 
-function checkConnection(config, input) {
-  rejectCliCommand(input.cliCommand);
-  if (config.user && input.mode === 'byok') {
-    const base = endpoint(input.baseUrl || getProvider(input.providerId).baseUrl);
-    if (!base.startsWith('https://') || !isPublicHttpUrl(base)) throw new Error('模型接口须使用公网 HTTPS 地址');
+// 旧 PUT /api/llm 只在新文件尚未落盘时可用。
+export function saveLegacySettings(config, input) {
+  if (hasConnectionsFile(config)) throw new UserError('请使用新版模型连接配置', 409);
+  if (input.provider !== 'none') {
+    if (!['anthropic', 'openai'].includes(input.provider)) throw new UserError('请选择自带密钥的服务商');
+    endpoint(input.baseUrl || (input.provider === 'anthropic' && getProvider('anthropic').baseUrl), true);
+    if (!input.apiKey || !input.translateModel) throw new UserError('请填写自己的密钥与写卡模型');
   }
-  if (config.user && input.mode === 'subscription' && !config.deviceModels?.owns(config.user.id, input.deviceId)) {
-    throw new Error('请先配对并选择你自己的电脑');
-  }
+  save(config, fromLegacy(input));
 }
 
-function buildForSaved(state, input, id) {
-  const isEnvLegacy = id === 'legacy' && !clean(input.apiKey, 4000) && state.connections.some((c) =>
-    c.id === 'legacy' && c.credentialSource === 'environment' && c.providerId === input.providerId && c.mode === input.mode
-    && c.baseUrl === (input.mode === 'byok' ? endpoint(input.baseUrl || getProvider(input.providerId).baseUrl) : ''));
-  return isEnvLegacy
-    ? buildConnection(state, { ...input, credentialSource: 'environment' }, id, { legacy: true })
-    : buildConnection(state, input, id);
+export function effectiveRouting(state) {
+  const available = r => r && state.connections.some(c => c.id === r.connectionId && c.enabled && c.check?.ok !== false);
+  return Object.fromEntries(works.map(work => {
+    const own = state.routing[work];
+    const fallback = state.routing.default;
+    return [work, available(own) ? own : available(fallback) ? fallback : null];
+  }));
 }
 
-export function saveConnection(config, input, user = config.user) {
-  if (user !== config.user) config = { ...config, user };
-  checkConnection(config, input);
+function connection(state, id) {
+  const c = state.connections.find(c => c.id === id);
+  if (!c) throw new UserError('找不到这条连接', 404);
+  return c;
+}
+
+export function runtimeFor(config, state, id) {
+  const c = connection(state, id);
+  const apiKey = state.credentials[id]?.apiKey || '';
+  // 只有显式启用 Anthropic 的旧版独立进程可以使用 SDK 的环境认证。
+  const useEnv = !config.user && id === 'legacy' && !apiKey && config.llm.provider === 'anthropic'
+    && c.baseUrl === getProvider('anthropic').baseUrl && !legacySettings(config);
+  return { ...config.llm, provider: getProvider(c.providerId).protocol, apiKey, baseUrl: c.baseUrl,
+    credentialSource: useEnv ? 'environment' : 'connection' };
+}
+
+export function inactiveRuntime(config, state) {
+  if (!state.connections.length && !hasConnectionsFile(config)) {
+    const old = legacySettings(config);
+    const provider = old?.provider || config.llm.provider;
+    if (['manual', 'fixture'].includes(provider)) return { ...config.llm, ...old, provider, apiKey: '' };
+  }
+  return { provider: 'none', apiKey: '', baseUrl: '' };
+}
+
+export function activeRuntime(config) {
   const state = readConnections(config);
-  const id = input.id ? clean(input.id, 80) : crypto.randomUUID();
-  if (input.id && !state.connections.some((c) => c.id === id)) throw new Error('找不到这条连接，请重新打开');
-  const built = buildForSaved(state, input, id);
-  replace(state, built);
-  writeSecret(location(config), state);
-  return id;
+  const effective = effectiveRouting(state);
+  const selected = effective.write || Object.values(effective).find(Boolean);
+  if (!selected) return inactiveRuntime(config, state);
+  return { ...runtimeFor(config, state, selected.connectionId), translateModel: effective.write?.model || '',
+    siftModel: effective.sift?.model || '', refineModel: effective.refine?.model || '', learnModel: effective.learn?.model || '' };
 }
 
-export function activateConnection(config, id, user = config.user) {
-  if (user !== config.user) config = { ...config, user };
+function keyHint(key) {
+  if (!key) return '';
+  if (key.length < 12) return '••••';
+  return (key.match(/^sk-(?:ant-|or-|proj-)?/)?.[0] || key.slice(0, 3)) + '••••' + key.slice(-4);
+}
+
+function availableModels(c) {
+  const provider = getProvider(c.providerId);
+  return c.models.length ? c.models : [...new Set([...provider.models, ...Object.values(provider.picks).filter(Boolean)])];
+}
+
+export function publicConnections(config) {
   const state = readConnections(config);
-  if (id !== null && !state.connections.some(c => c.id === id)) {
-    throw new Error('找不到这条连接');
+  const effective = effectiveRouting(state);
+  return {
+    version: 3, catalogSyncedAt,
+    providers: PROVIDERS.map(({ id, name, mark, baseUrl, keyUrl, keyPrefix, blurb, recommended, picks }) =>
+      ({ id, name, mark, baseUrl, keyUrl, keyPrefix, blurb, recommended, picks })),
+    connections: state.connections.map(c => ({ ...c, keyHint: keyHint(state.credentials[c.id]?.apiKey),
+      models: mergeCatalog(getProvider(c.providerId), availableModels(c)) })),
+    routing: state.routing, effective, live: Object.values(effective).some(Boolean),
+  };
+}
+
+function applyCheck(c, result, started) {
+  c.updatedAt = now();
+  c.models = result.models || [];
+  c.check = { at: c.updatedAt, ok: result.ok, code: result.code || '', message: result.message || result.title || '',
+    ms: Math.round(performance.now() - started), count: c.models.length };
+}
+
+export async function connect(config, input, deps) {
+  const provider = PROVIDERS.find(p => p.id === input.providerId);
+  if (!provider) return modelFailure('unknown');
+  const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+  let baseUrl;
+  try { baseUrl = endpoint(input.baseUrl || provider.baseUrl, !!config.user); }
+  catch { return modelFailure('bad_endpoint'); }
+  if (apiKey && baseUrl.includes(apiKey) && apiKey.length >= 8) return modelFailure('bad_endpoint');
+  const started = performance.now();
+  const result = await listProviderModels(config, provider, baseUrl, apiKey, deps);
+  if (!result.ok) return result;
+  // 网络请求之后再读取当前状态，保留等待期间其他连接和分工的修改。
+  const state = readConnections(config);
+  const prev = state.connections.find(c => c.providerId === provider.id);
+  const c = prev || { id: randomUUID(), providerId: provider.id, name: provider.name };
+  Object.assign(c, { baseUrl, enabled: true });
+  applyCheck(c, result, started);
+  if (!prev) state.connections.push(c);
+  state.credentials[c.id] = { apiKey };
+  if (!state.routing.default) {
+    const models = availableModels(c);
+    const choose = pick => route(c.id, models.includes(pick) ? pick : models[0]);
+    const cheap = choose(provider.picks.cheap);
+    const write = choose(provider.picks.write);
+    state.routing.default = cheap;
+    if (write && write.model !== cheap.model) {
+      state.routing.write ??= write;
+      state.routing.learn ??= write;
+    }
   }
-  state.activeConnectionId = id;
-  writeSecret(location(config), state);
+  save(config, state);
+  return { ok: true, connectionId: c.id, replaced: !!prev };
 }
 
-export function removeConnection(config, id, user = config.user) {
-  if (user !== config.user) config = { ...config, user };
+export async function checkConnection(config, id, deps) {
+  const before = readConnections(config);
+  const original = connection(before, id);
+  const key = before.credentials[id]?.apiKey || '';
+  const started = performance.now();
+  let base;
+  try { base = endpoint(original.baseUrl, !!config.user); } catch { /* 旧地址可能已不可用。 */ }
+  const result = base ? await listProviderModels(config, getProvider(original.providerId), base, key, deps) : modelFailure('bad_endpoint');
   const state = readConnections(config);
-  const connection = state.connections.find((c) => c.id === id);
-  if (!connection) throw new Error('找不到这条连接');
-  if (state.activeConnectionId === id) throw new Error('这条连接正在使用，请先暂停或切换到其他连接');
-  state.connections = state.connections.filter((c) => c.id !== id);
-  state.models = state.models.filter((m) => !Object.values(connection.modelIds).includes(m.id));
-  state.subscriptions = state.subscriptions.filter((s) => s.id !== connection.subscriptionId);
+  const c = connection(state, id);
+  if (c.baseUrl !== original.baseUrl || state.credentials[id]?.apiKey !== key) throw new UserError('连接已更改，请重新检查', 409);
+  applyCheck(c, result, started);
+  save(config, state);
+  return result.ok ? { ok: true } : result;
+}
+
+export function patchConnection(config, id, input) {
+  const state = readConnections(config);
+  const c = connection(state, id);
+  if ('enabled' in input) {
+    if (typeof input.enabled !== 'boolean') throw new UserError('请选择暂停或恢复');
+    c.enabled = input.enabled;
+  }
+  if ('name' in input) {
+    if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 60) throw new UserError('连接名称须为 1–60 个字符');
+    c.name = input.name.trim();
+  }
+  if ('baseUrl' in input) {
+    const base = endpoint(input.baseUrl, !!config.user);
+    if (base !== c.baseUrl) Object.assign(c, { baseUrl: base, check: null, models: [] });
+  }
+  c.updatedAt = now();
+  save(config, state);
+}
+
+export function removeConnection(config, id) {
+  const state = readConnections(config);
+  connection(state, id);
+  state.connections = state.connections.filter(c => c.id !== id);
   delete state.credentials[id];
-  writeSecret(location(config), state);
+  for (const [work, r] of Object.entries(state.routing)) if (r?.connectionId === id) state.routing[work] = null;
+  save(config, state);
 }
 
-export function prepareConnection(config, input, user = config.user) {
-  if (user !== config.user) config = { ...config, user };
-  checkConnection(config, input);
+export function setRouting(config, input) {
   const state = readConnections(config);
-  const id = input.id || 'draft';
-  const built = buildForSaved(state, input, id);
-  replace(state, built);
-  return runtimeFor(config, state, built.connection);
-}
-
-function runtimeFor(config, state, connection) {
-  if (!connection) return { ...config.llm, provider: 'none', apiKey: '', baseUrl: '', cliCommand: '', siftModel: '', translateModel: '', credentialSource: 'connection' };
-  const provider = getProvider(connection.providerId);
-  return {
-    ...config.llm, provider: connection.mode === 'subscription' ? (connection.providerId === 'openai' ? 'codex' : 'cli') : provider.protocol,
-    apiKey: state.credentials[connection.id]?.apiKey || '', baseUrl: connection.baseUrl, cliCommand: '',
-    credentialSource: connection.mode === 'subscription' ? 'subscription' : config.user ? 'connection' : connection.credentialSource,
-    deviceId: connection.deviceId || '',
-    ...connectionModels(state, connection),
-  };
-}
-
-export function activeRuntime(config, user = config.user) {
-  if (user !== config.user) config = { ...config, user };
-  const state = readConnections(config);
-  // 保留开发期 manual/fixture 入口，但从不回退到平台付费凭据。
-  if (!state.connections.length && !fs.existsSync(location(config))) {
-    const legacy = readLegacy(config);
-    if (legacy && ['manual', 'none'].includes(legacy.provider)) return { ...config.llm, ...legacy };
-    if (!legacy && ['fixture', 'none', 'manual'].includes(config.llm.provider)) return { ...config.llm, apiKey: '' };
+  const routing = emptyRouting();
+  for (const work of Object.keys(routing)) {
+    const r = input[work];
+    if (r === null) continue;
+    if (!r || typeof r.model !== 'string' || !r.model.trim() || r.model.length > 160 || /[\r\n\0]/.test(r.model)) {
+      throw new UserError('请完整填写分工，模型名称须为 1–160 个字符且不含换行');
+    }
+    connection(state, r.connectionId);
+    routing[work] = route(r.connectionId, r.model.trim());
   }
-  return runtimeFor(config, state, state.connections.find((c) => c.id === state.activeConnectionId));
+  state.routing = routing;
+  save(config, state);
 }
-
-export function publicConnections(config, user = config.user) {
-  if (user !== config.user) config = { ...config, user };
-  const state = readConnections(config);
-  return {
-    version: 2, activeConnectionId: state.activeConnectionId, providers: PROVIDERS, catalogSyncedAt, subscriptionAdapters: SUBSCRIPTION_ADAPTERS,
-    connections: state.connections.map(c => {
-      const displayName = c.id === 'legacy' && c.name === '原有模型连接'
-        ? `${getProvider(c.providerId).name} · 默认连接`
-        : c.name;
-      return {
-        id: c.id, name: displayName, providerId: c.providerId, mode: c.mode, baseUrl: c.baseUrl, cliCommand: '', deviceId: c.deviceId || '',
-        modelIds: c.modelIds, subscriptionId: c.subscriptionId, credentialSource: c.credentialSource,
-        updatedAt: c.updatedAt, test: c.test, ...connectionModels(state, c),
-        hasKey: Boolean(state.credentials[c.id]?.apiKey || !user && c.providerId === 'anthropic'
-          && c.credentialSource === 'environment' && (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)),
-        subscription: state.subscriptions.find(s => s.id === c.subscriptionId) || null,
-      };
-    }),
-  };
-}
-
-export const hasConnectionsFile = config => fs.existsSync(location(config));

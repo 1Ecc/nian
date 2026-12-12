@@ -2,10 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { createFixtureLlm, createSwitchableLlm, LlmPending } from '../server/llm/index.js';
-import { activateConnection, saveConnection } from '../server/llm/connections.js';
+import { createFixtureLlm, LlmPending } from '../server/llm/index.js';
 import { shiftDay } from '../server/util.js';
-import { z } from 'zod';
 import { createApi, setup, item, seedItems } from './helpers.js';
 
 const ids = ['career', 'interest', 'efficiency', 'finance', 'health', 'growth', 'other'];
@@ -250,24 +248,6 @@ test('无依据不调用学习；超界、草稿缺失和错误资源均返回�
   await assert.rejects(post('/api/me/dimensions/career/timeline/' + event.id + '/revoke'), { status: 409 });
 });
 
-test('活动连接的对话、归纳模型各自可配置，未指定则复用写卡模型', async () => {
-  const { config } = setup();
-  config.root = config.dataDir;
-  const base = { mode: 'byok', providerId: 'custom', baseUrl: 'https://example.com/v1', apiKey: 'test-only', translateModel: 'writer' };
-  const connection = saveConnection(config, { ...base, refineModel: 'dialogue', learnModel: 'learner' });
-  activateConnection(config, connection);
-  const models = [];
-  const llm = createSwitchableLlm(config, { fetchImpl: async (_url, init) => {
-    models.push(JSON.parse(init.body).model);
-    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }] });
-  } });
-  const call = step => llm.json({ step, system: '', user: '', schema: z.object({ ok: z.boolean() }) });
-  await call('me-dialog'); await call('learn');
-  saveConnection(config, { ...base, id: connection }); llm.reload();
-  await call('me-dialog'); await call('learn');
-  assert.deepEqual(models, ['dialogue', 'learner', 'writer', 'writer']);
-});
-
 test('只有自动发现点亮的维度，撤回后同步移除自动摘要与档案背景', async () => {
   const { db, post } = app({ learn: { discoveries: [{ targetType: 'dimension', dimId: 'health',
     appendAbout: '在意作息', text: '留意作息工具', evidenceIds: ['decision:c'] }] } });
@@ -278,21 +258,6 @@ test('只有自动发现点亮的维度，撤回后同步移除自动摘要与�
   const { dimension, state } = await post('/api/me/dimensions/health/timeline/' + dim.timeline[0].id + '/revoke');
   assert.deepEqual([dimension.lit, dimension.summary, dimension.about, dimension.timeline], [false, '', '', []]);
   assert.equal(state.profile.meHasContext, false);
-});
-
-test('Codex 订阅传输可选草稿时使用严格结构，空草稿还原为省略字段', async () => {
-  const { createSubscriptionLlm } = await import('../server/llm/subscription-cli.js');
-  const { MeDialogOutput } = await import('../server/pipeline/schemas.js');
-  const llm = createSubscriptionLlm({ llm: { provider: 'codex' } }, { runImpl: async (_cmd, args) => {
-    if (args[0] === 'login') return { code: 0, out: 'Logged in using ChatGPT', err: '' };
-    const wire = JSON.parse(fs.readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8'));
-    assert.deepEqual(wire.required, ['reply', 'options', 'draft']);
-    assert.ok(wire.properties.draft.anyOf.some(v => v.type === 'null'));
-    fs.writeFileSync(args[args.indexOf('--output-last-message') + 1], JSON.stringify({ ...answer, draft: null }));
-    return { code: 0, out: '', err: '' };
-  } });
-  const out = await llm.json({ step: 'me-dialog', schema: MeDialogOutput });
-  assert.deepEqual(out.data, { reply: answer.reply, options: answer.options });
 });
 
 test('建档缺口：已有方向只缺投入时间时，只报告 hours，就绪规则不变', async () => {

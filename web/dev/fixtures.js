@@ -1265,13 +1265,19 @@ function createSeedState() {
           decision: 'pass',
         },
       ],
+      // 信源 v3：全站一个公共池（内置聚合 + 站长加的 X / 公众号 / 订阅），成员旧的私有订阅标「仅自己」。
       sources: [
-        { id: 'src-hn', name: 'Hacker News (Front + Show HN)', kind: 'RSS / API', enabled: true, status: 'ok', lastCount: 92, weekFetched: 640, weekCards: 6, note: '' },
-        { id: 'src-gh', name: 'GitHub Trending (AI / Tools)', kind: '抓取', enabled: true, status: 'ok', lastCount: 74, weekFetched: 510, weekCards: 4, note: '' },
-        { id: 'src-ph', name: 'Product Hunt Daily', kind: '抓取', enabled: true, status: 'ok', lastCount: 58, weekFetched: 410, weekCards: 2, note: '' },
-        { id: 'src-aihot', name: 'AIHOT 公开聚合', kind: '公开接口（非商用）', enabled: true, status: 'ok', lastCount: 60, weekFetched: 330, weekCards: 2, note: '对外商用前需书面授权或自建' },
-        { id: 'src-rss-indie', name: 'IndieHackers 精华 RSS', kind: 'RSS', enabled: true, status: 'error', lastCount: 0, weekFetched: 0, weekCards: 0, note: '上游 403 限流（不影响其余来源正常筛选）' },
-        { id: 'src-x', name: '特定 X 创作者账号盯防', kind: 'X 账号', enabled: false, status: 'disabled', lastCount: 0, weekFetched: 0, weekCards: 0, note: 'X 账号实时盯防需接付费数据源，现阶段已标注' },
+        { id: 'src-aihot', name: 'AIHOT 公开聚合', kind: 'aihot', enabled: true, status: 'ok', weekFetched: 1484, weekUsed: 96, weekCards: 11, watch: 6, spark: [180, 214, 205, 230, 198, 226, 231], note: 'X、公众号、博客等数百个 AI 信源的聚合，自带评分' },
+        { id: 'src-hn', name: 'Hacker News (Front + Show HN)', kind: 'hn', enabled: true, status: 'ok', weekFetched: 640, weekUsed: 31, weekCards: 4, watch: 6, spark: [88, 92, 90, 101, 85, 92, 92], note: 'Show HN 新作品与当天高分讨论' },
+        { id: 'src-gh', name: 'GitHub Trending (AI / Tools)', kind: 'github', enabled: true, status: 'ok', weekFetched: 510, weekUsed: 18, weekCards: 3, watch: 5, spark: [70, 74, 69, 80, 72, 71, 74], note: '一周内新建、涨星最快的项目' },
+        { id: 'src-ph', name: 'Product Hunt Daily', kind: 'producthunt', enabled: false, status: 'ok', weekFetched: 280, weekUsed: 6, weekCards: 0, watch: 3, spark: [40, 38, 12, 52, 41, 47, 50], note: '当天上线的新产品' },
+        { id: 'src-x-karpathy', name: '@karpathy', kind: 'x-account', origin: 'admin', enabled: true, status: 'ok', weekFetched: 9, weekUsed: 3, weekCards: 1, watch: 6, spark: [2, 1, 0, 3, 1, 2, 0], note: 'Andrej Karpathy', funnel: { got: 19, rt: 9, reply: 1, old: 9, keep: 0, via: 'fxtwitter' } },
+        { id: 'src-x-simonw', name: '@simonw', kind: 'x-account', origin: 'request', enabled: true, status: 'ok', weekFetched: 31, weekUsed: 7, weekCards: 2, watch: 4, spark: [4, 6, 5, 3, 4, 5, 4], note: 'Simon Willison · LLM 小工具实测', funnel: { got: 20, rt: 6, reply: 9, old: 1, keep: 4, via: 'fxtwitter' } },
+        { id: 'src-wx-jqzx', name: '机器之心', kind: 'wechat-mp', origin: 'catalog', enabled: true, status: 'ok', weekFetched: 42, weekUsed: 9, weekCards: 1, watch: 5, spark: [6, 7, 5, 6, 6, 7, 5], note: 'Wechat2RSS 目录' },
+        { id: 'src-wx-lzw', name: '量子位', kind: 'wechat-mp', origin: 'catalog', enabled: true, status: 'ok', weekFetched: 56, weekUsed: 8, weekCards: 0, watch: 5, spark: [8, 9, 7, 8, 8, 9, 7], note: 'Wechat2RSS 目录' },
+        { id: 'src-rss-simon', name: "Simon Willison's Weblog", kind: 'rss', origin: 'admin', enabled: true, status: 'ok', weekFetched: 23, weekUsed: 5, weekCards: 1, watch: 4, spark: [3, 4, 3, 2, 4, 4, 3], note: 'simonwillison.net/atom/everything' },
+        { id: 'src-rss-indie', name: 'IndieHackers 精华 RSS', kind: 'rss', private: true, enabled: true, status: 'error', weekFetched: 0, weekUsed: 0, weekCards: 0, spark: [0, 0, 0, 0, 0, 0, 0], note: '上游 403 限流（不影响其余来源正常筛选）' },
+        { id: 'src-kw-small', name: '小模型 评测', kind: 'keyword', origin: 'admin', enabled: true, status: 'ok', weekFetched: 17, weekUsed: 2, weekCards: 0, watch: 2, spark: [2, 3, 2, 3, 2, 3, 2], note: '在 AIHOT 和 Hacker News 里搜' },
       ],
       drops: [
         { id: 'dr-1', text: '租房自带的杂牌智能家居怎么一句话接进统一面板？ https://news.ycombinator.com/', when: '前天 22:14', status: '已入《用一晚做个『一句话控两台设备』录屏 Demo》依据' },
@@ -1428,33 +1434,6 @@ function createSeedState() {
         { day: '11-26 08:00', status: 'skipped', detail: '未推送：昨日 310 条无够格事项且无到期/叫醒（已免打扰）' },
         { day: '11-25 08:00', status: 'pushed', detail: '已推微信（Server酱）：265 条 → 2 张新卡' },
       ],
-      connections: [
-        {
-          id: 'conn-claude-cli',
-          name: '本机 Claude Code 订阅',
-          type: 'subscription',
-          provider: 'claude-cli',
-          translateModel: 'claude-sonnet-4-5',
-          siftModel: 'claude-haiku-4-5',
-          refineModel: 'claude-sonnet-4-5',
-          learnModel: 'claude-haiku-4-5',
-          active: true,
-          lastTested: '尚未实测真实额度（本地 mock 通过）',
-        },
-        {
-          id: 'conn-openai-byok',
-          name: 'OpenAI 兼容自有密钥备用通道',
-          type: 'byok',
-          provider: 'openai',
-          baseUrl: 'https://api.openai.com/v1',
-          translateModel: 'gpt-5-mini',
-          siftModel: '',
-          refineModel: '',
-          learnModel: '',
-          active: false,
-          lastTested: '尚未测试',
-        },
-      ],
     },
   };
 }
@@ -1499,9 +1478,17 @@ function sourcesOf(seedSources) {
     name: s.name,
     desc: s.note || '',
     on: s.enabled !== false,
-    builtin: i < 3,
+    builtin: !s.private,
+    public: !s.private,
+    origin: s.private ? 'private' : s.origin || 'system',
+    removable: s.private || Boolean(s.origin),
+    watch: s.private ? 1 : s.watch || 1,
+    spark: s.spark || null,
+    funnel: s.funnel ? { ...s.funnel, at: new Date(Date.now() - 3 * 3600 * 1000).toISOString() } : null,
     runnable: true,
     scanned: s.weekFetched || 0,
+    used: s.weekUsed || 0,
+    cards: s.weekCards || 0,
     picked: s.weekCards || 0,
     ratio: s.weekFetched ? +((s.weekCards || 0) / s.weekFetched * 100).toFixed(1) : null,
     // 演示用的相对时间：正常的源几小时内更新过，出错的源已连续失败几次
@@ -1575,62 +1562,63 @@ function followOf(f, drops = []) {
 
 const DEMO_USER = { id: 'demo-owner', username: 'demo', displayName: '演示用户', role: 'owner' };
 
-/** 每次调用都返回一份新的、可随意修改的演示数据。 */
-/** 模型目录快照的演示版：形状同 GET /api/model-config 的 providers[]（models + modelInfo）。 */
-const info = (name, contextWindow, inputCostPerM, outputCostPerM, structuredOutput = true, releaseDate = '2026-10-01') => ({
-  name, contextWindow, inputCostPerM, outputCostPerM, structuredOutput, toolCall: true, releaseDate,
-});
-const provider = (id, name, mark, baseUrl, modelInfo) => ({
-  id, name, mark, protocol: id === 'anthropic' ? 'anthropic' : 'openai', baseUrl, models: Object.keys(modelInfo).slice(0, 4), modelInfo,
-});
-export const DEMO_PROVIDERS = [
-  provider('openai', 'OpenAI', 'O', 'https://api.openai.com/v1', {
-    'gpt-6.2-astra': info('GPT-6.2 Astra', 1_050_000, 10, 50, true, '2026-11-24'),
-    'gpt-6.2-sol': info('GPT-6.2 Sol', 400_000, 2.5, 10, true, '2026-11-24'),
-    'gpt-6.1-terra': info('GPT-6.1 Terra', 400_000, 0.4, 1.6, true, '2026-09-02'),
-    'gpt-6.1-mini': info('GPT-6.1 Mini', 128_000, 0.15, 0.6, true, '2026-09-02'),
-  }),
-  provider('anthropic', 'Anthropic', 'A', 'https://api.anthropic.com', {
-    'claude-sonnet-5-5': info('Claude Sonnet 5.5', 1_000_000, 3, 15, true, '2026-11-09'),
-    'claude-opus-5-5': info('Claude Opus 5.5', 1_000_000, 15, 75, true, '2026-11-09'),
-    'claude-haiku-5-5': info('Claude Haiku 5.5', 200_000, 0.8, 4, true, '2026-11-09'),
-  }),
-  provider('deepseek', 'DeepSeek', 'D', 'https://api.deepseek.com/v1', {
-    'deepseek-v4-pro': info('DeepSeek V4 Pro', 1_048_576, 0.55, 2.2, true, '2026-10-17'),
-    'deepseek-v4-flash': info('DeepSeek V4 Flash', 1_048_576, 0.15, 0.6, true, '2026-10-17'),
-    'deepseek-flash': info('DeepSeek Flash', 128_000, 0.07, 0.28, false, '2026-06-01'),
-  }),
-  provider('qwen', '通义千问', '千', 'https://dashscope.aliyuncs.com/compatible-mode/v1', {
-    'qwen4-max': info('Qwen4 Max', 1_000_000, 1.2, 6, true, '2026-11-20'),
-    'qwen4-35b-a3b': info('Qwen4 35B-A3B', 1_000_000, 0.06, 0.36, true, '2026-12-04'),
-  }),
-  provider('moonshot', 'Kimi', 'K', 'https://api.moonshot.cn/v1', {
-    'kimi-k3.1-pro': info('Kimi K3.1 Pro', 1_048_576, 1.94, 10.17, true, '2026-10-23'),
-    'kimi-k3': info('Kimi K3', 262_144, 0.6, 2.5, true, '2026-07-11'),
-  }),
-  provider('zhipu', '智谱', '智', 'https://open.bigmodel.cn/api/paas/v4', {
-    'glm-5.4': info('GLM-5.4', 1_000_000, 1.2, 4.18, true, '2026-11-23'),
-    'glm-5.3-flash': info('GLM-5.3 Flash', 200_000, 0, 0, true, '2026-08-30'),
-  }),
-  provider('openrouter', 'OpenRouter', 'R', 'https://openrouter.ai/api/v1', {
-    'anthropic/claude-sonnet-5.5': info('Claude Sonnet 5.5', 1_000_000, 3, 15, true, '2026-11-09'),
-    'openai/gpt-6.2-sol': info('GPT-6.2 Sol', 400_000, 2.5, 10, true, '2026-11-24'),
-    'deepseek/deepseek-v4-flash': info('DeepSeek V4 Flash', 1_048_576, 0.15, 0.6, true, '2026-10-17'),
-    'google/gemini-4-neon': info('Gemini 4 Neon', 2_000_000, 1.25, 10, true, '2026-11-30'),
-    'qwen/qwen4-35b-a3b': info('Qwen4 35B-A3B', 1_048_576, 0.06, 0.36, true, '2026-12-04'),
-    'z-ai/glm-5.4': info('GLM-5.4', 1_000_000, 1.2, 4.18, true, '2026-11-23'),
-    'moonshotai/kimi-k3.1-pro': info('Kimi K3.1 Pro', 1_048_576, 1.94, 10.17, true, '2026-10-23'),
-    'meta-llama/llama-5-70b': info('Llama 5 70B', 256_000, 0.3, 0.4, false, '2026-08-15'),
-  }),
-  { id: 'custom', name: '自定义接口', mark: '＋', protocol: 'openai', baseUrl: '', models: [], modelInfo: {} },
+/** 演示用的服务商资料和模型单价节选自后端目录快照。 */
+const DEMO_PROVIDERS = [
+  {"id":"openai","name":"OpenAI","mark":"O","baseUrl":"https://api.openai.com/v1","keyUrl":"https://platform.openai.com/api-keys","keyPrefix":"sk-proj-","blurb":"通用推理与写作","recommended":false,"picks":{"write":"gpt-6.2-sol","cheap":"gpt-6-luna"}},
+  {"id":"anthropic","name":"Anthropic","mark":"A","baseUrl":"https://api.anthropic.com","keyUrl":"https://console.anthropic.com/settings/keys","keyPrefix":"sk-ant-","blurb":"擅长长文与写作","recommended":false,"picks":{"write":"claude-sonnet-5-5","cheap":"claude-haiku-5-5"}},
+  {"id":"deepseek","name":"DeepSeek","mark":"D","baseUrl":"https://api.deepseek.com/v1","keyUrl":"https://platform.deepseek.com/api_keys","keyPrefix":"sk-","blurb":"国内直连 · 价格低","recommended":false,"picks":{"write":"deepseek-v4-pro","cheap":"deepseek-flash"}},
+  {"id":"qwen","name":"通义千问","mark":"千","baseUrl":"https://dashscope.aliyuncs.com/compatible-mode/v1","keyUrl":"https://bailian.console.aliyun.com/","keyPrefix":"sk-","blurb":"阿里云百炼 · 国内直连","recommended":false,"picks":{"write":"qwen4-max","cheap":"qwen4-35b-a3b"}},
+  {"id":"moonshot","name":"Kimi","mark":"K","baseUrl":"https://api.moonshot.cn/v1","keyUrl":"https://platform.moonshot.cn/console/api-keys","keyPrefix":"sk-","blurb":"长上下文 · 国内直连","recommended":false,"picks":{"write":"kimi-k3.1-pro","cheap":"kimi-k3"}},
+  {"id":"zhipu","name":"智谱","mark":"智","baseUrl":"https://open.bigmodel.cn/api/paas/v4","keyUrl":"https://open.bigmodel.cn/usercenter/apikeys","keyPrefix":"id.secret","blurb":"国内直连 · 有免费模型","recommended":false,"picks":{"write":"glm-5.4","cheap":"glm-5.3-flash"}},
+  {"id":"openrouter","name":"OpenRouter","mark":"R","baseUrl":"https://openrouter.ai/api/v1","keyUrl":"https://openrouter.ai/keys","keyPrefix":"sk-or-","blurb":"一个 Key 用几百个模型","recommended":true,"picks":{"write":"openai/gpt-6.2-sol","cheap":"qwen/qwen4-35b-a3b"}},
+  {"id":"custom","name":"自定义接口","mark":"＋","baseUrl":"","keyUrl":"","keyPrefix":"","blurb":"OpenAI 兼容接口","recommended":false,"picks":{"write":"","cheap":""}}
 ];
+export const DEMO_MODELS = {
+  openai: [
+    {"id":"gpt-6.2-sol","name":"GPT-6.2 Sol","contextWindow":1050000,"inputCostPerM":2,"outputCostPerM":10,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-11-17","inCatalog":true},
+    {"id":"gpt-6-luna","name":"GPT-6 Luna","contextWindow":1050000,"inputCostPerM":0.1,"outputCostPerM":0.5,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-09-22","inCatalog":true},
+    {"id":"gpt-6.2-astra","name":"GPT-6.2 Astra","contextWindow":1050000,"inputCostPerM":8,"outputCostPerM":40,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-11-17","inCatalog":true}
+  ],
+  anthropic: [
+    {"id":"claude-sonnet-5-5","name":"Claude Sonnet 5.5","contextWindow":1000000,"inputCostPerM":2,"outputCostPerM":10,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-09-28","inCatalog":true},
+    {"id":"claude-haiku-5-5","name":"Claude Haiku 5.5","contextWindow":1000000,"inputCostPerM":0.1,"outputCostPerM":0.5,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-10-07","inCatalog":true},
+    {"id":"claude-fable-5-2","name":"Claude Fable 5.2","contextWindow":1000000,"inputCostPerM":8,"outputCostPerM":40,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-11-09","inCatalog":true}
+  ],
+  deepseek: [
+    {"id":"deepseek-v4-pro","name":"DeepSeek V4 Pro","contextWindow":1048576,"inputCostPerM":0.66,"outputCostPerM":1.98,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-08-13","inCatalog":true},
+    {"id":"deepseek-flash","name":"DeepSeek V4.1 Flash 1017","contextWindow":1048576,"inputCostPerM":0.15,"outputCostPerM":0.6,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-10-17","inCatalog":true},
+    {"id":"deepseek-v4-flash","name":"DeepSeek V4 Flash","contextWindow":1048576,"inputCostPerM":0.15,"outputCostPerM":0.6,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-10-17","inCatalog":true}
+  ],
+  qwen: [
+    {"id":"qwen4-max","name":"Qwen4 Max","contextWindow":1000000,"inputCostPerM":1.497163,"outputCostPerM":4.491489,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-11-16","inCatalog":true},
+    {"id":"qwen4-35b-a3b","name":"Qwen4 35B-A3B","contextWindow":1000000,"inputCostPerM":0.059939,"outputCostPerM":0.359633,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-12-04","inCatalog":true}
+  ],
+  moonshot: [
+    {"id":"kimi-k3.1-pro","name":"Kimi K3.1 Pro","contextWindow":1048576,"inputCostPerM":1.9437,"outputCostPerM":10.1671,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-10-23","inCatalog":true},
+    {"id":"kimi-k3","name":"Kimi K3","contextWindow":1048576,"inputCostPerM":2.9879,"outputCostPerM":14.9395,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-07-16","inCatalog":true},
+    {"id":"kimi-k3.1-pro-highspeed","name":"Kimi K3.1 Pro Highspeed","contextWindow":1048576,"inputCostPerM":3.8874,"outputCostPerM":20.3342,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-10-23","inCatalog":true}
+  ],
+  zhipu: [
+    {"id":"glm-5.4","name":"GLM-5.4","contextWindow":1000000,"inputCostPerM":1.19516,"outputCostPerM":4.18306,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-11-23","inCatalog":true},
+    {"id":"glm-5.3-flash","name":"GLM-5.3-Flash","contextWindow":1000000,"inputCostPerM":0.11952,"outputCostPerM":0.41831,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-08-26","inCatalog":true},
+    {"id":"glm-5.3-flashx","name":"GLM-5.3-FlashX","contextWindow":1000000,"inputCostPerM":0.29879,"outputCostPerM":1.04577,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-09-18","inCatalog":true}
+  ],
+  openrouter: [
+    {"id":"openai/gpt-6.2-sol","name":"GPT-6.2 Sol","contextWindow":1050000,"inputCostPerM":2,"outputCostPerM":10,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-11-17","inCatalog":true},
+    {"id":"qwen/qwen4-35b-a3b","name":"Qwen4 35B-A3B","contextWindow":1048576,"inputCostPerM":0.06,"outputCostPerM":0.36,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-12-04","inCatalog":true},
+    {"id":"z-ai/glm-5.4","name":"GLM-5.4","contextWindow":1048576,"inputCostPerM":1.4,"outputCostPerM":4.4,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-11-23","inCatalog":true}
+  ],
+  custom: [
+
+  ]
+};
 
 export function createDemoFixtures() {
   const seed = createSeedState();
   const day = seed.today.day;
   const sources = sourcesOf(seed.signals.sources);
   const funnel = { today: funnelOf(seed.signals.funnel.today, day), week: funnelOf(seed.signals.funnel.week, day) };
-  const { activeTab, defaultLaunchTarget, connections, ...settings } = seed.settings;
+  const { activeTab, defaultLaunchTarget, ...settings } = seed.settings;
   settings.pushLogs = settings.pushLogs.map((l) => ({ ...l, ok: l.status !== 'failed', channel: 'serverchan' }));
 
   const state = {
@@ -1649,6 +1637,11 @@ export function createDemoFixtures() {
     follow: followOf(seed.follow, seed.signals.drops),
     sources,
     signals: { funnel, shifts: funnel.today.formed, emerging: funnel.today.emerging, sources, drops: seed.signals.drops.map(({ id, text, status }) => ({ id, text, status })) },
+    // 信源 v3：「丢给小念」弹窗底部的「最近丢的」。站长贴的链接读到全文后标题、字数随投递存下。
+    drops: [
+      { id: 'dr-0', text: 'https://mp.weixin.qq.com/s/agent-memory', title: 'Agent 记忆的三种做法，以及我们踩过的坑', quality: 'full', chars: 5956, dest: 'daily', status: 'new', at: new Date(Date.now() - 40 * 60000).toISOString() },
+      ...seed.signals.drops.map(({ id, text, status }, i) => ({ id, text, status, title: null, quality: null, chars: null, dest: 'daily', at: new Date(Date.now() - (2 - i) * 86400000).toISOString() })),
+    ],
     me: {
       ...seed.me,
       dimensions: seed.me.dimensions.map((d) => ({ ...d, timeline: d.timeline.map(({ dateGroup, ...e }) => ({ ...e, dateLabel: dateGroup })) })),
@@ -1664,20 +1657,24 @@ export function createDemoFixtures() {
   ];
   const cards = seed.signals.cardHistory.map(({ decision, ...c }) => ({ ...c, decision: decision ? { v: decision, reason: '', at: `${c.day}T09:00:00+08:00` } : null }));
 
+  const connections = ['deepseek', 'anthropic'].map(id => {
+    const p = DEMO_PROVIDERS.find(p => p.id === id);
+    const at = day + 'T07:10:00+08:00';
+    const models = structuredClone(DEMO_MODELS[id]);
+    return { id: 'conn-' + id, name: p.name, providerId: id, baseUrl: p.baseUrl, enabled: true,
+      keyHint: id === 'anthropic' ? 'sk-ant-••••a3f9' : 'sk-••••d7e2', models, updatedAt: at,
+      check: { at, ok: true, code: '', message: '', ms: 312, count: models.length } };
+  });
+  const cheap = { connectionId: 'conn-deepseek', model: 'deepseek-flash' };
+  const write = { connectionId: 'conn-anthropic', model: 'claude-sonnet-5-5' };
   const modelConfig = {
-    version: 2,
-    activeConnectionId: 'conn-deepseek',
-    catalogSyncedAt: '2026-12-01T00:00:00.000Z',
-    providers: DEMO_PROVIDERS,
-    subscriptionAdapters: [
-      { id: 'codex-cli', providerId: 'openai', name: 'ChatGPT / Codex', command: 'codex', login: 'codex login', description: '使用你配对的电脑上已登录的 Codex。请先以 ChatGPT 账户登录；适用模型与额度由你的方案决定。' },
-      { id: 'claude-cli', providerId: 'anthropic', name: 'Claude', command: 'claude', login: 'claude auth login', description: '使用你配对的电脑上已登录的 Claude Code。请确认使用订阅账户，而非 API 计费。' },
-    ],
-    connections: [
-      { id: 'conn-deepseek', name: 'DeepSeek 连接', mode: 'byok', providerId: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', deviceId: '', translateModel: 'deepseek-v4-pro', siftModel: 'deepseek-v4-flash', refineModel: '', learnModel: '', hasKey: true, test: { ok: true, at: `${day}T07:10:00+08:00` } },
-      { id: 'conn-claude-sub', name: '本机 Claude 订阅', mode: 'subscription', providerId: 'anthropic', baseUrl: '', deviceId: 'dev-macbook', translateModel: '', siftModel: '', refineModel: '', learnModel: '', hasKey: false, test: null },
-    ],
+    version: 3, catalogSyncedAt: '2026-12-07T13:29:33.614Z', providers: structuredClone(DEMO_PROVIDERS), connections,
+    routing: { default: cheap, write, sift: null, refine: null, learn: write },
+    effective: { write, sift: cheap, refine: cheap, learn: write }, live: true,
   };
+  const days = [24, 28, 31, 27, 35, 32, 37].map((calls, i) => ({
+    day: new Date(Date.parse(day) - (6 - i) * 864e5).toISOString().slice(0, 10), calls, cost: calls * 0.002,
+  }));
 
   const f = seed.follow;
   const snapshots = {};
@@ -1692,10 +1689,7 @@ export function createDemoFixtures() {
     snapshots,
     signals: { shifts, emerging, items, cards },
     modelConfig,
-    devices: [
-      { id: 'dev-macbook', name: '我的 MacBook', createdAt: new Date(now - 6 * 864e5).toISOString(), online: true },
-      { id: 'dev-studio', name: '书房台式机', createdAt: new Date(now - 20 * 864e5).toISOString(), online: false },
-    ],
+    modelUsage: { days, calls: days.reduce((sum, d) => sum + d.calls, 0), cost: days.reduce((sum, d) => sum + d.cost, 0), partial: false },
     sessions: [
       { id: 'sess-current', current: true, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Chrome/140.0 Safari/537.36', ip: '127.0.0.1', createdAt: new Date(now - 3 * 3600e3).toISOString(), lastSeenAt: new Date(now - 60e3).toISOString() },
       { id: 'sess-phone', current: false, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 Version/19.0 Mobile Safari/604.1', ip: '192.168.1.23', createdAt: new Date(now - 2 * 864e5).toISOString(), lastSeenAt: new Date(now - 5 * 3600e3).toISOString() },

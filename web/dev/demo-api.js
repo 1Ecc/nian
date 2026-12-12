@@ -3,20 +3,17 @@
 //   &onboarding=1      没建档，走三步首次建档
 //   &onboarding=hours  只差投入时间，走补全页
 //   &auth=1            未登录，显示登录屏（任意账号密码都能登录；&auth=register 打开注册）
-//   #/devices?code=WDJB-MJHT  电脑授权确认（BBBB-BBBB 无效码，ZZZZ-ZZZZ 试错过多）
 // 获取模型列表时 Key 含 bad / money / down 分别演示 Key 不对、余额不足、连不上。
 // 主要读写接口都有最小的内存实现；没实现的写操作提示「演示模式不会提交」。
 import { ApiError, setTransport } from '../core/api.js';
 import { COPY } from '../copy.js';
 import { buildPromptMarkdown, slugifyFilename } from '../share-card.js';
-import { createDemoFixtures } from './fixtures.js';
+import { createDemoFixtures, DEMO_MODELS } from './fixtures.js';
 
 const clone = (v) => structuredClone(v);
-const DEMO_MODEL_FAILURES = [
-  ['bad', 'invalid_key', 'Key 无效，请检查是否复制完整、是否属于这家服务商'],
-  ['money', 'insufficient_balance', '余额不足，请到服务商控制台充值后再试'],
-  ['down', 'network', '网络不通，连不上这个地址'],
-];
+const demoFailure = (code, title, tip) => ({ ok: false, code, title, tip });
+const invalidKey = demoFailure('invalid_key', 'Key 不对', '检查是否复制完整、是不是这家服务商的 Key');
+const badEndpoint = demoFailure('bad_endpoint', '接口地址不对，或服务暂时不可用', '核对接口地址');
 
 /** 按地址参数调整演示数据的起始状态。 */
 export function demoOptions(search = globalThis.location?.search || '') {
@@ -53,7 +50,53 @@ export function createDemoBackend(options = demoOptions()) {
     lastSuccessAt: null, lastErrorAt: null, consecutiveFailures: 0, error: null, websiteUrl: '', ...over,
   });
   const refreshSources = () => { db.state.signals.sources = db.state.sources; };
+  // 信源 v3：演示账号是站长，看得到审核；X 桥正常。
+  db.state.sourcesView ??= {
+    canManage: true, bridges: { x: { via: 'fxtwitter', ok: true, since: null, error: '' } },
+    requests: { pending: 3, mine: [], review: [
+      { id: 'demo-req-1', who: '小李', at: new Date(Date.now() - 2 * 3600000).toISOString(), raw: 'https://x.com/swyx', why: '常写 AI 工程实践，和做东西最相关', kind: 'x-account', name: '@swyx', status: 'pending', inPool: false,
+        preview: { lines: [{ tone: 'ok', text: 'fxtwitter 试抓：20 条，前一天和当天的原帖 5 条' }, { tone: 'muted', text: '去掉转发 7、回复 6、更早的 2' }, { tone: 'muted', text: '最新一条：「AI Engineer 的新定义……」（3 小时前）' }] } },
+      { id: 'demo-req-2', who: '阿青', at: new Date(Date.now() - 5 * 3600000).toISOString(), raw: '@karpathy', why: '', kind: 'x-account', name: '@karpathy', status: 'pending', inPool: true,
+        preview: { lines: [{ tone: 'ok', text: '已在公共池，6 个人开着' }] } },
+      { id: 'demo-req-3', who: '小李', at: new Date(Date.now() - 26 * 3600000).toISOString(), raw: '数字生命卡兹克', why: '国内讲 AI 工具最勤快的号', kind: 'wechat-mp', name: '数字生命卡兹克', status: 'pending', inPool: false,
+        preview: { lines: [{ tone: 'bad', text: '不在 Wechat2RSS 目录里，暂时订不了' }, { tone: 'muted', text: '单篇文章仍然可以「丢给小念」读全文' }] } },
+      { id: 'demo-req-0', who: '阿青', at: new Date(Date.now() - 3 * 86400000).toISOString(), raw: '@simonw', why: '常发 LLM 小工具的实测', kind: 'x-account', name: '@simonw', status: 'approved', inPool: true, preview: { lines: [] } },
+    ] },
+    catalog: { total: 14, enabled: 2, syncedAt: stamp() },
+    // 今早这一轮：抓到 → 去重后 → 筛进变化 → 卡
+    round: { day: db.state.day, at: db.state.run?.finishedAt || stamp(), fetched: 1872, deduped: 1204, shifts: 86, cards: 4 },
+  };
+  const demoCatalog = [['机器之心', 'AI', true], ['量子位', 'AI', true], ['新智元', 'AI', true], ['极客公园', '科技', true], ['PaperWeekly', 'AI', true], ['AI科技评论', 'AI', true],
+    ['甲子光年', '科技', true], ['InfoQ', '开发', true], ['阿里云开发者', '开发', false], ['美团技术团队', '开发', false], ['思想花火', '安全', false], ['吾爱破解论坛', '安全', false], ['FreeBuf', '安全', false], ['安全客', '安全', false]];
+  const catalogList = () => {
+    const on = new Set(db.state.sources.filter((x) => x.kind === 'wechat-mp').map((x) => x.name));
+    return { syncedAt: stamp(), total: demoCatalog.length, enabled: on.size, items: demoCatalog.map(([name, category, related]) => ({ name, category, related, enabled: on.has(name), sourceId: null })) };
+  };
   const findSource = (id) => db.state.sources.find((s) => s.id === id);
+  // 演示「丢给小念」读链接：知乎等登录墙读不到、X 单帖、B 站只有简介，其余按公众号全文。
+  const demoRead = (url) => {
+    const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
+    if (/zhihu|xiaohongshu|douyin|weibo/.test(host)) {
+      return { url, title: '知乎：如何评价最近的小模型评测？', quality: 'wall', chars: 0, images: 0, reader: '通用正文', site: '知乎', text: '',
+        why: '知乎要登录才能看正文，服务器读不到。', fix: '把正文粘到下面，照样会进明早的筛选。',
+        steps: [{ tone: 'ok', text: '认出：知乎问答' }, { tone: 'bad', text: '要登录才能看：返回登录页' }], sub: null };
+    }
+    if (/x\.com|twitter\.com/.test(host)) {
+      return { url, title: '@karpathy：关于 vibe coding 的一点补充', author: 'Andrej Karpathy', publishedAt: stamp(), quality: 'full', chars: 612, images: 1, reader: 'fxtwitter', site: 'X',
+        text: '演示：这是一条 X 长帖的全文。真实环境里经 fxtwitter 读取，引用和配图说明一起存下。'.repeat(4),
+        steps: [{ tone: 'ok', text: '认出：X 单帖' }, { tone: 'ok', text: 'fxtwitter：读到全文 612 字 · 1 张配图' }],
+        sub: { kind: 'x-account', name: '@karpathy', inPool: true, inCatalog: false, sourceId: 'src-x-karpathy' } };
+    }
+    if (/bilibili/.test(host)) {
+      return { url, title: '一个人做独立游戏的第 100 天', author: 'B 站 UP 主', publishedAt: stamp(), quality: 'partial', chars: 320, images: 0, reader: 'B 站公开接口', site: 'B 站',
+        text: '演示：B 站视频只能拿到标题、简介和标签。', why: '视频只读到了标题、简介和标签。', fix: '字幕版下一期支持；想让小念看得更准，可以把要点写进左边。',
+        steps: [{ tone: 'ok', text: '认出：B 站视频' }, { tone: 'bad', text: '只拿到简介和标签，没有字幕' }], sub: null };
+    }
+    return { url, title: 'Agent 记忆的三种做法，以及我们踩过的坑', author: '公众号：机器之心', publishedAt: stamp(), quality: 'full', chars: 5956, images: 13,
+      reader: '公众号正文', site: '微信公众号', text: '演示：真实环境里，站长贴的链接会当场读全文，并把读取过程、读到多少字一起摆在这里。\n'.repeat(10),
+      steps: [{ tone: 'ok', text: '认出：公众号文章' }, { tone: 'ok', text: '公众号正文读取器：读到全文 5,956 字 · 13 张配图' }],
+      sub: { kind: 'wechat-mp', name: '机器之心', inPool: true, inCatalog: true, sourceId: 'src-wx-jqzx' } };
+  };
   const config = () => clone(db.modelConfig);
   const listOf = (q, all) => all.filter((x) => !q.kind || x.kind === q.kind);
 
@@ -221,7 +264,14 @@ export function createDemoBackend(options = demoOptions()) {
         return state();
       }],
       ['POST', /^\/api\/drops$/, (_m, b) => {
-        follow().drops.unshift({ id: `dr-${Date.now()}`, text: String(b.text || ''), status: 'new', createdAt: '刚刚' });
+        const text = String(b.text || '');
+        const id = `dr-${Date.now()}`;
+        const wish = b.dest === 'wish';
+        if (wish) follow().waits.unshift({ id: `wait-${Date.now()}`, origin: 'wish', title: text.slice(0, 60), waitFor: '等待匹配到更低成本的成熟配方', sinceDays: 0, lastChecked: '', readyItems: [], missingItems: [], cardId: '', status: 'waiting', hit: false });
+        else follow().drops.unshift({ id, text, status: 'new', createdAt: '刚刚' });
+        const url = text.match(/https?:\/\/\S+/)?.[0];
+        const read = url ? demoRead(url) : null;
+        db.state.drops = [{ id, text, status: wish ? '已放进「在等」。' : 'new', dest: wish ? 'wish' : 'daily', at: stamp(), title: read?.title || null, quality: read ? read.quality : null, chars: read?.chars ?? null }, ...(db.state.drops || [])].slice(0, 20);
         return state();
       }],
     ];
@@ -345,36 +395,62 @@ export function createDemoBackend(options = demoOptions()) {
     return { user: db.user };
   };
 
-  /* 获取模型列表：Key 里带 bad / money / down 演示三种失败，其余返回目录 + 两个目录外的模型。 */
-  function listModels(b) {
-    const conn = b.connectionId ? db.modelConfig.connections.find((c) => c.id === b.connectionId) : null;
-    if (b.connectionId && !conn) throw new ApiError('找不到这条连接', { status: 404 });
-    if (conn?.mode === 'subscription') return { ok: true, subscription: true, models: [] };
-    const providerId = conn?.providerId || b.providerId;
-    const key = String(b.apiKey || '');
-    if (!conn && !key && providerId === 'anthropic') throw new ApiError('请先填写 API 密钥', { status: 400 });
-    for (const [word, code, error] of DEMO_MODEL_FAILURES) if (key.includes(word)) return { ok: false, code, error };
-    const p = db.modelConfig.providers.find((x) => x.id === providerId);
-    const known = Object.entries(p?.modelInfo || {}).map(([id, meta]) => ({ id, inCatalog: true, ...meta }));
-    const extra = [`${providerId}-experimental`, `${providerId}-legacy-chat`].map((id) => ({ id, name: id, inCatalog: false }));
-    return { ok: true, subscription: false, providerId, count: known.length + 2, models: [...known, ...extra], catalogSyncedAt: db.modelConfig.catalogSyncedAt };
+  const model = db.modelConfig;
+  function findConnection(id) {
+    const c = model.connections.find(c => c.id === id);
+    if (!c) throw new ApiError('找不到这条连接', { status: 404 });
+    return c;
   }
-
-  /* 电脑授权：BBBB-BBBB 演示无效码，ZZZZ-ZZZZ 演示试错过多；处理过的码再用即失效。 */
-  const usedCodes = new Set();
-  function reviewDevice(action, input) {
-    const code = String(input || '').toUpperCase().replace(/[^A-Z]/g, '');
-    if (code === 'ZZZZZZZZ') throw new ApiError('操作过于频繁，请 15 分钟后再试', { status: 429 });
-    if (code.length !== 8 || code === 'BBBBBBBB' || usedCodes.has(code)) throw new ApiError('授权码无效或已过期', { status: 404 });
-    const userCode = `${code.slice(0, 4)}-${code.slice(4)}`;
-    const createdAt = new Date(Date.now() - 40e3);
-    if (action === 'lookup') {
-      return { request: { userCode, name: 'ecc-mbp-2026', ip: '203.0.113.24', createdAt: createdAt.toISOString(), expiresAt: new Date(createdAt.getTime() + 600e3).toISOString() } };
+  function changedModels() {
+    const usable = r => r && model.connections.some(c => c.id === r.connectionId && c.enabled && c.check?.ok !== false);
+    for (const work of Object.keys(model.effective)) {
+      const r = model.routing[work];
+      model.effective[work] = usable(r) ? r : usable(model.routing.default) ? model.routing.default : null;
     }
-    if (action === 'approve' && db.devices.length >= 10) throw new ApiError('最多授权 10 台电脑，请先移除闲置设备', { status: 409 });
-    usedCodes.add(code);
-    if (action === 'approve') db.devices.push({ id: `dev-${Date.now()}`, name: 'ecc-mbp-2026', createdAt: stamp(), online: true });
-    return { ok: true, status: action === 'approve' ? 'approved' : 'denied' };
+    const first = Object.values(model.effective).find(Boolean);
+    model.live = !!first;
+    db.state.llm = { provider: first ? findConnection(first.connectionId).providerId : 'none', live: model.live };
+    return { config: config(), state: state() };
+  }
+  function demoBase(value) {
+    try {
+      const u = new URL(value);
+      if (u.protocol === 'https:' && !u.username && !u.password && !u.search && !u.hash) return u.href.replace(/\/+$/, '');
+    } catch { /* 演示使用和正式接口相同的错误文案。 */ }
+    return '';
+  }
+  function checkModel(c) {
+    const at = stamp();
+    c.models = clone(DEMO_MODELS[c.providerId]);
+    if (!c.models.length) c.models = [{ id: 'demo-chat', name: 'demo-chat', inCatalog: false,
+      contextWindow: null, inputCostPerM: null, outputCostPerM: null, structuredOutput: null }];
+    c.updatedAt = at;
+    c.check = { at, ok: true, code: '', message: '', ms: 312, count: c.models.length };
+  }
+  function connectModel(b) {
+    const p = model.providers.find(p => p.id === b.providerId);
+    if (!p) return demoFailure('unknown', '没能连上', '检查 Key 和接口地址');
+    const key = String(b.apiKey || '').trim();
+    if (!key || key.includes('bad')) return invalidKey;
+    if (key.includes('money')) return demoFailure('insufficient_balance', '账户余额不足', '到服务商控制台充值后再检查一次');
+    if (key.includes('down')) return demoFailure('network', '连不上这个地址', '检查网络或换个地址');
+    const baseUrl = demoBase(b.baseUrl || p.baseUrl);
+    if (!baseUrl) return badEndpoint;
+    const prev = model.connections.find(c => c.providerId === p.id);
+    const c = prev || { id: crypto.randomUUID(), name: p.name, providerId: p.id };
+    const keyHint = key.length < 12 ? '••••' : (key.match(/^sk-(?:ant-|or-|proj-)?/)?.[0] || key.slice(0, 3)) + '••••' + key.slice(-4);
+    Object.assign(c, { baseUrl, keyHint, enabled: true });
+    checkModel(c);
+    if (!prev) model.connections.push(c);
+    if (!model.routing.default) {
+      model.routing.default = { connectionId: c.id, model: p.picks.cheap || c.models[0].id };
+      if (p.picks.write && p.picks.write !== p.picks.cheap) {
+        const write = { connectionId: c.id, model: p.picks.write };
+        model.routing.write ??= write;
+        model.routing.learn ??= write;
+      }
+    }
+    return { ok: true, connectionId: c.id, replaced: !!prev, ...changedModels() };
   }
 
   /* 通知地址：只认 schan / ntfy(s) / bark(s) / 企业微信，返回打码后的列表。 */
@@ -424,6 +500,42 @@ export function createDemoBackend(options = demoOptions()) {
     ['GET', /^\/api\/settings\/export$/, () => ({ exportedAt: stamp(), demo: true, state: state() })],
     ['POST', /^\/api\/push\/test$/, () => ({ results: [{ channel: 'serverchan', ok: true }] })],
 
+    ['POST', /^\/api\/sources\/preview$/, (_m, b) => {
+      const text = String(b.text || '').trim();
+      const kind = /^@|x\.com\//i.test(text) ? 'x-account' : /^https?:|^rsshub:/i.test(text) ? 'rss' : demoCatalog.some(([n]) => n === text) ? 'wechat-mp' : 'keyword';
+      const dup = db.state.sources.find((x) => x.name.toLowerCase() === text.toLowerCase());
+      if (dup) return { kind, name: dup.name, lines: [{ tone: 'ok', text: '已在公共池' }], dup: { id: dup.id, name: dup.name }, catalog: false, canSubmit: false };
+      const lines = [{ tone: 'ok', text: `认出：${{ 'x-account': 'X 账号', rss: '订阅地址', 'wechat-mp': '公众号', keyword: '关键词' }[kind]} · ${text}` },
+        kind === 'keyword' ? { tone: 'ok', text: '按关键词处理：在 AIHOT 和 Hacker News 里搜' } : { tone: 'ok', text: '试抓：近 7 天 6 篇（演示数据）' }];
+      return { kind, name: text, lines, dup: null, catalog: kind === 'wechat-mp', canSubmit: true };
+    }],
+    ['GET', /^\/api\/wechat-catalog$/, () => catalogList()],
+    ['POST', /^\/api\/admin\/wechat-catalog\/toggle$/, (_m, b) => {
+      const name = String(b.name || '');
+      const at = db.state.sources.findIndex((x) => x.kind === 'wechat-mp' && x.name === name);
+      const next = typeof b.enabled === 'boolean' ? b.enabled : at < 0;
+      if (at >= 0 && !next) db.state.sources.splice(at, 1);
+      else if (at < 0 && next) db.state.sources.push(demoSource({ id: `wx-${Date.now()}`, kind: 'wechat-mp', name, desc: 'Wechat2RSS 目录', public: true, origin: 'catalog', removable: true, watch: 1 }));
+      refreshSources();
+      const catalog = catalogList();
+      db.state.sourcesView.catalog = { total: catalog.total, enabled: catalog.enabled, syncedAt: catalog.syncedAt };
+      return { enabled: next, catalog, ...state() };
+    }],
+    ['POST', /^\/api\/admin\/source-requests\/([\w-]+)\/(approve|reject)$/, ([id, action], b) => {
+      const r = db.state.sourcesView.requests.review.find((x) => x.id === id);
+      if (r) {
+        r.status = action === 'approve' ? 'approved' : 'rejected';
+        r.reason = action === 'reject' ? String(b.reason || '') : null;
+        if (action === 'approve' && !r.inPool) db.state.sources.push(demoSource({ id: `req-${Date.now()}`, kind: r.kind, name: r.name, public: true, origin: 'request', removable: true, watch: 1, spark: [0, 0, 0, 0, 0, 0, 0] }));
+        r.inPool = action === 'approve' || r.inPool;
+      }
+      db.state.sourcesView.requests.pending = db.state.sourcesView.requests.review.filter((x) => x.status === 'pending').length;
+      refreshSources();
+      return state();
+    }],
+    ['POST', /^\/api\/admin\/bridges\/x\/test$/, () => ({ bridge: db.state.sourcesView.bridges.x, ...state() })],
+    ['POST', /^\/api\/drops\/read$/, (_m, b) => demoRead(String(b.url || ''))],
+    ['POST', /^\/api\/drops\/glance$/, () => ({ ok: true, gist: '演示：一句话讲清这篇在说什么、新在哪里。', rel: '和你正在做的事有关' })],
     ['POST', /^\/api\/sources$/, (_m, b) => {
       const text = String(b.text || '').trim();
       const route = /^rsshub:\/\//i.test(text) ? `/${text.slice(9)}` : /^\/(?!\/)/.test(text) ? text : '';
@@ -471,24 +583,40 @@ export function createDemoBackend(options = demoOptions()) {
     ['DELETE', /^\/api\/sources\/([\w-]+)$/, ([id]) => { db.state.sources = db.state.sources.filter((s) => s.id !== id); refreshSources(); return state(); }],
 
     ['GET', /^\/api\/model-config$/, config],
-    ['PUT', /^\/api\/model-config\/connections$/, (_m, b) => {
-      const { apiKey, ...conn } = b;
-      const id = conn.id || `conn-${Date.now()}`;
-      const prev = db.modelConfig.connections.find((c) => c.id === id);
-      const next = { ...prev, ...conn, id, hasKey: Boolean(apiKey || prev?.hasKey), test: prev?.test || null };
-      db.modelConfig.connections = prev ? db.modelConfig.connections.map((c) => (c.id === id ? next : c)) : [...db.modelConfig.connections, next];
-      return { ...config(), savedId: id, state: state() };
+    ['GET', /^\/api\/model-config\/usage$/, () => clone(db.modelUsage)],
+    ['POST', /^\/api\/model-config\/connect$/, (_m, b) => connectModel(b)],
+    ['POST', /^\/api\/model-config\/connections\/([\w-]+)\/check$/, ([id]) => {
+      checkModel(findConnection(id));
+      return { ok: true, config: changedModels().config };
     }],
-    ['PUT', /^\/api\/model-config\/active$/, (_m, b) => { db.modelConfig.activeConnectionId = b.id || null; db.state.llm.live = Boolean(b.id); return { ...config(), state: state() }; }],
-    ['DELETE', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id]) => { db.modelConfig.connections = db.modelConfig.connections.filter((c) => c.id !== id); return config(); }],
-    ['POST', /^\/api\/model-config\/test$/, (_m, b) => ({
-      ok: true, ms: 420,
-      checks: [{ purpose: '写卡', model: b.translateModel || '订阅默认模型', ok: true }],
-    })],
-    ['POST', /^\/api\/model-config\/models$/, (_m, b) => listModels(b)],
-    ['GET', /^\/api\/model-devices$/, () => ({ devices: db.devices })],
-    ['POST', /^\/api\/model-devices\/authorize\/(lookup|approve|deny)$/, ([action], b) => reviewDevice(action, b.userCode)],
-    ['DELETE', /^\/api\/model-devices\/([\w-]+)$/, ([id]) => { db.devices = db.devices.filter((d) => d.id !== id); return { ok: true }; }],
+    ['PATCH', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id], b) => {
+      const c = findConnection(id);
+      const base = 'baseUrl' in b ? demoBase(b.baseUrl) : c.baseUrl;
+      if (!base || ('enabled' in b && typeof b.enabled !== 'boolean') ||
+          ('name' in b && (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 60))) throw new ApiError('连接参数无效', { status: 400 });
+      if (base !== c.baseUrl) Object.assign(c, { baseUrl: base, check: null });
+      Object.assign(c, { enabled: b.enabled ?? c.enabled, name: b.name?.trim() || c.name, updatedAt: stamp() });
+      return changedModels();
+    }],
+    ['DELETE', /^\/api\/model-config\/connections\/([\w-]+)$/, ([id]) => {
+      findConnection(id);
+      model.connections = model.connections.filter(c => c.id !== id);
+      for (const [work, r] of Object.entries(model.routing)) if (r?.connectionId === id) model.routing[work] = null;
+      return changedModels();
+    }],
+    ['PUT', /^\/api\/model-config\/routing$/, (_m, b) => {
+      const routing = {};
+      for (const work of Object.keys(model.routing)) {
+        const r = b[work];
+        if (r !== null) {
+          if (typeof r?.model !== 'string' || !r.model.trim() || r.model.length > 160 || /[\r\n\0]/.test(r.model)) throw new ApiError('请填写模型名称', { status: 400 });
+          findConnection(r.connectionId);
+        }
+        routing[work] = r && { connectionId: r.connectionId, model: r.model.trim() };
+      }
+      model.routing = routing;
+      return changedModels();
+    }],
 
     ['GET', /^\/api\/public\/signals\/summary$/, () => ({
       brand: 'nian',

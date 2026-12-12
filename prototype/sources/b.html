@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>信源与丢给小念 · B 信源台</title>
+<link rel="stylesheet" href="../me-v3/shared.css">
+<link rel="stylesheet" href="../models/shell.css">
+<style>
+body { overflow: auto; background: var(--bg); }
+.btn { border-radius: 999px; }
+.page { max-width: 1180px; margin: 0 auto; padding: 30px 32px 80px; display: grid; gap: 26px; }
+
+/* 报头 */
+.mast { display: grid; gap: 10px; padding-bottom: 18px; border-bottom: 3px double var(--line-strong); }
+.mast .eyebrow { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.mast h1 { font: 700 var(--fs-2xl)/1.3 var(--font-serif); letter-spacing: .01em; }
+.mast h1 em { font-style: normal; color: var(--accent); }
+.mast p { color: var(--ink-2); font-size: var(--fs-md); max-width: 760px; line-height: 1.7; }
+
+/* 流水线 */
+.pipe { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 18px; background: var(--paper); overflow: hidden; }
+.stage { padding: 16px 18px; display: grid; gap: 8px; position: relative; }
+.stage + .stage { border-left: 1px dashed var(--line-strong); }
+.stage + .stage::before { content: "›"; position: absolute; left: -8px; top: 18px; width: 16px; height: 16px; display: grid; place-items: center; border-radius: 50%; background: var(--bg); color: var(--ink-3); font-size: 13px; border: 1px solid var(--line); }
+.stage .eyebrow { display: flex; justify-content: space-between; }
+.stage b { font: 700 var(--fs-display)/1 var(--font-serif); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.stage .note { font-size: var(--fs-xs); color: var(--ink-3); line-height: 1.5; }
+.stack { display: flex; height: 6px; border-radius: 99px; overflow: hidden; gap: 2px; }
+.stack i { display: block; height: 100%; }
+.k-agg { background: #8C7A5B; } .k-x { background: var(--ink); } .k-wx { background: #2F9E62; } .k-rss { background: #C2410C; } .k-kw { background: #7C6BB0; }
+html[data-theme="dark"] .k-x { background: #D8D8D4; }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--ink-3); }
+.legend span { display: inline-flex; gap: 5px; align-items: center; }
+.legend i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+
+/* 两栏 */
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 26px; align-items: start; }
+.sec-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--ink); margin-bottom: 14px; }
+.sec-h h2 { font: 700 var(--fs-lg) var(--font-serif); display: flex; gap: 10px; align-items: baseline; }
+.sec-h h2 small { font: 400 var(--fs-xs) var(--font-sans); color: var(--ink-3); }
+.filters { display: flex; gap: 4px; flex-wrap: wrap; }
+.filters button { border: 0; background: none; padding: 4px 9px; border-radius: 99px; font-size: var(--fs-sm); color: var(--ink-3); }
+.filters button.on { background: var(--ink); color: var(--bg); }
+
+/* 名册卡 */
+.roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.card { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); padding: 14px 14px 12px; display: grid; gap: 10px; position: relative; transition: border-color .15s, box-shadow .15s, opacity .2s; }
+.card:hover { border-color: var(--line-strong); box-shadow: var(--shadow-card); }
+.card.off { opacity: .5; }
+.card.bad { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
+.card-h { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.card-h .nm { display: grid; gap: 2px; min-width: 0; }
+.card-h .nm b { font: 700 var(--fs-md)/1.3 var(--font-serif); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-h .nm > span { font-size: var(--fs-xs); color: var(--ink-3); }
+.card-h .nm .kbadge { font: 600 10.5px var(--font-sans); color: #fff; }
+.kbadge { font-size: 10.5px; font-weight: 600; letter-spacing: .04em; color: #fff; padding: 1px 6px; border-radius: 4px; margin-right: 6px; vertical-align: 2px; }
+html[data-theme="dark"] .kbadge.k-x { color: #111; }
+.bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; align-items: end; height: 34px; }
+.bars i { display: block; background: var(--accent); opacity: .8; border-radius: 3px 3px 1px 1px; min-height: 3px; }
+.bars i.zero { background: var(--line-strong); opacity: 1; }
+.nums { display: flex; justify-content: space-between; font-size: var(--fs-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.nums b { color: var(--ink); font-size: var(--fs-sm); }
+.card-f { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-xs); color: var(--ink-3); padding-top: 8px; border-top: 1px dashed var(--line); }
+.faces { display: inline-flex; align-items: center; }
+.faces i { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--surface); margin-left: -5px; display: grid; place-items: center; font: 600 9px var(--font-sans); font-style: normal; color: var(--ink-2); background: var(--surface-2); }
+.faces i:first-child { margin-left: 0; }
+.faces span { margin-left: 6px; }
+.xfun { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; font-size: 11.5px; color: var(--ink-3); background: var(--bg); padding: 6px 8px; border-radius: 8px; }
+.xfun s { color: var(--ink-4); }
+.xfun b { color: var(--live); }
+
+/* 更正启事 */
+.notice { border: 3px double var(--danger); border-radius: 6px; padding: 14px 16px; background: var(--danger-soft); display: grid; gap: 8px; margin-bottom: 14px; }
+.notice h3 { font: 700 var(--fs-md) var(--font-serif); color: var(--danger); display: flex; gap: 8px; align-items: center; }
+.notice p { font-size: var(--fs-sm); line-height: 1.7; color: var(--ink-2); }
+.notice ol { margin: 0; padding-left: 18px; font-size: var(--fs-sm); display: grid; gap: 3px; color: var(--ink-2); }
+.notice code, .code { font-family: var(--font-mono); font-size: 12px; background: var(--surface); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--line); }
+
+/* 右栏：来稿登记簿 */
+.side { position: sticky; top: 20px; display: grid; gap: 16px; }
+.ledger { border: 1px solid var(--line); border-radius: 18px; background: var(--paper); padding: 16px; display: grid; gap: 12px; }
+.ledger h3 { font: 700 var(--fs-md) var(--font-serif); display: flex; justify-content: space-between; align-items: center; }
+.compose { display: grid; gap: 8px; }
+.compose .input { border-radius: 12px; }
+.exs { display: flex; gap: 5px; flex-wrap: wrap; }
+.ex { border: 1px dashed var(--line-strong); background: none; border-radius: 99px; padding: 2px 9px; font-size: 11.5px; color: var(--ink-2); }
+.ex:hover { border-color: var(--accent); color: var(--accent); }
+.rec { border-radius: 12px; background: var(--surface); border: 1px solid var(--line); padding: 10px 12px; display: grid; gap: 6px; font-size: var(--fs-sm); }
+.rec ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.rec li { display: flex; gap: 6px; align-items: flex-start; }
+.rec li svg.i { width: 14px; height: 14px; margin-top: 3px; }
+.rec li.ok svg { color: var(--live); } .rec li.bad { color: var(--danger); } .rec li.muted { color: var(--ink-3); }
+.entry { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.entry:first-of-type { border-top: 0; }
+.entry-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: var(--fs-xs); color: var(--ink-3); }
+.entry-t { font-weight: 600; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.entry .raw { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); word-break: break-all; }
+.entry .why { font-size: var(--fs-sm); color: var(--ink-2); font-style: italic; }
+.entry-a { display: flex; gap: 6px; flex-wrap: wrap; }
+.stamp { display: inline-block; font: 700 11px var(--font-serif); letter-spacing: .1em; padding: 2px 8px; border: 1.5px solid currentColor; border-radius: 4px; transform: rotate(-4deg); }
+.stamp.ok { color: var(--live); } .stamp.bad { color: var(--danger); } .stamp.wait { color: var(--warn); }
+.ai { font-size: 11.5px; color: var(--ink-4); border: 1px dashed var(--line-strong); border-radius: 8px; padding: 5px 8px; display: flex; gap: 6px; align-items: center; }
+.ai svg.i { width: 13px; height: 13px; }
+
+/* 报刊架 */
+.rack-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.rack-tools .input { width: 200px; height: 32px; border-radius: 99px; }
+.rack { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
+.mag { aspect-ratio: 3 / 2.1; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); padding: 10px; display: grid; align-content: space-between; text-align: left; position: relative; overflow: hidden; transition: transform .15s var(--ease), border-color .15s; }
+.mag:hover { transform: translateY(-2px); border-color: var(--line-strong); }
+.mag b { font: 700 var(--fs-sm)/1.35 var(--font-serif); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.mag small { font-size: 10.5px; color: var(--ink-4); }
+.mag.on { background: var(--paper); border-color: var(--accent-line); box-shadow: inset 0 3px 0 var(--accent); }
+.mag.on small { color: var(--accent); font-weight: 600; }
+.mag .rel { position: absolute; top: 8px; right: 8px; color: var(--accent); font-size: 11px; }
+
+/* 剪报台抽屉 */
+.scrim { position: fixed; inset: 0; background: color-mix(in srgb, var(--ink) 20%, transparent); opacity: 0; pointer-events: none; transition: opacity .25s; z-index: 40; }
+.scrim.on { opacity: 1; pointer-events: auto; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100%); background: var(--bg); box-shadow: var(--shadow-modal); transform: translateX(102%); transition: transform .35s var(--ease); z-index: 41; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.drawer.on { transform: none; }
+.dr-h { display: flex; justify-content: space-between; align-items: center; padding: 18px 22px 12px; border-bottom: 3px double var(--line-strong); }
+.dr-h h2 { font: 700 var(--fs-xl) var(--font-serif); display: flex; gap: 10px; align-items: center; }
+.dr-b { overflow: auto; padding: 18px 22px 40px; display: grid; gap: 16px; align-content: start; }
+.paste { border: 1.5px solid var(--line-strong); border-radius: 16px; background: var(--surface); padding: 12px 14px; display: grid; gap: 8px; transition: border-color .15s, box-shadow .15s; }
+.paste:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.paste textarea { border: 0; outline: none; resize: none; background: none; font: inherit; font-size: var(--fs-md); line-height: 1.6; color: var(--ink); min-height: 72px; }
+.beta { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; padding: 14px; border-radius: 14px; background: var(--warn-soft); font-size: var(--fs-sm); line-height: 1.6; }
+.beta .stamp { color: var(--warn); font-size: 13px; }
+.read { display: grid; gap: 4px; font-size: var(--fs-sm); padding-left: 4px; }
+.read div { display: flex; gap: 8px; align-items: center; }
+.read .ok svg { color: var(--live); } .read .warn svg { color: var(--warn); }
+.clip { position: relative; padding: 22px 22px 18px; background: var(--paper); border: 1.5px dashed var(--ink-4); border-radius: 4px; display: grid; gap: 10px; box-shadow: var(--shadow-card); animation: cut .5s var(--ease); }
+@keyframes cut { from { opacity: 0; transform: translateY(10px) rotate(-.6deg); } }
+.clip .sc { position: absolute; top: -12px; left: 18px; background: var(--bg); padding: 0 6px; color: var(--ink-3); }
+.clip .sc svg { width: 18px; height: 18px; }
+.clip .stamp { position: absolute; top: 14px; right: 14px; }
+.clip h3 { font: 700 var(--fs-lg)/1.45 var(--font-serif); padding-right: 70px; }
+.clip .by { font-size: var(--fs-xs); color: var(--ink-3); display: flex; gap: 6px; flex-wrap: wrap; }
+.clip .body { font: var(--fs-sm)/1.9 var(--font-serif); color: var(--ink-2); max-height: 170px; overflow: hidden; position: relative; }
+.clip .body.open { max-height: 420px; overflow: auto; }
+.clip .body:not(.open)::after { content: ""; position: absolute; inset: auto 0 0; height: 60px; background: linear-gradient(transparent, #FBF8F1); }
+html[data-theme="dark"] .clip .body:not(.open)::after { background: linear-gradient(transparent, #16150F); }
+.ruler { display: grid; gap: 4px; }
+.ruler .track { position: relative; height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.ruler .old { position: absolute; inset: 0 auto 0 0; background: var(--ink-4); opacity: .5; }
+.ruler .new { position: absolute; inset: 0 auto 0 0; background: var(--live); border-radius: 99px; animation: grow 1s var(--ease); }
+@keyframes grow { from { width: 0 !important; } }
+.ruler span { font-size: var(--fs-xs); color: var(--ink-3); }
+.look { border-left: 3px solid var(--accent); padding: 8px 12px; background: var(--accent-soft); border-radius: 0 10px 10px 0; font-size: var(--fs-sm); line-height: 1.7; display: grid; gap: 2px; }
+.look .eyebrow { color: var(--accent); display: flex; gap: 4px; align-items: center; }
+.look .eyebrow svg { width: 13px; height: 13px; }
+.torn { padding: 18px; border-radius: 4px; border: 1.5px dashed var(--danger); background: var(--surface); display: grid; gap: 8px; clip-path: polygon(0 0, 100% 0, 100% 92%, 94% 100%, 88% 93%, 80% 100%, 72% 94%, 64% 100%, 55% 93%, 46% 100%, 38% 94%, 30% 100%, 20% 93%, 10% 100%, 0 94%); padding-bottom: 30px; }
+.torn h3 { font: 700 var(--fs-md) var(--font-serif); }
+.torn textarea { min-height: 90px; padding: 10px; height: auto; resize: vertical; }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.tile { border: 1px solid var(--line); background: var(--surface); border-radius: 14px; padding: 12px; text-align: left; display: grid; gap: 4px; align-content: start; }
+.tile.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.tile b { font-size: var(--fs-sm); }
+.tile span { font-size: 11.5px; color: var(--ink-3); line-height: 1.5; }
+.tile[disabled] { opacity: .45; }
+.go { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.pile { display: grid; gap: 8px; }
+.pile .it { display: grid; grid-template-columns: 4px 1fr; gap: 10px; font-size: var(--fs-xs); color: var(--ink-3); }
+.pile .it::before { content: ""; border-radius: 2px; background: var(--line-strong); }
+.pile .it.full::before { background: var(--live); }
+.pile .it b { display: block; color: var(--ink); font: 600 var(--fs-sm)/1.4 var(--font-serif); }
+
+@media (max-width: 980px) { .cols { grid-template-columns: 1fr; } .side { position: static; order: -1; } }
+.fab { display: none; }
+@media (max-width: 820px) { .fab { display: inline-flex; position: fixed; right: 16px; bottom: 76px; z-index: 31; height: 46px; padding: 0 18px; border-radius: 99px; border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600; align-items: center; gap: 6px; box-shadow: var(--shadow-pop); } }
+@media (max-width: 820px) {
+  .page { padding: 18px 16px 90px; gap: 20px; }
+  .mast h1 { font-size: var(--fs-xl); }
+  .pipe { grid-template-columns: 1fr 1fr; }
+  .stage:nth-child(3) { border-left: 0; border-top: 1px dashed var(--line-strong); }
+  .stage:nth-child(4) { border-top: 1px dashed var(--line-strong); }
+  .stage b { font-size: var(--fs-2xl); }
+  .stage + .stage::before { display: none; }
+  .tiles { grid-template-columns: 1fr; }
+  .roster { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><img class="b-light" src="../me-v3/brand/nian-horizontal-lockup-light.svg" alt="小念"><img class="b-dark" src="../me-v3/brand/nian-horizontal-lockup-dark.svg" alt="小念"></div>
+    <nav class="nav" id="nav"></nav>
+    <div class="rail-foot"><button class="drop" onclick="openDrop()" id="dropbtn"></button><div class="who" id="who"></div></div>
+  </aside>
+  <main class="main"><div class="page" id="page"></div></main>
+  <nav class="mnav" id="mnav"></nav>
+<button class="fab" onclick="openDrop()" id="fab">丢给小念</button>
+</div>
+<div class="scrim" id="scrim" onclick="closeDrop()"></div>
+<aside class="drawer" id="drawer" aria-label="剪报台"></aside>
+<script src="catalog.js"></script>
+<script src="real.js"></script>
+<script src="shared.js"></script>
+<script>
+const { P, admin, xDown, ME, POOL, KIND, myOff, REQUESTS, MY_REQUESTS, REJECT_REASONS, recognize, EXAMPLES, readPlan, DROP_EXAMPLES, RECENT_DROPS, icon, esc, fmt, toast, sleep, CATALOG } = window.S;
+const $ = (s) => document.querySelector(s);
+const st = { f: 'all', add: '', why: '', reqs: REQUESTS.map((r) => ({ ...r })), mine: MY_REQUESTS.map((r) => ({ ...r })), rej: null,
+  off: new Set(myOff), on: new Set(POOL.filter((s) => s.kind === 'wx').map((s) => s.name)), rack: admin ? 'ai' : 'on', rq: '',
+  drop: '', dest: 'daily', reading: null, open: false, pasted: '' };
+const FACES = ['e', '林', '杰', '雯', '舟', '岚'];
+
+/* 外壳 */
+function chrome() {
+  const items = [['today', '今日'], ['follow', '跟进'], ['signal', '信号'], ['rss', '信源'], ['me', '我']];
+  const pend = st.reqs.filter((r) => r.status === 'pending').length;
+  $('#nav').innerHTML = items.map(([i, l]) => `<a href="#" class="${l === '信源' ? 'on' : ''}"><span class="nl">${icon(i)}${l}</span>${l === '信源' && admin && pend ? `<span class="nb" style="background:var(--danger);color:#fff">${pend}</span>` : ''}</a>`).join('');
+  $('#mnav').innerHTML = items.filter((x) => x[1] !== '我').map(([i, l]) => `<a href="#" class="${l === '信源' ? 'on' : ''}">${icon(i)}${l}</a>`).join('');
+  $('#mnav').style.gridTemplateColumns = 'repeat(4,1fr)';
+  $('#dropbtn').innerHTML = `${icon('scissors')}丢给小念`;
+  $('#who').innerHTML = `${esc(ME.name)}<span class="nb">${esc(ME.role)}</span>`;
+}
+
+/* 报头 + 流水线 */
+function mast() {
+  const xs = POOL.filter((s) => s.kind === 'x');
+  return `<header class="mast">
+    <div class="eyebrow"><span>信源台 · 2026 年 12 月 11 日 星期五 · 今早 7:00 一轮</span><span>${POOL.length} 个公共信源 · 你开着 ${POOL.filter((s) => !st.off.has(s.id)).length} 个</span></div>
+    <h1>今早从 ${POOL.length} 个信源收到 <em>1,872</em> 条，筛进 <em>86</em> 个变化，写成 4 张卡</h1>
+    <p>全站共用一个信源池，每天只抓一次、筛一次；你只管开关想看的。${admin ? '成员投来的信源在右边「来稿登记簿」等你点头。' : '想多盯谁，在右边投一个，站长看过就进池。'}${xDown ? ' <b style="color:var(--danger)">X 线路今天中断，见下方启事。</b>' : ''}</p>
+  </header>
+  <section class="pipe">${[
+    ['抓到', 1872, '每个源只请求一次，多人订阅不重复抓', [62, 3, 9, 5, 21]],
+    ['去重后', 1204, '同一件事被多家报道，合成一条，记下来源数', [58, 2, 10, 6, 24]],
+    ['筛进变化', 86, '和「个人能做的事」有关的才留下', [52, 9, 16, 12, 11]],
+    ['写成卡', 4, '主卡 2 · 叫醒 1 · 野卡 1', [50, 25, 25, 0, 0]],
+  ].map(([t, n, note, mix]) => `<div class="stage"><span class="eyebrow"><span>${t}</span></span><b>${fmt(n)}</b>
+      <div class="stack">${['agg', 'x', 'wx', 'rss', 'kw'].map((k, i) => mix[i] ? `<i class="k-${k}" style="flex:${mix[i]}" title="${KIND[k].long} ${mix[i]}%"></i>` : '').join('')}</div><span class="note">${note}</span></div>`).join('')}</section>
+  <div class="legend">${['agg', 'x', 'wx', 'rss', 'kw'].map((k) => `<span><i class="k-${k}"></i>${KIND[k].long}</span>`).join('')}<span style="margin-left:auto">X 只占抓到的 3%，却占写成卡的 25%：量小但密度高</span></div>`;
+}
+
+/* 名册 */
+function card(s) {
+  const off = st.off.has(s.id);
+  const bad = s.kind === 'x' && xDown;
+  const max = Math.max(...s.spark, 1);
+  return `<article class="card ${off ? 'off' : ''} ${bad ? 'bad' : ''}">
+    <div class="card-h"><div class="nm"><b><span class="kbadge k-${s.kind}">${KIND[s.kind].label}</span>${esc(s.name)}</b><span>${bad ? '<span style="color:var(--danger)">今天暂停 · fxtwitter 不可用</span>' : esc(s.title ? s.title + ' · ' + s.desc : s.desc)}</span></div>
+      <button class="sw ${off ? '' : 'on'}" aria-label="开关" onclick="tog('${s.id}')"></button></div>
+    <div class="bars" title="近 7 天每天用上几条">${s.spark.map((v) => `<i class="${v ? '' : 'zero'}" style="height:${Math.max(8, (v / max) * 100)}%"></i>`).join('')}</div>
+    <div class="nums"><span>看了 <b>${fmt(s.seen7)}</b></span><span>用上 <b>${s.used7}</b></span><span>进卡 <b>${s.cards7}</b></span><span>用上率 <b>${Math.round((s.used7 / s.seen7) * 100)}%</b></span></div>
+    ${s.funnel && !bad ? `<div class="xfun">今早 ${s.funnel.got} 条 → <s>转发 ${s.funnel.rt}</s> <s>回复 ${s.funnel.reply}</s> <s>旧帖 ${s.funnel.old}</s> → <b>留 ${s.funnel.keep}</b></div>` : ''}
+    <div class="card-f"><span class="faces">${FACES.slice(0, s.watch).map((f) => `<i>${f}</i>`).join('')}<span>${s.watch} 人在看</span></span>${admin ? `<button class="btn ghost sm" onclick="toast('测试 · 改名 · 移出公共池')">${icon('more')}</button>` : `<span>${off ? '你关了' : ''}</span>`}</div>
+  </article>`;
+}
+function roster() {
+  const fs = [['all', '全部'], ['agg', '聚合'], ['x', 'X'], ['wx', '公众号'], ['rss', '订阅'], ['kw', '关键词']];
+  const list = POOL.filter((s) => st.f === 'all' || s.kind === st.f).sort((a, b) => b.cards7 - a.cards7 || b.used7 - a.used7);
+  const xNotice = xDown && (st.f === 'all' || st.f === 'x') ? `<div class="notice"><h3>${icon('alert')}启事：X 线路今日中断</h3>
+    <p>免费的 fxtwitter 从 06:40 起返回 <span class="code">404 User not found</span>，${POOL.filter((s) => s.kind === 'x').length} 个 X 账号今天暂停，其余信源照常出报。恢复后自动补抓前一天和当天的原帖。</p>
+    ${admin ? `<p><b>它经常挂的话，自建 RSSHub 换条路（免费，约 10 分钟）：</b></p><ol><li><code>docker run -d -p 1200:1200 diygod/rsshub</code></li><li>拿一个 X 小号的 <code>auth_token</code> 填给 RSSHub（<code>TWITTER_AUTH_TOKEN</code>）</li><li>小念 <code>.env</code> 加 <code>NIAN_X_BRIDGE=rsshub</code> 和 <code>NIAN_RSSHUB_BASE</code>，重启</li></ol><p class="muted" style="font-size:var(--fs-xs)">小号可能被限流或封；fxtwitter 恢复后仍优先用它。付费接口不接。</p>
+      <div><button class="btn sm" onclick="toast('仍然 404，10 分钟后自动再试')">${icon('refresh')}现在再试</button></div>` : '<p class="muted" style="font-size:var(--fs-xs)">站长已收到提醒，你不用做什么。</p>'}</div>` : '';
+  return `<section><div class="sec-h"><h2>名册<small>按「进卡」多少排，越靠前越有用</small></h2><div class="filters">${fs.map(([k, l]) => `<button class="${st.f === k ? 'on' : ''}" onclick="st.f='${k}';draw()">${l}</button>`).join('')}</div></div>
+    ${xNotice}<div class="roster">${list.map(card).join('')}</div>
+    ${st.f === 'x' || st.f === 'all' ? `<p class="muted" style="font-size:var(--fs-xs);margin-top:10px">X 经 fxtwitter 免费读取：每个账号每天只请求一次，只留前一天和当天的原帖，去掉转发和回复。</p>` : ''}</section>`;
+}
+
+/* 来稿登记簿 */
+function recBox() {
+  const r = recognize(st.add);
+  if (!r) return '';
+  return `<div class="rec fade-in"><b>${esc(KIND[r.kind]?.long || '公众号？')} · ${esc(r.name)}</b><ul>${r.lines.map(([k, t]) => `<li class="${k}">${icon(k === 'bad' ? 'alert' : k === 'ok' ? 'check' : 'info')}<span>${esc(t)}</span></li>`).join('')}</ul>
+    ${r.dup ? '' : admin ? `<button class="btn primary sm" style="justify-self:end" ${r.lines.some((l) => l[0] === 'bad') && r.kind === 'wx' ? 'disabled' : ''} onclick="addNow()">${r.catalog ? '上架' : '加入公共池'}</button>`
+      : `<input class="input" style="height:32px;font-size:var(--fs-sm)" placeholder="为什么想看？（可不填）" value="${esc(st.why)}" oninput="st.why=this.value"><button class="btn primary sm" style="justify-self:end" onclick="apply()">投给站长</button>`}</div>`;
+}
+function entry(r) {
+  const done = r.status !== 'pending';
+  return `<div class="entry"><div class="entry-h"><span>${esc(r.who)} · ${esc(r.at)}</span>${done ? `<span class="stamp ${r.status === 'approved' ? 'ok' : 'bad'}">${r.status === 'approved' ? '已入池' : '退稿'}</span>` : '<span class="stamp wait">待审</span>'}</div>
+    <div class="entry-t"><span class="kbadge k-${r.kind}">${KIND[r.kind].label}</span>${esc(r.name)}</div>
+    <div class="raw">${esc(r.raw)}</div>${r.why ? `<div class="why">“${esc(r.why)}”</div>` : ''}
+    ${done ? '' : `<div class="rec"><ul>${r.probe.ok ? `<li class="ok">${icon('check')}<span>${esc(r.kind === 'x' && xDown ? '现在试抓不到（fxtwitter 挂了），不影响审核' : r.probe.ok)}</span></li>` : ''}${r.probe.bad ? `<li class="bad">${icon('alert')}<span>${esc(r.probe.bad)}</span></li>` : ''}${r.probe.latest && !(r.kind === 'x' && xDown) ? `<li class="muted">${icon('info')}<span>${esc(r.probe.latest)}</span></li>` : ''}</ul></div>
+    <div class="ai">${icon('spark')}AI 预审 · 下一期</div>
+    ${st.rej === r.id ? `<div class="entry-a">${REJECT_REASONS.map((x) => `<button class="ex" onclick="decide('${r.id}','rejected')">${x}</button>`).join('')}<button class="btn ghost sm" onclick="st.rej=null;draw()">算了</button></div>`
+      : `<div class="entry-a">${r.probe.bad ? `<button class="btn sm" onclick="decide('${r.id}','rejected')">记下，暂不支持</button>` : `<button class="btn primary sm" onclick="decide('${r.id}','approved')">${r.already ? '通过（已在池里）' : '通过，入池'}</button>`}<button class="btn ghost sm" onclick="st.rej='${r.id}';draw()">退稿…</button></div>`}`}
+  </div>`;
+}
+function side() {
+  const lab = { pending: ['wait', '审核中'], approved: ['ok', '已入池'], rejected: ['bad', '没通过'], withdrawn: ['', '已撤回'] };
+  const pend = st.reqs.filter((r) => r.status === 'pending');
+  return `<aside class="side">
+    <div class="ledger"><h3>${admin ? '加一个信源' : '投一个信源'}<span class="faint" style="font:400 var(--fs-xs) var(--font-sans)">${admin ? '直接入池' : '站长审核后入池'}</span></h3>
+      <div class="compose"><input class="input" id="addq" placeholder="@账号 · 公众号名或文章链接 · 订阅地址 · 关键词" value="${esc(st.add)}" oninput="st.add=this.value;$('#recbox').innerHTML=recBox()">
+        <div class="exs">${EXAMPLES.map(([v, l]) => `<button class="ex" onclick="st.add='${esc(v)}';draw()">${esc(l)}</button>`).join('')}</div><div id="recbox">${recBox()}</div></div></div>
+    <div class="ledger"><h3>${admin ? `来稿登记簿<span class="chip ${pend.length ? 'bad' : ''}">${pend.length} 待审</span>` : '我的投稿'}</h3>
+      ${admin ? st.reqs.map(entry).join('') : st.mine.map((m) => `<div class="entry"><div class="entry-h"><span>${esc(m.at)}</span><span class="stamp ${lab[m.status][0]}">${lab[m.status][1]}</span></div><div class="entry-t"><span class="kbadge k-${m.kind}">${KIND[m.kind].label}</span>${esc(m.name)}</div>${m.note ? `<div class="why">${esc(m.note)}</div>` : ''}${m.status === 'pending' ? `<div><button class="link" onclick="wd('${m.id}')">撤回</button></div>` : ''}</div>`).join('')}
+    </div></aside>`;
+}
+
+/* 报刊架 */
+function rack() {
+  const tabs = [['ai', '和做东西相关', CATALOG.filter((c) => c[2]).length], ['on', '已上架', st.on.size], ['all', '全部', CATALOG.length], ['安全', '安全', CATALOG.filter((c) => c[1] === '安全').length], ['用户提交', '用户提交', CATALOG.filter((c) => c[1] === '用户提交').length]];
+  let list = CATALOG;
+  if (st.rack === 'ai') list = list.filter((c) => c[2]); else if (st.rack === 'on') list = list.filter((c) => st.on.has(c[0])); else if (st.rack !== 'all') list = list.filter((c) => c[1] === st.rack);
+  if (st.rq) list = list.filter((c) => c[0].includes(st.rq));
+  return `<section><div class="sec-h"><h2>公众号报刊架<small>Wechat2RSS 公开目录 · ${CATALOG.length} 个号 · 每天同步</small></h2><span class="muted" style="font-size:var(--fs-xs)">${admin ? '点一下上架 / 下架，上架的进公共池' : '亮着的在抓；其余点一下就是申请'}</span></div>
+    <div class="rack-tools"><input class="input" placeholder="搜公众号" value="${esc(st.rq)}" oninput="st.rq=this.value;draw();const i=document.querySelector('.rack-tools .input');i.focus();i.setSelectionRange(99,99)"><div class="filters">${tabs.map(([k, l, n]) => `<button class="${st.rack === k ? 'on' : ''}" onclick="st.rack='${k}';draw()">${l} ${n}</button>`).join('')}</div></div>
+    <div class="rack">${list.slice(0, 60).map((c) => { const on = st.on.has(c[0]); return `<button class="mag ${on ? 'on' : ''}" onclick="${admin ? `mag('${esc(c[0])}')` : on ? `toast('「${esc(c[0])}」在抓，去名册开关')` : `askMag('${esc(c[0])}')`}">${c[2] ? '<span class="rel">★</span>' : ''}<b>${esc(c[0])}</b><small>${on ? '● 在抓' : esc(c[1])}</small></button>`; }).join('')}</div>
+    <p class="muted" style="font-size:var(--fs-xs);margin-top:10px">${list.length > 60 ? `还有 ${list.length - 60} 个，搜名字找。` : ''}目录里八成是网络安全类，★ 是和 AI / 做东西相关的 ${CATALOG.filter((c) => c[2]).length} 个。不在目录里的号（如「数字生命卡兹克」）暂时订不了，单篇可以丢给小念。</p></section>`;
+}
+
+function draw() {
+  chrome();
+  $('#page').innerHTML = mast() + `<div class="cols"><div style="display:grid;gap:30px">${roster()}${rack()}</div>${side()}</div>`;
+}
+function tog(id) { st.off.has(id) ? st.off.delete(id) : st.off.add(id); draw(); toast(st.off.has(id) ? '关了：不再进你的晨报，别人不受影响' : '开了：明早起进你的晨报'); }
+function addNow() { const r = recognize(st.add); toast(`「${r.name}」入池，明早 7:00 开始抓`); st.add = ''; draw(); }
+function apply() { const r = recognize(st.add); st.mine.unshift({ id: 'n' + Date.now(), raw: st.add, name: r.name, kind: r.kind in KIND ? r.kind : 'kw', at: '刚刚', status: 'pending' }); st.add = ''; st.why = ''; draw(); toast('投出去了，站长看过会通知你'); }
+function decide(id, s) { const r = st.reqs.find((x) => x.id === id); r.status = s; st.rej = null; draw(); toast(s === 'approved' ? `「${r.name}」入池，${r.who}会收到通知` : `${r.who}会看到原因`); }
+function wd(id) { st.mine.find((m) => m.id === id).status = 'withdrawn'; draw(); }
+function mag(n) { st.on.has(n) ? st.on.delete(n) : st.on.add(n); draw(); toast(st.on.has(n) ? `「${n}」上架，明早开始抓` : `「${n}」下架`); }
+function askMag(n) { st.mine.unshift({ id: 'n' + Date.now(), raw: n, name: n, kind: 'wx', at: '刚刚', status: 'pending' }); draw(); toast(`已申请「${n}」`); }
+
+/* ---------------- 剪报台 ---------------- */
+function openDrop() { st.open = true; $('#drawer').classList.add('on'); $('#scrim').classList.add('on'); drawDrop(); setTimeout(() => $('#dt')?.focus(), 300); }
+function closeDrop() { st.open = false; $('#drawer').classList.remove('on'); $('#scrim').classList.remove('on'); }
+const hasLink = (t) => /https?:\/\//.test(t);
+function drawDrop() {
+  const link = hasLink(st.drop);
+  const blocked = link && !admin;
+  const r = st.reading;
+  $('#drawer').innerHTML = `<div class="dr-h"><h2>${icon('scissors')}剪报台</h2><button class="x" onclick="closeDrop()" aria-label="关闭">${icon('x')}</button></div>
+    <div class="dr-b">
+      <div class="paste"><textarea id="dt" placeholder="贴一个链接，小念当场读全文；或者写下一句念头…" oninput="st.drop=this.value;onDrop()">${esc(st.drop)}</textarea>
+        <div class="exs">${DROP_EXAMPLES.map(([v, l]) => `<button class="ex" onclick="dex('${esc(v)}')">${esc(l)}</button>`).join('')}</div></div>
+      ${blocked ? `<div class="beta fade-in"><span class="stamp">内测</span><div><b>读链接还在内测，目前只对站长开放。</b><br>把打动你的几句话粘进来，或写下你的想法，照样进明早的筛选。</div></div>` : ''}
+      <div id="readzone">${readZone()}</div>
+      ${st.drop.trim() && !blocked && (!r || r.done) ? dests() : ''}
+      ${!st.drop.trim() ? `<div><div class="sec-h" style="margin-bottom:8px"><h2 style="font-size:var(--fs-md)">最近的剪报</h2></div><div class="pile">${RECENT_DROPS.map((d) => `<div class="it ${d.q === 'full' ? 'full' : ''}"><div><b>${esc(d.title)}</b>${esc(d.by)} · ${esc(d.at)} · ${esc(d.st)}</div></div>`).join('')}</div></div>` : ''}
+    </div>`;
+}
+function dests() {
+  const sub = st.reading?.done && st.reading.plan.result?.sub;
+  const opts = [['daily', '明早优先评估', '排进明天早上筛选的最前面'], ['wish', '放进「在等」', '替你守着条件'],
+    sub ? ['sub', sub.inPool ? `打开 ${sub.name}` : `订阅「${sub.name}」`, sub.inPool ? '已在公共池，帮你打开' : '不在 Wechat2RSS 目录，暂时订不了'] : ['chat', '现在聊两句', '先和小念说说你怎么想']];
+  return `<div class="tiles fade-in">${opts.map(([k, t, d]) => `<button class="tile ${st.dest === k ? 'on' : ''}" ${sub && k === 'sub' && !sub.inPool ? 'disabled' : ''} onclick="st.dest='${k}';drawDrop()"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
+    <div class="go"><span class="muted" style="font-size:var(--fs-xs)">${st.reading?.done && st.reading.plan.result.quality === 'full' ? '全文已存下：明早筛选和写卡都用全文，依据可以引到原句' : ''}</span><button class="btn primary lg" onclick="dropIt()">剪下来</button></div>`;
+}
+function readZone() {
+  const r = st.reading; if (!r) return '';
+  const { plan, shown, done } = r; const x = plan.result;
+  const steps = `<div class="read">${plan.steps.map((s, i) => { const w = /404|403|读不到|只拿到|前端渲染/.test(s); return i < shown ? `<div class="${w ? 'warn' : 'ok'}">${icon(w ? 'alert' : 'check')}${esc(s)}</div>` : i === shown ? `<div class="muted"><span class="spin"></span>${esc(s.split('：')[0])}…</div>` : ''; }).join('')}</div>`;
+  if (!done) return steps;
+  if (x.quality === 'wall') return steps + `<div class="torn fade-in"><span class="stamp bad" style="justify-self:start">读不到</span><h3>${esc(x.title)}</h3><p class="muted" style="font-size:var(--fs-sm)">${esc(x.why)}${esc(x.fix)}</p><textarea class="input" placeholder="把正文粘到这里…" oninput="st.pasted=this.value"></textarea><span class="faint" style="font-size:var(--fs-xs)">知乎、小红书、抖音、微博要登录才给看，换哪个读取器都一样。</span></div>`;
+  const pctOld = x.chars > 1000 ? Math.round(1000 / x.chars * 100) : 100;
+  return steps + `<article class="clip"><span class="sc">${icon('scissors')}</span><span class="stamp ${x.quality === 'full' ? 'ok' : 'wait'}">${x.quality === 'full' ? '全文' : '部分'}</span>
+    <div class="by"><span>${esc(x.by)}</span>${x.at ? `<span>· ${esc(x.at)}</span>` : ''}<span>· ${esc(x.reader)}</span></div>
+    <h3>${esc(x.title)}</h3>
+    ${x.quality === 'full' ? `<div class="ruler"><div class="track"><i class="new" style="width:100%"></i><i class="old" style="width:${pctOld}%"></i></div><span>读到 <b>${fmt(x.chars)}</b> 字${x.imgs ? ` · ${x.imgs} 张图` : ''}，全部存下。${x.chars > 1000 ? `灰色是以前的做法：第二天早上才读，只用前 1,000 字（${pctOld}%）。` : ''}</span></div>` : `<div class="ruler"><span>${esc(x.why)}${esc(x.fix)}</span></div>`}
+    <div class="body ${r.exp ? 'open' : ''}">${esc(x.text).replace(/。 /g, '。<br>')}</div>
+    ${x.text && x.text.length > 200 ? `<button class="link" style="justify-self:start" onclick="st.reading.exp=!st.reading.exp;$('#readzone').innerHTML=readZone()">${r.exp ? '收起' : '展开全文'}</button>` : ''}
+    ${x.gist ? `<div class="look"><span class="eyebrow">${icon('spark')}小念先看了一眼 · 用你的模型 · 约 ¥0.003</span><span>${esc(x.gist)}</span><span class="muted">→ ${esc(x.rel)}</span></div>` : ''}
+  </article>`;
+}
+let tok = 0;
+async function onDrop() {
+  const t = st.drop.trim();
+  if (!hasLink(t) || !admin) { const had = !!st.reading; st.reading = null; drawDrop(); caret(); return; }
+  const plan = readPlan(t);
+  if (st.reading && st.reading.plan.url === plan.url) return;
+  const k = ++tok; st.reading = { plan, shown: 0, done: false }; st.dest = 'daily';
+  drawDrop(); caret();
+  for (let i = 1; i <= plan.steps.length; i++) { await sleep(520); if (k !== tok) return; st.reading.shown = i; $('#readzone').innerHTML = readZone(); }
+  await sleep(250); if (k !== tok) return; st.reading.done = true; drawDrop(); caret();
+}
+function caret() { const el = $('#dt'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
+function dex(v) { st.drop = v; onDrop(); }
+function dropIt() { const x = st.reading?.plan.result; toast(st.dest === 'wish' ? '放进了「在等」' : st.dest === 'chat' ? '打开对话…' : st.dest === 'sub' ? '已打开这个信源' : x?.quality === 'wall' && !st.pasted ? '只记下了链接，粘正文会评估得更准' : '剪下来了，明早优先评估'); st.drop = ''; st.reading = null; drawDrop(); }
+
+draw();
+if (P.view === 'drop') openDrop();
+</script>
+</body>
+</html>

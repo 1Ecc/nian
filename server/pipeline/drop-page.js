@@ -6,13 +6,15 @@ import { isPublicHttpUrl, MAX_TEXT_BYTES, readLimitedText } from '../util.js';
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const FAKE_IP = /^198\.1[89]\./;
 
+export class PublicFetchError extends Error {}
+
 export function createPublicLookup({ allowFakeIp = false } = {}) {
   return function lookup(host, options, callback) {
     dns.lookup(host, { all: true, family: 4 }, (error, addresses) => {
       if (error) return callback(error);
       const ok = (addr) => isPublicHttpUrl('http://' + addr) || (allowFakeIp && FAKE_IP.test(addr));
       if (!addresses.length || addresses.some(a => !ok(a.address))) {
-        return callback(new Error('地址未解析到公网'));
+        return callback(new PublicFetchError('地址未解析到公网'));
       }
       if (options.all) return callback(null, addresses);
       callback(null, addresses[0].address, addresses[0].family);
@@ -39,18 +41,29 @@ async function openPublic(url, { headers, signal, fetchImpl, allowFakeIp = false
 }
 
 /** 每跳校验地址，让套接字直接使用已检查的 DNS 结果。 */
-export async function fetchPublicText(raw, { fetchImpl, headers = { 'User-Agent': 'Mozilla/5.0 Nian' }, timeoutMs = 15000, allowFakeIp = false } = {}) {
-  const signal = AbortSignal.timeout(timeoutMs);
+export async function fetchPublicText(raw, {
+  fetchImpl, headers = { 'User-Agent': 'Mozilla/5.0 Nian' }, timeoutMs = 15000, allowFakeIp = false,
+  signal: deadline, checkUrl,
+} = {}) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = deadline ? AbortSignal.any([deadline, timeout]) : timeout;
+  const requestHeaders = new Headers(headers);
   for (let hop = 0; hop <= 3; hop += 1) {
-    if (!isPublicHttpUrl(raw)) throw new Error('只读取公开的 HTTP 或 HTTPS 链接');
+    signal.throwIfAborted();
+    if (!isPublicHttpUrl(raw)) throw new PublicFetchError('只读取公开的 HTTP 或 HTTPS 链接');
     const url = new URL(raw);
-    const res = await openPublic(url, { fetchImpl, headers, signal, allowFakeIp });
+    checkUrl?.(url);
+    const res = await openPublic(url, { fetchImpl, headers: Object.fromEntries(requestHeaders), signal, allowFakeIp });
     try {
-      if (res.redirected) throw new Error('必须逐跳检查重定向');
+      if (res.redirected) throw new PublicFetchError('必须逐跳检查重定向');
       if (REDIRECTS.has(res.status)) {
         const location = res.headers.get('location');
         if (!location || hop === 3) throw new Error('页面重定向无效或次数过多');
-        raw = new URL(location, url).href;
+        const next = new URL(location, url);
+        if (next.origin !== url.origin) {
+          for (const name of ['authorization', 'proxy-authorization', 'cookie']) requestHeaders.delete(name);
+        }
+        raw = next.href;
         continue;
       }
       if (res.status < 200 || res.status >= 300) throw new Error(`${url.hostname} 返回 ${res.status}`);

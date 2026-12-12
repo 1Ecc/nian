@@ -146,12 +146,6 @@ export async function* streamSSE(path, { method = 'POST', body, signal } = {}) {
   }
 }
 
-function stripCliCommand(payload) {
-  const out = { ...(payload || {}) };
-  delete out.cliCommand;
-  return out;
-}
-
 export const client = {
   getState: () => api('GET', '/api/state'),
   markTodaySeen: () => api('POST', '/api/today/seen', {}),
@@ -207,20 +201,30 @@ export const client = {
   exportSettingsData: () => api('GET', '/api/settings/export'),
 
   getModelConfig: () => api('GET', '/api/model-config'),
-  saveModelConnection: (payload) => api('PUT', '/api/model-config/connections', stripCliCommand(payload)),
-  activateModelConnection: (id) => api('PUT', '/api/model-config/active', { id }),
+  getModelUsage: () => api('GET', '/api/model-config/usage'),
+  connectModel: (payload) => api('POST', '/api/model-config/connect', payload),
+  checkModelConnection: (id) => api('POST', `/api/model-config/connections/${enc(id)}/check`, {}),
+  patchModelConnection: (id, payload) => api('PATCH', `/api/model-config/connections/${enc(id)}`, payload),
   deleteModelConnection: (id) => api('DELETE', `/api/model-config/connections/${enc(id)}`, {}),
-  testModelConnection: (payload) => api('POST', '/api/model-config/test', stripCliCommand(payload)),
-  listProviderModels: (payload) => api('POST', '/api/model-config/models', payload),
+  putModelRouting: (routing) => api('PUT', '/api/model-config/routing', routing),
 
-  addSource: (text) => api('POST', '/api/sources', { text }),
+  addSource: (text, why = '') => api('POST', '/api/sources', { text, why }),
+  previewSource: (text) => api('POST', '/api/sources/preview', { text }),
+  withdrawRequest: (id) => api('POST', `/api/source-requests/${enc(id)}/withdraw`, {}),
+  approveRequest: (id) => api('POST', `/api/admin/source-requests/${enc(id)}/approve`, {}),
+  rejectRequest: (id, reason) => api('POST', `/api/admin/source-requests/${enc(id)}/reject`, { reason }),
+  wechatCatalog: () => api('GET', '/api/wechat-catalog'),
+  toggleCatalog: (name, enabled) => api('POST', '/api/admin/wechat-catalog/toggle', { name, enabled }),
+  testXBridge: () => api('POST', '/api/admin/bridges/x/test', {}),
   toggleSource: (id) => api('POST', `/api/sources/${enc(id)}/toggle`, {}),
   testSource: (id) => api('POST', `/api/sources/${enc(id)}/test`, {}),
   deleteSource: (id) => api('DELETE', `/api/sources/${enc(id)}`, {}),
   importOpml: (opml) => api('POST', '/api/sources/import-opml', { opml }),
   exportOpml: () => api('GET', '/api/sources/export.opml'),
 
-  addDrop: (text) => api('POST', '/api/drops', { text }),
+  addDrop: (text, { sub = false, dest = 'daily' } = {}) => api('POST', '/api/drops', { text, sub, dest }),
+  readDrop: (url) => api('POST', '/api/drops/read', { url }),
+  glanceDrop: (url) => api('POST', '/api/drops/glance', { url }),
   putProfile: (payload) => api('PUT', '/api/profile', payload),
   draftProfile: (text) => api('POST', '/api/profile/draft', { text }),
   runPipeline: () => api('POST', '/api/run', {}),
@@ -237,9 +241,6 @@ export const client = {
   getAuthSessions: () => api('GET', '/api/auth/sessions'),
   revokeAuthSession: (id) => api('DELETE', `/api/auth/sessions/${enc(id)}`, {}),
 
-  getModelDevices: () => api('GET', '/api/model-devices'),
-  reviewDeviceAuth: (action, userCode) => api('POST', `/api/model-devices/authorize/${enc(action)}`, { userCode }),
-  revokeModelDevice: (id) => api('DELETE', `/api/model-devices/${enc(id)}`, {}),
   getAdminUsers: () => api('GET', '/api/admin/users'),
   setAdminUserStatus: (id, disabled) => api('PUT', `/api/admin/users/${enc(id)}/status`, { disabled: Boolean(disabled) }),
 };

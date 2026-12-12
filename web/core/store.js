@@ -152,19 +152,24 @@ export function createInitialState() {
       tab: 'appearance',
       modelConfig: null,
       modelConfigLoading: false,
-      modelDevices: [],
-      /** 添加 / 编辑连接的分步弹窗：{ step, draft, fetch, query, test, testing, saving } */
-      wizard: null,
-      connTestResults: {},
-      testingConnId: null,
-      /** 删除后 5 秒内可撤销的条目：'conn:<id>' / 'device:<id>' / 'notify:<id>' → 显示名 */
+      /** 近 7 天模型用量：{ days: [{ day, calls, cost }], calls, cost, partial } */
+      modelUsage: null,
+      /** 粘贴即连：{ key, providerId, baseUrl, phase: idle|busy|ok|bad, stage, error, replaced, offer } */
+      connect: null,
+      checkingConnId: null,
+      /** 「按工作分开选」是否展开 */
+      routingOpen: false,
+      /** 删除后 5 秒内可撤销的条目：'conn:<id>' / 'notify:<id>' → 显示名 */
       pendingRemovals: {},
-      /** 电脑授权弹窗（#/devices?code=…）：{ code, status, request, error } */
-      deviceAuth: null,
       testingSourceId: null,
       /** 最近一次 OPML 导入的结果：{ added, skipped, invalid, overLimit }；importing 为 true 时在读文件/上传 */
       sourceImport: null,
       importingSources: false,
+      /** 信号源页：当前分页 pool|catalog|req；公众号目录 { items, total, enabled, syncedAt } 打开目录时才拉 */
+      sourcesTab: 'pool',
+      wechatCatalog: null,
+      /** 正在处理的申请 / 目录项 / X 桥试抓，防重复点 */
+      sourceBusy: null,
       account: { loading: false, sessions: [], users: [] },
     },
   };

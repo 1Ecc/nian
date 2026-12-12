@@ -82,7 +82,7 @@ related_adrs:
 ### 3.2 方案
 
 - **订阅＝桥**：信源种类新增 `x-account`、`wechat-mp`，它们本身不抓网页，只按站点配置把账号翻译成桥的地址或 API 调用，产出统一条目。
-  - X：`NIAN_X_BRIDGE=rsshub|twitterapi|off`（默认 off），twitterapi 的密钥放 `.secrets/` 或环境变量；没配桥时继续“先记下，暂不抓”，并在信号源页说明怎么开。
+  - X：~~`NIAN_X_BRIDGE=rsshub|twitterapi|off`（默认 off）~~ → 已由 [ADR-0013](../ADR/0013-public-source-pool-and-free-bridges.md) 改为 `fxtwitter|rsshub|off`（默认 fxtwitter，删除付费的 twitterapi），详见 [sources-v3.md](sources-v3.md)。
   - 公众号：`NIAN_WECHAT_RSS_BASE` 指向自建的 we-mp-rss / WeWe RSS 实例；用户贴公众号文章链接或名称，后端解析出公众号标识，生成该实例的订阅地址；没配桥时同样如实提示。
 - **单条链接＝读取器**：`server/readers/` 按网址匹配读取器——X 帖子（fxtwitter → oEmbed）、公众号文章（解析 og 标签与正文区）、通用网页（`@mozilla/readability` + `linkedom` 抽正文）。「丢给小念」和没有摘要的 RSS 条目都走这里。
 - **识别输入**：在“丢给小念”里贴 X 主页或公众号文章链接时，除了读这一条，还给出“要不要订阅这个账号”的一键入口；贴单帖或单篇文章时只读这一条。

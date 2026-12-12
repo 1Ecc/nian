@@ -32,7 +32,8 @@ function sharedBlock(day, shifts, numbered) {
     lines.push('  依据：');
     for (const it of s.items) {
       const when = (it.published_at || it.fetched_at || '').slice(0, 10);
-      lines.push(`  [${numbered.get(it.id)}] ${it.author} · ${when} | ${clip(it.title, 90)} | ${clip(it.summary, 260)}`);
+      const excerpt = it.source_id === 'drop' ? clip(it.drop_text || it.summary, 4000) : clip(it.summary, 260);
+      lines.push(`  [${numbered.get(it.id)}] ${it.author} · ${when} | ${clip(it.title, 90)} | ${excerpt}`);
     }
   }
   return lines.join('\n');
@@ -215,7 +216,9 @@ export async function translateDay({ db, llm, config, day }) {
   const numbered = new Map();
   for (const s of shifts) {
     if (ranked && !ranked.picks.has(s.key)) continue;
-    const items = db.all(`SELECT i.* FROM ${visibleItems} i JOIN ${visibleShifts} s ON s.id=?
+    const items = db.all(`SELECT i.*, CASE WHEN json_valid(d.article) THEN json_extract(d.article, '$.text') END AS drop_text
+      FROM ${visibleItems} i JOIN ${visibleShifts} s ON s.id=?
+      LEFT JOIN drops d ON i.source_id='drop' AND d.item_id=i.id AND d.user_id=$user
       WHERE ${shiftEvidence} ORDER BY i.rescued DESC, (CASE WHEN i.url LIKE 'http%' THEN 1 ELSE 0 END) DESC,
       COALESCE(i.score, 50) DESC LIMIT ${ranked ? 8 : 6}`, s.id);
     for (const it of items) {

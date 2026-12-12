@@ -3,8 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clientIp, createAuth, isPublicAuth, resolveSession } from './auth.js';
-import { createDeviceModels } from './device-models.js';
+import { createAuth, isPublicAuth, resolveSession } from './auth.js';
 import { createApi, RAW_RESPONSE } from './api.js';
 import { loadConfig, requestHost, requestProtocol } from './config.js';
 import { openDb } from './db.js';
@@ -60,7 +59,6 @@ function serveStatic(webDir, pathname, res) {
 }
 
 export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
-  config.deviceModels ??= createDeviceModels(db);
   const api = createApi({ db, config, llm, ctx, now });
   const auth = createAuth({ db, config });
   const web = createWebAssets(config.webDir, { watch: config.webWatch !== false });
@@ -91,8 +89,7 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
       const readOnly = method === 'GET';
       const publicSignal = readOnly && url.pathname.match(/^\/api\/public\/signals\/(summary|items|shifts(?:\/([\w-]+))?)$/);
       if (publicSignal) return send(200, readPublicSignals({ db, config, now }, publicSignal, Object.fromEntries(url.searchParams)));
-      const deviceAction = method === 'POST' && url.pathname.match(/^\/api\/model-device\/(authorize|token|poll|result)$/)?.[1];
-      const publicRoute = deviceAction || isPublicAuth(req.method, url.pathname);
+      const publicRoute = isPublicAuth(req.method, url.pathname);
       const adminRoute = url.pathname.startsWith('/api/admin/');
       let session = resolveSession(db, config, requestContext, { touch: readOnly });
       if (!publicRoute && !session) return send(401, { error: '请先登录' });
@@ -111,20 +108,13 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
         }
         if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') return send(415, { error: '只接受 JSON' });
       }
-      const body = readOnly ? {} : await readBody(req, deviceAction === 'result' ? 512 * 1024 : method === 'POST' && url.pathname === '/api/sources/import-opml' ? MAX_OPML_BODY : MAX_BODY);
+      const body = readOnly ? {} : await readBody(req, method === 'POST' && url.pathname === '/api/sources/import-opml' ? MAX_OPML_BODY : MAX_BODY);
       // 等待请求体期间，会话可能已被改密、停用或退出。
       if (!readOnly && session) session = resolveSession(db, config, requestContext);
       if (!publicRoute && !session) return send(401, { error: '请先登录' });
       if (adminRoute && session.user.role !== 'owner') return send(403, { error: '仅管理员可执行此操作' });
-      if (deviceAction) {
-        // 授权链接指向本站的公开地址；仅回环监听时直接沿用请求来源。
-        const from = `${requestProtocol(req, config)}://${requestHost(req, config)}`;
-        const own = URL.canParse(from) && new URL(from).origin;
-        const origin = own && (publicOrigins.has(own) || !config.allowRemote) ? own : [...publicOrigins][0] ?? own;
-        return send(200, config.deviceModels.handle(deviceAction, req.headers, body, { ip: clientIp(req, config), origin }));
-      }
       Object.assign(requestContext, session);
-      if (adminRoute || url.pathname.startsWith('/api/auth/')) {
+      if (url.pathname.startsWith('/api/admin/users') || url.pathname.startsWith('/api/auth/')) {
         return send(200, await auth(method, url.pathname, body, requestContext));
       }
       const out = await api(method, url.pathname, Object.fromEntries(url.searchParams), body, requestContext);

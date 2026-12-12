@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>模型连接 · A / B 效果图</title>
+<link rel="stylesheet" href="../me-v3/shared.css">
+<style>
+body { background: var(--surface-2); }
+.hub { display: grid; grid-template-columns: 340px minmax(0, 1fr); height: 100vh; }
+.info { padding: 24px 22px; overflow: auto; display: grid; gap: 22px; align-content: start; background: var(--bg); border-right: 1px solid var(--line); }
+.info h1 { font: 700 var(--fs-xl)/1.3 var(--font-serif); }
+.info .lede { font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.7; }
+.vs { display: grid; gap: 8px; }
+.v { text-align: left; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); display: grid; gap: 4px; transition: all .15s var(--ease); }
+.v:hover { border-color: var(--line-strong); }
+.v.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.v b { font: 700 var(--fs-md) var(--font-serif); display: flex; gap: 8px; align-items: baseline; }
+.v b i { font-style: normal; font: 800 var(--fs-lg) var(--font-sans); color: var(--accent); }
+.v span { font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.55; }
+.ctrls { display: grid; gap: 10px; }
+.seg { display: flex; padding: 3px; border-radius: 10px; background: var(--surface-2); gap: 2px; }
+.seg button { flex: 1; height: 30px; border: 0; border-radius: 8px; background: none; font-size: var(--fs-sm); color: var(--ink-3); }
+.seg button.on { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-card); }
+.detail { display: grid; gap: 14px; font-size: var(--fs-sm); line-height: 1.7; }
+.detail h3 { font-size: var(--fs-xs); color: var(--ink-3); letter-spacing: .06em; margin-bottom: 4px; }
+.detail ul { margin: 0; padding-left: 16px; display: grid; gap: 4px; color: var(--ink-2); }
+.detail p { color: var(--ink-2); }
+.try { padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); }
+.try ol { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.stage { display: grid; place-items: center; overflow: auto; padding: 18px; }
+.frame { width: 100%; height: 100%; border: 0; border-radius: 14px; background: var(--bg); box-shadow: var(--shadow-modal); transition: width .35s var(--ease), height .35s var(--ease); }
+.frame.mobile { width: 390px; height: 844px; max-height: 100%; border-radius: 36px; border: 10px solid #111; }
+.open { font-size: var(--fs-xs); }
+@media (max-width: 900px) { .hub { grid-template-columns: 1fr; height: auto; } .stage { height: 90vh; padding: 0; } .frame { border-radius: 0; } }
+
+.eyebrow { font-size: var(--fs-xs); color: var(--ink-3); letter-spacing: .06em; }
+.link { color: var(--accent); text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="hub">
+  <aside class="info">
+    <div style="display:grid;gap:8px">
+      <span class="eyebrow">小念 Nian · 设置 → 模型连接 · 2026-12-11</span>
+      <h1>模型连接 · 两版效果图</h1>
+      <p class="lede">两版都已<b>删掉「本机订阅的电脑」</b>，只留「自己的 Key」一种方式。共同的升级：<b>粘贴 Key 自动认出是哪家、自动检查并拉取模型</b>；错误给人话原因和下一步；默认模型 + 分工可以<b>跨服务商</b>挑；每项工作显示<b>预计每月花费</b>；顶部看得到近 7 天用量。</p>
+    </div>
+    <div class="vs" id="vs"></div>
+    <div class="ctrls">
+      <div class="seg" id="dev"><button data-v="desktop" class="on">桌面</button><button data-v="mobile">手机</button></div>
+      <div class="seg" id="theme"><button data-v="light" class="on">亮</button><button data-v="dark">暗</button></div>
+      <div class="seg" id="state"><button data-v="returning" class="on">已连 3 家（1 家出错）</button><button data-v="new">新用户</button></div>
+      <a class="link open" id="open" target="_blank">在新标签页打开这一版 ↗</a>
+    </div>
+    <div class="detail" id="detail"></div>
+  </aside>
+  <main class="stage"><iframe class="frame" id="frame" title="效果图"></iframe></main>
+</div>
+<script>
+const V = {
+  a: {
+    name: '服务商目录', tag: '左列表右详情 · 像 Cherry Studio / LobeHub',
+    one: '左边列出所有服务商（已连接的在上，带状态点），右边是选中这家的详情：Key、检查结果、模型列表。最上面固定一项「用哪个模型」，管默认模型和分工。',
+    idea: '把「连接」从三步弹窗改成「目录 + 详情」：想连哪家就点哪家，粘 Key 即自动检查；每家的模型直接列出来，标上下文、单价、适合写卡 / 便宜快，在这里一键「设为默认」。分工单独放在「用哪个模型」页，带省钱 / 均衡 / 效果优先预设和每月花费估算。',
+    solve: ['<b>没连的服务商也在列表里</b>：点开就是三步引导（去官网拿 Key → 粘贴 → 自动检查），不用先「添加连接」再选', '粘错家会提示「这像是 Anthropic 的 Key」，一键换过去', '每家一个启用开关，出错的在列表里直接标红，「用哪个模型」页顶上提示「去处理」', '模型行上直接看到它「用在：默认 / 写卡」', '手机上是两层：列表 → 详情'],
+    cost: ['熟悉 AI 客户端的人一看就懂，扩展到更多服务商最从容', '弹窗要加宽到约 1040px 才放得下两列；信息密度高，新手第一眼略多', '「连接」和「用哪个模型」分在两页，要来回切'],
+    try: ['左边点「OpenRouter」看出错状态，点「重新检查」', '点「通义千问」，粘一把 Key（如 sk-ant-xxxxxxxxxxxxxxxxxxxx 会被认成 Anthropic）', '在某个模型上点「设为默认」', '点「用哪个模型」，切换省钱 / 均衡 / 效果优先，看每月花费', '切到「新用户」，从「DeepSeek」走一遍'],
+  },
+  b: {
+    name: '一页说清', tag: '单列 · 状态 → 连接卡片 → 用哪个模型', star: true,
+    one: '一页从上往下读完：顶部一句话说清「小念现在正常吗、用的什么、花了多少」，中间是连接卡片，底下是用哪个模型。添加连接就是一个「粘贴 Key」的大输入框。',
+    idea: '小念的用户大多不是在调模型的人，他们只关心「能不能用、贵不贵」。所以把状态放最上面；添加连接压成一步：粘贴 Key → 自动认出服务商 → 逐项打勾（认出 / 验证 / 拉模型）→ 连上后直接问「要让 Claude Sonnet 5.5 负责写卡吗？每月约 $1.6」。分工默认收起，三张预设卡标好每月价格，选一张就行。',
+    solve: ['<b>一步连上</b>：认得出前缀的 Key（sk-ant- / sk-or- / sk-proj- …）粘完自动开始，不用先选服务商', '没 Key 的人点服务商小卡就出「去官网拿 Key ↗」', '连接卡片显示状态、Key 末四位、上次检查时间；出错卡片标红并写明怎么办，⋯ 里重新检查 / 换 Key / 暂停 / 断开', '预设卡直接比较三种方案的每月花费；想细调再展开「按工作分开选」', '新用户首屏就是粘贴框，下面「用哪个模型」灰着等连上'],
+    cost: ['最贴近你给的第 4 张参考图和 Dify 的卡片式，新手最容易懂，弹窗宽度不变', '服务商多了以后只能靠卡片 + ⋯ 菜单，不如目录式好浏览单家的全部模型', '某家的完整模型列表只在选择器里看'],
+    try: ['点「添加连接」，粘 sk-ant-demo-0000 看自动识别和逐项打勾', '连上后点「好，用它写卡」', '粘一把含 bad 的 Key 看错误提示', 'OpenRouter 卡片上点「重新检查」两次', '点三张预设卡比价，再展开「按工作分开选」', '切到「新用户」'],
+  },
+};
+const st = { v: 'b', dev: 'desktop', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', state: 'returning' };
+const $ = (s) => document.querySelector(s);
+function draw() {
+  document.documentElement.dataset.theme = st.theme;
+  $('#vs').innerHTML = Object.entries(V).map(([k, x]) => `<button class="v ${st.v === k ? 'on' : ''}" data-k="${k}"><b><i>${k.toUpperCase()}</i>${x.name}${x.star ? ' <span style="font:600 11px var(--font-sans);color:var(--accent)">· 推荐</span>' : ''}</b><span>${x.tag}</span></button>`).join('');
+  const x = V[st.v];
+  $('#detail').innerHTML = `<p><b>${x.one}</b></p>
+    <div><h3>思路</h3><p>${x.idea}</p></div>
+    <div><h3>解决了什么</h3><ul>${x.solve.map((s) => `<li>${s}</li>`).join('')}</ul></div>
+    <div><h3>取舍</h3><ul>${x.cost.map((s) => `<li>${s}</li>`).join('')}</ul></div>
+    <div class="try"><h3>建议这样试</h3><ol>${x.try.map((s) => `<li>${s}</li>`).join('')}</ol></div>`;
+  const src = `${st.v}.html?theme=${st.theme}&state=${st.state}`;
+  if ($('#frame').getAttribute('src') !== src) $('#frame').src = src;
+  $('#frame').className = 'frame ' + st.dev;
+  $('#open').href = src;
+  for (const k of ['dev', 'theme', 'state']) $('#' + k).querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === st[k]));
+}
+$('#vs').onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { st.v = b.dataset.k; draw(); } };
+for (const k of ['dev', 'theme', 'state']) $('#' + k).onclick = (e) => { const b = e.target.closest('button'); if (b) { st[k] = b.dataset.v; draw(); } };
+const h = location.hash.slice(1); if (V[h]) st.v = h;
+draw();
+</script>
+</body>
+</html>

@@ -9,13 +9,13 @@ const expiredBefore = now => new Date(now - cacheTtlMs).toISOString();
 const zeroUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, attempts: 0 };
 
 export function withCallLog(llm, db) {
-  function record(req, started, outcome, result, err) {
+  function record(req, started, outcome, result, err, identity) {
     try {
       const usage = outcome === 'cached' ? zeroUsage : result?.usage ?? err?.meta?.usage;
       db.run(`INSERT INTO llm_calls
-        (user_id,day,step,scope,model,input,output,cache_read,cache_write,reasoning,attempts,ms,outcome,error_code,created_at)
-        VALUES ($user,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      req.day ?? null, req.step ?? null, req.scope ?? null, result?.model || err?.meta?.model || req.model || null,
+        (user_id,day,step,scope,provider,model,input,output,cache_read,cache_write,reasoning,attempts,ms,outcome,error_code,created_at)
+        VALUES ($user,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      req.day ?? null, req.step ?? null, req.scope ?? null, identity?.provider ?? null, result?.model || err?.meta?.model || identity?.model || req.model || null,
       usage?.input ?? usage?.input_tokens ?? usage?.prompt_tokens ?? null,
       usage?.output ?? usage?.output_tokens ?? usage?.completion_tokens ?? null,
       usage?.cacheRead ?? usage?.cache_read_input_tokens ?? usage?.prompt_tokens_details?.cached_tokens ?? usage?.prompt_cache_hit_tokens ?? null,
@@ -32,8 +32,8 @@ export function withCallLog(llm, db) {
       let key;
       let identity;
       try {
-        if (cacheSteps.has(req.step)) identity = llm.identity?.(req.step);
-        if (identity) {
+        identity = llm.identity?.(req.step);
+        if (identity && cacheSteps.has(req.step)) {
           const { model, provider, baseUrl } = identity;
           const { step, scope, system, shared = '', user, schema } = req;
           const payload = JSON.stringify({ model, provider, baseUrl, step, scope, system, shared, user, schema: z.toJSONSchema(schema) });
@@ -42,7 +42,7 @@ export function withCallLog(llm, db) {
             key, expiredBefore(Date.now()));
           if (row) {
             const result = { data: JSON.parse(row.data), usage: null, model: row.model, cached: true };
-            record(req, started, 'cached', result);
+            record(req, started, 'cached', result, null, identity);
             return result;
           }
         }
@@ -52,10 +52,10 @@ export function withCallLog(llm, db) {
       try {
         result = await llm.json(req);
       } catch (err) {
-        record(req, started, err instanceof LlmPending ? 'pending' : 'error', null, err);
+        record(req, started, err instanceof LlmPending ? 'pending' : 'error', null, err, identity);
         throw err;
       }
-      record(req, started, 'ok', result);
+      record(req, started, 'ok', result, null, identity);
       if (key) {
         try {
           const now = Date.now();

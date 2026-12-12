@@ -7,6 +7,7 @@ import { getSettings } from './settings.js';
 import { sourceRunnable, sourceWebsite } from './pipeline/sources.js';
 
 import { getMe } from './me.js';
+import { sourceStats, sourcesView } from './source-pool.js';
 import { funnel, listShifts } from './signals.js';
 import { cardSnapshot, trialDay, waitView } from './follow-views.js';
 import { buildFollow } from './follow-state.js';
@@ -73,16 +74,26 @@ export function buildState({ db, config, llm, day }) {
   const scannedThisMonth = db.get(`SELECT COUNT(*) AS n FROM ${visibleItems} WHERE day >= ?`, monthFrom).n;
   const minutes = Math.round(minutesSpent(db, config.tz, monthFrom, day) / 60000);
 
+  const canManage = db.user?.role === 'owner';
+  const statsOf = sourceStats(db, visibleItems, day);
   const sources = db.all(`WITH scanned AS (
-    SELECT source_id, COUNT(*) AS n FROM ${visibleItems} WHERE day BETWEEN ? AND ? GROUP BY source_id
+    SELECT source_id, COUNT(*) AS n, COUNT(*) FILTER (WHERE NULLIF(shift_id, '') IS NOT NULL
+      OR (public_shift_id IS NULL AND shared_shift_id=legacy_shift_id AND rescued=0)) AS used
+    FROM ${visibleItems} WHERE day BETWEEN ? AND ? GROUP BY source_id
   ), picked AS (
     SELECT i.source_id, COUNT(DISTINCT c.id) AS n FROM cards c JOIN ${visibleItems} i ON i.shift_id = c.shift_id
     WHERE c.user_id=$user AND c.day BETWEEN ? AND ? GROUP BY i.source_id
-  ) SELECT s.*, COALESCE(scanned.n, 0) AS scanned, COALESCE(picked.n, 0) AS picked
+  ) SELECT s.*, COALESCE(scanned.n, 0) AS scanned, COALESCE(scanned.used, 0) AS used, COALESCE(picked.n, 0) AS picked
     FROM ${visibleSources} s LEFT JOIN scanned ON scanned.source_id = s.id LEFT JOIN picked ON picked.source_id = s.id
     ORDER BY s.builtin DESC, s.created_at`, weekFrom, day, weekFrom, day).map(s => {
       const cfg = JSON.parse(s.config);
+      const isPublic = s.owner_user_id === null && Boolean(s.builtin);
+      let funnelX = null;
+      try { funnelX = s.fetch_stats ? JSON.parse(s.fetch_stats) : null; } catch { funnelX = null; }
       return {
+        public: isPublic, origin: s.origin || (isPublic ? 'system' : 'private'), used: s.used, cards: s.picked, funnel: funnelX,
+        ...statsOf(s.id, isPublic),
+        removable: isPublic ? canManage && s.origin !== 'system' : !s.builtin,
         id: s.id, kind: s.kind, name: s.name, desc: s.descr, on: Boolean(s.enabled), builtin: Boolean(s.builtin),
         runnable: sourceRunnable({ ...s, config: cfg }, config),
         scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
@@ -104,11 +115,19 @@ export function buildState({ db, config, llm, day }) {
     : null;
   const seenAt = db.kvGet(`seen:${day}`);
 
-  const followDrops = db.all('SELECT id, text, status, created_at FROM drops WHERE user_id = $user ORDER BY created_at DESC LIMIT 20').map((d) => ({
+  const dropRows = db.all(`SELECT id, text, status, created_at, dest,
+    CASE WHEN json_valid(article) THEN json_extract(article, '$.quality') END AS quality,
+    CASE WHEN json_valid(article) THEN NULLIF(json_extract(article, '$.title'), '') END AS title,
+    CASE WHEN json_valid(article) THEN json_extract(article, '$.chars') END AS chars
+    FROM drops WHERE user_id = $user ORDER BY created_at DESC, rowid DESC LIMIT 20`);
+  const followDrops = dropRows.map((d) => ({
     id: d.id, text: d.text, status: d.status === 'new' ? '收到。读完后，下一次的卡里给你结论。' : d.status === 'queued' ? '正在读。' : d.status,
     createdAt: d.created_at,
   }));
-  const drops = followDrops.map(({ id, text, status }) => ({ id, text, status }));
+  const drops = followDrops.map(({ id, text, status, createdAt }, i) => {
+    const { dest, quality, title, chars } = dropRows[i];
+    return { id, text, status, at: createdAt, dest, quality, title, chars };
+  });
   const counts = { today: funnel(db, day, day), week: funnel(db, weekFrom, day) };
   const emergingItems = listShifts(db, { from: day, to: day, stage: 'emerging' });
   const emptyNote = cards.length ? '' : (db.kvGet(`empty:${day}`) || '');
@@ -154,6 +173,7 @@ export function buildState({ db, config, llm, day }) {
       entries,
     },
     sources,
+    sourcesView: sourcesView(db, config, day, runRow, stats, counts.today),
     funnel: counts,
     drops,
     signals: { funnel: counts, shifts: counts.today.formed, emerging: counts.today.emerging, emergingItems, sources, drops },

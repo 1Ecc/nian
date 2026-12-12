@@ -6,7 +6,7 @@ import test from 'node:test';
 import { z } from 'zod';
 import { maintainDb, openDb } from '../server/db.js';
 import { withCallLog } from '../server/llm/calls.js';
-import { activateConnection, saveConnection } from '../server/llm/connections.js';
+import { connect, setRouting } from '../server/llm/connections.js';
 import { createFixtureLlm, createSwitchableLlm, LlmError } from '../server/llm/index.js';
 import { createOpenAiLlm } from '../server/llm/openai.js';
 
@@ -108,12 +108,10 @@ test('结果缓存使用实际步骤模型，按连接、账号与结构区分�
   const user = { id: 'u1', role: 'member' };
   const db = openDb(':memory:').forUser(user);
   t.after(() => db.close());
-  const byok = { providerId: 'deepseek', mode: 'byok', apiKey: 'example-key', siftModel: 'deepseek-flash', translateModel: 'writer' };
-  const first = saveConnection(config, byok, user);
-  const second = saveConnection(config, { ...byok, siftModel: 'deepseek-v4-pro' }, user);
-  const third = saveConnection(config, { ...byok, baseUrl: 'https://other.example/v1' }, user);
-  const rotated = saveConnection(config, { ...byok, apiKey: 'rotated-key' }, user);
-  activateConnection(config, first, user);
+  const scoped = { ...config, user };
+  const byok = { providerId: 'deepseek', apiKey: 'example-key' };
+  const deps = { fetchImpl: async () => Response.json({ data: ['deepseek-flash', 'deepseek-v4-pro'] }) };
+  const { connectionId } = await connect(scoped, byok, deps);
   const models = [];
   const llm = createSwitchableLlm(config, {
     fetchImpl: async (_url, init) => {
@@ -123,11 +121,11 @@ test('结果缓存使用实际步骤模型，按连接、账号与结构区分�
     },
   }).forUser(user);
   const logged = withCallLog(llm, db);
-  assert.deepEqual(llm.identity('rank'), { model: 'deepseek-flash', provider: 'openai', baseUrl: 'https://api.deepseek.com/v1' });
+  assert.deepEqual(llm.identity('rank'), { model: 'deepseek-flash', provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1' });
   assert.equal((await logged.json(req)).model, 'deepseek-flash');
   assert.deepEqual(await logged.json({ ...req, model: '另一个过时模型', day: '2026-12-09' }),
     { data: { ok: true }, usage: null, model: 'deepseek-flash', cached: true });
-  activateConnection(config, rotated, user);
+  await connect(scoped, { ...byok, apiKey: 'rotated-key' }, deps);
   llm.reload();
   assert.equal((await logged.json(req)).cached, true);
   assert.deepEqual(models, ['deepseek-flash']);
@@ -137,10 +135,12 @@ test('结果缓存使用实际步骤模型，按连接、账号与结构区分�
 
   assert.equal((await logged.json({ ...req, schema: z.object({ ok: z.boolean() }) })).cached, undefined);
   assert.equal((await withCallLog(llm, db.forUser('u2')).json(req)).cached, undefined);
-  activateConnection(config, second, user);
+  const routing = { default: { connectionId, model: 'deepseek-flash' }, write: null, sift: null, refine: null, learn: null };
+  setRouting(scoped, { ...routing, sift: { connectionId, model: 'deepseek-v4-pro' } });
   llm.reload();
   assert.equal((await logged.json(req)).model, 'deepseek-v4-pro');
-  activateConnection(config, third, user);
+  await connect(scoped, { ...byok, baseUrl: 'https://other.example/v1' }, deps);
+  setRouting(scoped, routing);
   llm.reload();
   assert.equal((await logged.json(req)).cached, undefined);
   assert.deepEqual(models, ['deepseek-flash', 'deepseek-flash', 'deepseek-flash', 'deepseek-v4-pro', 'deepseek-flash']);

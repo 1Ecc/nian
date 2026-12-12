@@ -9,7 +9,7 @@ import { startThemeSync } from './core/theme.js';
 import { AuthDialog, GuestPreviewDialog, bootSession, signOut } from './features/auth/index.js';
 import { DropDialog } from './features/drop/index.js';
 import { FollowDialogs } from './features/follow/index.js';
-import { DeviceAuthDialog, SettingsDialog } from './features/settings/index.js';
+import { SettingsDialog } from './features/settings/index.js';
 import { startRunPolling } from './features/shared/run.js';
 import { Shell, syncRouteFromHash } from './features/shell/index.js';
 import { startTodaySeenSync } from './features/today/index.js';
@@ -23,7 +23,6 @@ function Screen() {
     <${SettingsDialog} />
     <${FollowDialogs} />
     <${DropDialog} />
-    <${DeviceAuthDialog} />
     <${GuestPreviewDialog} />
     <${AuthDialog} />
   `;

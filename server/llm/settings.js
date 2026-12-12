@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { UserError } from '../follow.js';
 import { secretsRoot, writeSecret } from '../secrets.js';
-import { activeRuntime, activateConnection, endpoint, rejectCliCommand, saveConnection } from './connections.js';
+import { activeRuntime, saveLegacySettings } from './connections.js';
+import { endpoint } from './model-list.js';
 
 /** 常见的 OpenAI 兼容服务。模型名各家常变，不预填，由用户照服务商控制台里的名字填。 */
 export const PRESETS = [
@@ -17,7 +18,7 @@ export const PRESETS = [
   { id: 'ollama', name: 'Ollama（本机模型，不用密钥）', baseUrl: 'http://localhost:11434/v1' },
 ];
 
-const PROVIDERS = new Set(['anthropic', 'openai', 'cli', 'manual', 'none']);
+const PROVIDERS = new Set(['anthropic', 'openai', 'manual', 'none']);
 const file = (config) => path.join(secretsRoot(config), 'llm.json');
 
 export function loadSettings(config) {
@@ -36,7 +37,6 @@ export function applySettings(config) {
     provider: s.provider,
     apiKey: s.apiKey || '',
     baseUrl: s.baseUrl || '',
-    cliCommand: s.cliCommand || '',
     siftModel: s.siftModel || (s.provider === 'anthropic' ? 'claude-opus-5-5' : s.translateModel || ''),
     translateModel: s.translateModel || (s.provider === 'anthropic' ? 'claude-opus-5-5' : s.siftModel || ''),
   });
@@ -44,9 +44,9 @@ export function applySettings(config) {
 }
 
 export function saveSettings(config, input) {
-  rejectCliCommand(input.cliCommand);
+  if (input.cliCommand || input.provider === 'cli' || input.provider === 'codex') throw new UserError('请选择自带密钥的服务商');
   const scoped = Boolean(config.user);
-  const prev = scoped ? {} : loadSettings(config) || {};
+  const prev = loadSettings(config) || {};
   const provider = PROVIDERS.has(input.provider) ? input.provider : 'none';
   const str = (v, max) => String(v ?? '').trim().slice(0, max);
   const baseUrl = String(input.baseUrl ?? '').trim() ? endpoint(input.baseUrl) : '';
@@ -60,16 +60,8 @@ export function saveSettings(config, input) {
     siftModel: str(input.siftModel, 100),
     translateModel: str(input.translateModel, 100),
   };
-  if (scoped) {
-    if (['anthropic', 'openai'].includes(provider)) {
-      const id = saveConnection(config, { ...next, mode: 'byok', providerId: provider });
-      activateConnection(config, id);
-    } else if (provider === 'none') {
-      activateConnection(config, null);
-    } else {
-      throw new UserError('请在新版模型连接中配置本机订阅', 403);
-    }
-  } else writeSecret(file(config), next);
+  if (scoped) saveLegacySettings(config, next);
+  else writeSecret(file(config), next);
   return next;
 }
 

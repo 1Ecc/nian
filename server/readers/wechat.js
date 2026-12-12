@@ -28,11 +28,12 @@ export function wechatBizFromHtml(html) {
   try { return decodeURIComponent(param); } catch { return ''; }
 }
 
-export function parseWechat(html, url) {
+export function parseWechat(html, url, max = 3000) {
   const { document } = parseHTML(html);
   const content = document.querySelector('#js_content');
   for (const node of content?.querySelectorAll('script, style, noscript') ?? []) node.remove();
-  const text = plainText(content, 3000);
+  const images = content?.querySelectorAll('img').length ?? 0;
+  const text = plainText(content, max);
   if (!text && /环境异常|完成验证/.test(html)) throw new WechatVerificationError();
   if (!text) throw new Error('没有读到公众号正文');
   const title = document.querySelector('meta[property="og:title"]')?.getAttribute('content')?.trim()
@@ -42,5 +43,5 @@ export function parseWechat(html, url) {
     || document.querySelector('#js_name')?.textContent.trim();
   const ct = pageVar(html, 'ct');
   const date = new Date(/^\d+$/.test(ct) ? Number(ct) * 1000 : NaN);
-  return { title, text, author: name ? `公众号：${name}` : '', publishedAt: Number.isFinite(+date) ? date.toISOString() : null, url, kind: 'wechat' };
+  return { title, text, author: name ? `公众号：${name}` : '', publishedAt: Number.isFinite(+date) ? date.toISOString() : null, url, kind: 'wechat', images };
 }

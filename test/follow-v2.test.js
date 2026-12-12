@@ -249,7 +249,7 @@ test('state.follow 字段完整、读取真实统计，并完整保留旧版顶�
   db.run("UPDATE ledger SET tag='放对了', evidence_url=? WHERE id='l-c2'", link);
   const state = await json('/api/state');
   const legacy = ['day', 'maxCards', 'llm', 'profile', 'profileReady', 'profileMissing', 'run', 'cards', 'backlog', 'emptyNote', 'seenAt',
-    'finishedAt', 'today', 'trying', 'waiting', 'ledger', 'sources', 'funnel', 'drops', 'signals', 'me', 'push'];
+    'finishedAt', 'today', 'trying', 'waiting', 'ledger', 'sources', 'sourcesView', 'funnel', 'drops', 'signals', 'me', 'push'];
   const keys = (object) => Object.keys(object).sort();
   assert.deepEqual(keys(state), [...legacy, 'follow', 'brand', 'settings'].sort());
   assert.deepEqual(keys(state.follow), ['achievements', 'drops', 'history', 'records', 'seals', 'slots', 'stats', 'trials', 'waits', 'works']);
@@ -260,8 +260,9 @@ test('state.follow 字段完整、读取真实统计，并完整保留旧版顶�
   assert.deepEqual(keys(state.follow.trials[0]),
     ['cardId', 'day', 'due', 'goal', 'id', 'notes', 'pass', 'serial', 'startDay', 'steps', 'stop', 'tier', 'title', 'total', 'weeklyHours'].sort());
   assert.deepEqual(keys(state.trying[0]), ['id', 'goal', 'title', 'day', 'total', 'steps', 'pass', 'stop', 'result', 'fromToday', 'due'].sort());
-  assert.deepEqual(state.follow.drops, [{ ...state.drops[0], createdAt: AT }]);
-  assert.deepEqual(state.drops[0], { id: 'sample', text: '一条线索', status: '收到。读完后，下一次的卡里给你结论。' });
+  const drop = { id: 'sample', text: '一条线索', status: '收到。读完后，下一次的卡里给你结论。' };
+  assert.deepEqual(state.follow.drops, [{ ...drop, createdAt: AT }]);
+  assert.deepEqual(state.drops[0], { ...drop, at: AT, dest: 'daily', quality: null, title: null, chars: null });
   assert.deepEqual(state.follow.stats, { worksCount: 0, decidedCount: 2, filteredNoise: 3, savedHours: 4 });
   assert.deepEqual(state.follow.records[0], {
     id: 'l-c2', cardId: 'c2', kind: 'pass', title: state.cards[1].title, date: DAY, outcome: state.ledger.entries[0].outcome,

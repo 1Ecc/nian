@@ -139,7 +139,8 @@ test('Claude 接入：请求带模型、强度和输出结构；拒答和截断�
 
 test('接口：读状态、拍板、挡跨站请求、不许读 web 目录之外的文件', async () => {
   const { db, config, llm } = await withCards();
-  const server = createServer({ config: { ...config, webWatch: false }, db, llm, now: () => new Date(`${DAY}T02:00:00Z`) });
+  const server = createServer({ config: { ...config, webWatch: false }, db, llm,
+    ctx: { fetchImpl: async () => new Response(null, { status: 404 }) }, now: () => new Date(`${DAY}T02:00:00Z`) });
   const request = (path, init) => requestInProcess(server, path, init);
   const post = (path, body, headers = {}) => request(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
@@ -159,13 +160,12 @@ test('接口：读状态、拍板、挡跨站请求、不许读 web 目录之外
   assert.equal(drop.drops.length, 1);
 });
 
-test('模型配置：密钥只写不读；OpenAI 兼容接口能解析并在不合结构时重试；订阅命令行的错误说得清', async () => {
+test('模型配置：密钥只写不读；OpenAI 兼容接口能解析并在不合结构时重试', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
   const { applySettings, publicSettings, saveSettings } = await import('../server/llm/settings.js');
   const { createOpenAiLlm } = await import('../server/llm/openai.js');
-  const { createCliLlm } = await import('../server/llm/cli.js');
   const { config } = setup();
   const cfg = { ...config, root: fs.mkdtempSync(path.join(os.tmpdir(), 'nian-llm-')), llm: { ...config.llm } };
 
@@ -201,12 +201,7 @@ test('模型配置：密钥只写不读；OpenAI 兼容接口能解析并在不�
   assert.match(sent[0].body.messages[0].content, /JSON Schema/);
   assert.equal(sent[0].body.thinking, undefined, '不向通用接口发送 DeepSeek 专用参数');
 
-  const cli = (reply) => createCliLlm(cfg, { runImpl: async (cmd, args, input) => { assert.ok(args.includes('--json-schema')); assert.equal(input, 'u'); return reply; } });
-  const req = { step: 'sift', model: '', system: 's', user: 'u', schema: SiftOutput };
-  assert.deepEqual((await cli({ code: 0, out: JSON.stringify({ is_error: false, structured_output: good }), err: '' }).json(req)).data, good);
-  assert.deepEqual((await cli({ code: 0, out: JSON.stringify({ is_error: false, result: JSON.stringify(good) }), err: '' }).json(req)).data, good);
-  await assert.rejects(cli({ code: 1, out: JSON.stringify({ is_error: true, result: 'Not logged in · Please run /login' }), err: '' }).json(req), /还没登录/);
-  await assert.rejects(createCliLlm({ ...cfg, llm: { ...cfg.llm, cliCommand: 'nian-no-such-command' } }).json(req), /找不到命令/);
+
 });
 
 test('DeepSeek 归并把输出额度留给 JSON，写卡保留默认思考模式', async () => {

@@ -5,8 +5,6 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createApi, setup } from './helpers.js';
-import { saveConnection } from '../server/llm/connections.js';
-import { listProviderModels } from '../server/llm/model-list.js';
 import { buildProviders, loadCatalog } from '../server/llm/providers.js';
 import { buildSnapshot, PROVIDER_MAP } from '../scripts/sync-model-catalog.mjs';
 import { channels, sendAll } from '../server/push.js';
@@ -45,8 +43,6 @@ function isolated(t) {
   t.after(() => { db.close(); fs.rmSync(config.root, { recursive: true, force: true }); });
   return { config, db };
 }
-const byok = (extra = {}) => ({ name: 'x', mode: 'byok', providerId: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: KEY, translateModel: 'w', siftModel: 's', ...extra });
-
 // ---------- 目录快照 ----------
 
 test('目录快照：已提交且覆盖各服务商；坏快照回退手写清单；buildSnapshot 过滤并排序', () => {
@@ -68,88 +64,28 @@ test('目录快照：已提交且覆盖各服务商；坏快照回退手写清�
   assert.deepEqual(snap.providers.deepseek.models[0], { id: 'new', name: 'new', contextWindow: 1000, inputCostPerM: 1, outputCostPerM: 2, structuredOutput: true, toolCall: false, releaseDate: '2026-01-01' });
 });
 
-test('GET /api/model-config 保留 models 为 id 数组，并附 modelInfo', async (t) => {
-  const { config, db } = isolated(t);
-  const api = createApi({ config, db, llm: { name: 'none', live: false, json() {} } });
-  const out = await api('GET', '/api/model-config', {}, {});
-  const p = out.providers.find((x) => x.id === 'deepseek');
-  assert.ok(p.models.every((m) => typeof m === 'string'));
-  assert.ok(p.modelInfo[p.models[0]].releaseDate);
-  assert.ok(out.catalogSyncedAt);
-});
-
-// ---------- 获取模型列表 ----------
-
-test('获取模型列表：OpenAI 兼容成功、合并目录、带 Bearer，且不回显密钥', async (t) => {
+test('连接时向服务商发 GET，合并目录并过滤重复和可能回显密钥的模型', async t => {
   const { config, db } = isolated(t);
   const known = loadCatalog().providers.deepseek.models[0].id;
-  const f = await fake(t, () => [200, { data: [{ id: 'zzz-custom' }, { id: known }, { id: known }, { id: 'aaa-custom' }] }]);
-  const api = createApi({ config, db, llm: { name: 'none', live: false, json() {} }, ctx: { llmDeps: { fetchImpl: f.fetchImpl } } });
-  const out = await api('POST', '/api/model-config/models', {}, { providerId: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: KEY });
+  const f = await fake(t, () => [200, { data: [{ id: known }, { id: known }, { id: 'outside' }, { id: KEY }] }]);
+  const api = createApi({ config, db, ctx: { llmDeps: { fetchImpl: f.fetchImpl } } });
+  const out = await api('POST', '/api/model-config/connect', {}, { providerId: 'deepseek', apiKey: KEY });
   assert.equal(out.ok, true);
-  assert.deepEqual(out.models.map((m) => m.id), [known, 'aaa-custom', 'zzz-custom']);
-  assert.equal(out.models[0].inCatalog, true);
-  assert.equal(typeof out.models[0].contextWindow, 'number');
-  assert.equal(out.models[1].inCatalog, false);
+  const models = out.config.connections[0].models;
+  assert.deepEqual(models.map(m => m.id), [known, 'outside']);
+  assert.equal(typeof models[0].contextWindow, 'number');
+  assert.equal(models[1].inCatalog, false);
   assert.equal(f.seen[0].method, 'GET');
   assert.equal(f.seen[0].url, '/v1/models');
-  assert.equal(f.seen[0].headers.authorization, `Bearer ${KEY}`);
+  assert.equal(f.seen[0].headers.authorization, 'Bearer ' + KEY);
   assert.ok(!JSON.stringify(out).includes(KEY));
-});
 
-test('获取模型列表：Anthropic 用 x-api-key；connectionId 复用已存密钥', async (t) => {
-  const { config, db } = isolated(t);
-  const f = await fake(t, () => [200, { data: [{ id: 'claude-x', display_name: 'Claude X' }] }]);
-  const id = saveConnection(config, byok({ providerId: 'anthropic', baseUrl: 'https://api.anthropic.com' }), { id: 'u1' });
-  const user = { id: 'u1' };
-  const out = await listProviderModels({ ...config, user }, { connectionId: id }, { fetchImpl: f.fetchImpl });
-  assert.equal(out.ok, true);
-  assert.equal(out.models[0].name, 'Claude X');
-  assert.equal(f.seen[0].url, '/v1/models?limit=1000');
-  assert.equal(f.seen[0].headers['x-api-key'], KEY);
-  assert.ok(f.seen[0].headers['anthropic-version']);
-  assert.equal(f.seen[0].headers.authorization, undefined);
-  assert.ok(!JSON.stringify(out).includes(KEY));
-});
-
-test('获取模型列表：错误翻译成人话，且不带上游原文或密钥', async (t) => {
-  const { config } = isolated(t);
-  const cases = [[401, 'invalid_key', /Key 无效/], [403, 'invalid_key', /Key 无效/], [402, 'insufficient_balance', /余额不足/],
-    [404, 'bad_endpoint', /地址不对或服务不可用/], [503, 'bad_endpoint', /地址不对或服务不可用/]];
-  for (const [status, code, re] of cases) {
-    const f = await fake(t, () => [status, { error: `upstream says ${KEY}` }]);
-    const out = await listProviderModels({ ...config, user: { id: 'u1' } }, { providerId: 'openai', apiKey: KEY }, { fetchImpl: f.fetchImpl });
-    assert.equal(out.ok, false);
-    assert.equal(out.code, code);
-    assert.match(out.error, re);
-    assert.ok(!JSON.stringify(out).includes(KEY) && !out.error.includes('upstream'));
-  }
-  const net = await listProviderModels({ ...config, user: { id: 'u1' } }, { providerId: 'openai', apiKey: KEY }, { fetchImpl: async () => { throw new Error(`boom ${KEY}`); } });
-  assert.deepEqual([net.ok, net.code], [false, 'network']);
-  assert.match(net.error, /网络不通/);
-  assert.ok(!JSON.stringify(net).includes(KEY));
-});
-
-test('获取模型列表：他人的 connectionId 被拒；订阅连接不拉取；私网地址被拒', async (t) => {
-  const { config } = isolated(t);
-  let called = 0;
-  const fetchImpl = async () => { called += 1; return new Response('{}'); };
-  const id = saveConnection(config, byok(), { id: 'alice' });
-  await assert.rejects(listProviderModels({ ...config, user: { id: 'bob' } }, { connectionId: id }, { fetchImpl }), /找不到这条连接/);
-  assert.equal(called, 0);
-  const out = await listProviderModels({ ...config, user: { id: 'alice' } }, { connectionId: id }, { fetchImpl: async () => new Response(JSON.stringify({ data: [{ id: 'm' }] })) });
-  assert.equal(out.ok, true);
-  await assert.rejects(listProviderModels({ ...config, user: { id: 'bob' } }, { providerId: 'custom', baseUrl: 'https://127.0.0.1/v1', apiKey: 'k' }, { fetchImpl }), /公网 HTTPS/);
-  await assert.rejects(listProviderModels({ ...config, user: { id: 'bob' } }, { providerId: 'custom', baseUrl: 'http://example.com/v1', apiKey: 'k' }, { fetchImpl }), /公网 HTTPS/);
-  assert.equal(called, 0);
-
-  // 订阅连接：直接写入连接文件，免去设备配对
-  const sub = { ...config, user: { id: 'carol' }, deviceModels: { owns: () => true } };
-  const subId = saveConnection(sub, { name: 's', mode: 'subscription', providerId: 'anthropic', deviceId: 'dev1' }, { id: 'carol' });
-  const res = await listProviderModels({ ...config, user: { id: 'carol' } }, { connectionId: subId }, { fetchImpl });
-  assert.deepEqual([res.ok, res.subscription, res.models], [true, true, []]);
-  assert.match(res.message, /不需要拉取/);
-  assert.equal(called, 0);
+  const claude = await api('POST', '/api/model-config/connect', {}, { providerId: 'anthropic', apiKey: KEY });
+  await api('POST', '/api/model-config/connections/' + claude.connectionId + '/check', {}, {});
+  assert.equal(f.seen[2].url, '/v1/models?limit=1000');
+  assert.equal(f.seen[2].headers['x-api-key'], KEY);
+  assert.ok(f.seen[2].headers['anthropic-version']);
+  assert.equal(f.seen[2].headers.authorization, undefined);
 });
 
 // ---------- 通知地址 ----------
@@ -212,4 +148,26 @@ test('设置：通知地址只写不读，返回掩码；可追加、去重、�
   saveSettings(db, config, { serverchanKey: 'SCTabcdef123456' });
   assert.equal(getSettings(db, config).pushChannels.serverchanConfigured, true);
   assert.equal(getSettings(db, config).pushChannels.notifyUrls.length, 1);
+});
+
+test('受限公网传输保留拉模型的 GET 方法，保留推理的 POST 正文', async t => {
+  const { default: https } = await import('node:https');
+  const { Readable, Writable } = await import('node:stream');
+  const { createPublicModelFetch } = await import('../server/llm/public-fetch.js');
+  const seen = [];
+  t.mock.method(https, 'request', (_url, options, respond) => {
+    const chunks = [];
+    return new Writable({
+      write(chunk, _encoding, next) { chunks.push(chunk); next(); },
+      final(next) {
+        seen.push([options.method, Buffer.concat(chunks).toString()]);
+        respond(Object.assign(Readable.from([Buffer.from('{}')]), { statusCode: 200, headers: {} }));
+        next();
+      },
+    });
+  });
+  const transport = createPublicModelFetch();
+  await transport('https://example.org/models', { method: 'GET' });
+  await transport('https://example.org/chat/completions', { method: 'POST', body: '{"model":"x"}' });
+  assert.deepEqual(seen, [['GET', ''], ['POST', '{"model":"x"}']]);
 });

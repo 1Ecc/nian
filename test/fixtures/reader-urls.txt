@@ -1,0 +1,23 @@
+# 「丢给小念」读链接的覆盖率评测样本（npm run eval:readers，会联网）。
+# 每行一个公开链接；# 开头是注释。登录墙站点（知乎、小红书、抖音、微博）不计入分母。
+https://mp.weixin.qq.com/s/DJbTeSLYLn3qVMPA2O_5_g
+https://x.com/karpathy/status/1886192184808149383
+https://www.bilibili.com/video/BV1GJ411x7h7
+https://github.com/mozilla/readability
+https://simonwillison.net/2024/Dec/31/llms-in-2024/
+https://www.anthropic.com/news/claude-3-5-sonnet
+https://openai.com/index/hello-gpt-4o/
+https://news.ycombinator.com/item?id=38309611
+https://paulgraham.com/greatwork.html
+https://www.ruanyifeng.com/blog/2024/01/weekly-issue-285.html
+https://sspai.com/post/73145
+https://36kr.com/p/2512342374812040
+https://www.infoq.cn/article/0j1y8xxkfmzsvgt2xybs
+https://huggingface.co/blog/smolagents
+https://stratechery.com/2024/the-gen-ai-bridge-to-the-future/
+https://www.theverge.com/2024/5/13/24155493/openai-gpt-4o-announcing
+https://arxiv.org/abs/1706.03762
+https://en.wikipedia.org/wiki/Large_language_model
+https://medium.com/@karpathy/software-2-0-a64152b37c35
+https://www.producthunt.com/products/cursor
+https://www.zhihu.com/question/589955237

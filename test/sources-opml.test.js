@@ -67,7 +67,8 @@ test('导入 OPML：跳过重复、拒绝内网与脚本地址、返回汇总，
   assert.equal(res.skipped, 1);
   assert.equal(res.invalid.length, 2);
   assert.ok(res.invalid.every(i => i.reason && i.url));
-  const mine = res.state.sources.filter(s => !s.builtin);
+  const mine = res.state.sources.filter(s => s.origin === 'admin');
+  assert.ok(mine.every(s => s.public && s.removable));
   assert.deepEqual(mine.map(s => s.name).sort(), ['A & B 博客', '单引号 中文'].sort());
   assert.equal(mine.find(s => s.name === 'A & B 博客').websiteUrl, 'https://a.example/');
   const out = await owner('GET', '/api/sources/export.opml');
@@ -92,19 +93,37 @@ test('导入 OPML：单次最多 100 个，格式不对返回 400', async () => 
   await assert.rejects(owner('POST', '/api/sources/import-opml', {}), /空/);
 });
 
-test('导入导出只作用于当前账号，成员互不可见', async () => {
-  const { owner, member } = twoUsers();
+test('成员导入 OPML 只记申请；站长导入进公共池，所有人都能导出', async () => {
+  const { owner, member, db } = twoUsers();
   await owner('POST', '/api/sources/import-opml', { opml: OPML });
-  const mine = await member('POST', '/api/sources/import-opml', { opml: '<opml><body><outline text="M" xmlUrl="https://m.example/feed"/></body></opml>' });
+  const mine = await member('POST', '/api/sources/import-opml', { opml: '<opml><body><outline text="M" xmlUrl="https://m.example/feed"/><outline text="A" xmlUrl="https://a.example/feed?x=1&amp;y=2"/></body></opml>' });
+  assert.equal(mine.requested, true);
   assert.equal(mine.added, 1);
+  assert.equal(mine.skipped, 1, '已在公共池的不再申请');
+  assert.equal(db.get("SELECT COUNT(*) AS n FROM source_requests WHERE user_id='u2' AND status='pending'").n, 1);
+  assert.equal(mine.state.sourcesView.requests.mine[0].name, 'M');
   const exported = parseOpml((await member('GET', '/api/sources/export.opml')).body).map(f => f.xmlUrl);
-  assert.ok(exported.includes('https://m.example/feed'));
-  assert.ok(!exported.includes('https://b.example/atom.xml'));
-  // 同一地址在另一个账号里不算重复
-  const same = await member('POST', '/api/sources/import-opml', { opml: OPML });
-  assert.equal(same.added, 2);
-  const ownerExport = parseOpml((await owner('GET', '/api/sources/export.opml')).body).map(f => f.xmlUrl);
-  assert.ok(!ownerExport.includes('https://m.example/feed'));
+  assert.ok(!exported.includes('https://m.example/feed'), '申请没通过前不进池');
+  assert.ok(exported.includes('https://b.example/atom.xml'));
+  const again = await member('POST', '/api/sources/import-opml', { opml: '<opml><body><outline text="M" xmlUrl="https://m.example/feed"/></body></opml>' });
+  assert.equal(again.added, 0, '同一地址不重复申请');
+});
+
+test('成员 OPML 最多申请 50 条，私有订阅不阻止站长把同一地址导入公共池', async () => {
+  const { db, owner, member } = twoUsers();
+  db.run(`INSERT INTO sources (id,kind,name,config,created_at,owner_user_id,origin)
+    VALUES ('old','rss','旧个人源','{"url":"https://f0.example/feed"}','2026-12-10',$user,'private')`);
+  db.run(`INSERT INTO sources (id,kind,name,config,created_at,owner_user_id,origin)
+    VALUES ('member-private','rss','成员旧个人源','{"url":"https://private.example/feed"}','2026-12-10','u2','private')`);
+  await assert.rejects(member('DELETE', '/api/sources/old'), { status: 404 });
+  await member('DELETE', '/api/sources/member-private');
+  assert.equal(db.get("SELECT id FROM sources WHERE id='member-private'"), undefined);
+  const importFeeds = (n) => ({ opml: `<opml><body>${Array.from({ length: n }, (_, i) => `<outline xmlUrl="https://f${i}.example/feed"/>`).join('')}</body></opml>` });
+  assert.equal((await owner('POST', '/api/sources/import-opml', importFeeds(1))).added, 1);
+  const result = await member('POST', '/api/sources/import-opml', importFeeds(60));
+  assert.deepEqual([result.added, result.skipped, result.overLimit], [49, 1, 10]);
+  assert.equal(result.state.sourcesView.requests.pending, 49);
+  assert.equal(result.state.sourcesView.requests.mine.length, 30);
 });
 
 test('HTTP：导出带附件头，导入允许 512KB 而其他路由仍是 64KB', async () => {
@@ -147,15 +166,15 @@ test('RSSHub：rsshub:// 与 / 路由展开成订阅，保存原路由，换 bas
   }
   const { owner } = twoUsers();
   const added = await owner('POST', '/api/sources', { text: 'rsshub://github/trending/daily/any' });
-  const row = added.sources.find(x => !x.builtin);
+  const row = added.sources.find(x => x.origin === 'admin');
   assert.equal(row.name, 'RSSHub /github/trending/daily/any');
   assert.equal(row.websiteUrl, '');
 });
 
-test('源健康：失败累加、成功清零，状态里带出，账号间互不影响', async () => {
+test('源健康：失败累加、成功清零，状态里带出', async () => {
   const { db, owner, member } = twoUsers();
   await owner('POST', '/api/sources', { text: 'https://h.example/feed' });
-  const id = (await owner('GET', '/api/state')).sources.find(s => !s.builtin).id;
+  const id = (await owner('GET', '/api/state')).sources.find(s => s.origin === 'admin').id;
   const row = () => db.get('SELECT * FROM sources WHERE id=?', id);
   recordSourceFailure(db, row(), '超时');
   recordSourceFailure(db, row(), '超时');
@@ -164,7 +183,7 @@ test('源健康：失败累加、成功清零，状态里带出，账号间互�
   assert.equal(s.error, '超时');
   assert.ok(s.lastErrorAt);
   assert.equal(s.lastSuccessAt, null);
-  assert.equal((await member('GET', '/api/state')).sources.some(x => x.id === id), false);
+  assert.equal((await member('GET', '/api/state')).sources.find(x => x.id === id).consecutiveFailures, 2, '公共池的健康状态大家看到的是同一份');
   recordSourceSuccess(db, row());
   s = (await owner('GET', '/api/state')).sources.find(x => x.id === id);
   assert.equal(s.consecutiveFailures, 0);
