@@ -1,6 +1,6 @@
 # 小念 Nian
 
-**Nian** is a decision-driven personal agent. It watches the AI and maker world for you (RSS feeds, Hacker News, GitHub, Product Hunt, X and WeChat official-account bridges), distills the signals against a living profile of who you are and what you are working on, and hands you at most three decision cards per day. It is a self-hostable Node.js app with a zero-build web front end and a SQLite database; users bring their own model API key (OpenAI-compatible or Anthropic); the platform pays only for the shared daily public sift and one first-round card run per new account. Hosted instance: <https://nian.eccxai.com>. Documentation is mostly in Chinese.
+**简体中文** · [English](README.en.md)
 
 > 接住你心里一闪而过的念头，平时替你养着，时机到了叫醒你。
 
@@ -100,6 +100,7 @@ scripts/service.sh uninstall
 | `NIAN_PUBLIC_LLM_KEY` | 公共筛选的 API Key。优先读 `.secrets/public-llm.json`（权限 0600），也可由部署环境注入 |
 | `NIAN_FIRST_ROUND_TOKENS`、`NIAN_FIRST_ROUND_DAILY` | 新账号一次性代付今日写卡的单次 token 上限与全站每日次数上限（ADR-0015） |
 | `NIAN_PUSH` | 推送通知开关，默认 `off`（已下线，见 ADR-0014） |
+| `NIAN_GROUP_QR` | 反馈弹窗里交流群二维码的文件路径，默认 `data/public/wechat-qr.png`；没有文件时只显示文字 |
 | `NIAN_LLM`、`NIAN_MODEL_SIFT`、`NIAN_MODEL_TRANSLATE`、`NIAN_LLM_FALLBACKS` | 旧的环境级模型入口。默认 `none`，推荐在网页里接自己的模型 |
 | `NIAN_SIFT_LIMIT`、`NIAN_SIFT_BATCH_SIZE`、`NIAN_SIFT_BATCH_CHARS`、`NIAN_SIFT_CONCURRENCY`、`NIAN_WEAK_SCORE` | 归并批量与评分阈值 |
 | `NIAN_RSSHUB_BASE` | RSSHub 实例地址，默认公共实例，建议自建 |
