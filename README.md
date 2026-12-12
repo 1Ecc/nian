@@ -138,7 +138,7 @@ Node.js 服务（server/index.js）
 
 ## 参与
 
-欢迎 issue 与 PR。提交前请运行 `npm test` 与 `npm run check:docs`。漏洞请不要公开提 issue，使用仓库的 Private vulnerability reporting（待开启）。
+欢迎 issue 与 PR。提交前请运行 `npm test` 与 `npm run check:docs`。漏洞请不要公开提 issue，请用仓库 Security 页的「Report a vulnerability」私下提交。
 
 ## 许可证
 
