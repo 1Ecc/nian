@@ -678,6 +678,20 @@ export function createDemoBackend(options = demoOptions()) {
       return state();
     }],
 
+    ['POST', /^\/api\/feedback$/, (_m, b) => {
+      const text = String(b.text || '').trim();
+      if (!text) throw new ApiError('写点什么再提交吧', { status: 400 });
+      const id = `fb-${Date.now()}`;
+      db.feedback.unshift({ id, kind: b.kind || 'other', text, contact: b.contact || '', page: b.page || '', ua: navigator.userAgent.slice(0, 200), createdAt: new Date().toISOString(), user: { username: 'demo', displayName: '演示用户' } });
+      db.feedbackUnseen += 1;
+      return { ok: true, id };
+    }],
+    ['GET', /^\/api\/admin\/feedback$/, (_m, _b, q) => {
+      const items = db.feedback.filter((f) => !q.kind || f.kind === q.kind);
+      return { items, total: items.length, unseen: db.feedbackUnseen };
+    }],
+    ['POST', /^\/api\/admin\/feedback\/seen$/, () => { db.feedbackUnseen = 0; return { unseen: 0 }; }],
+
     ...todayRoutes(),
     ...followRoutes(),
     ...meRoutes(),

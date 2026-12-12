@@ -224,6 +224,10 @@ export const client = {
 
   addDrop: (text, { sub = false, dest = 'daily' } = {}) => api('POST', '/api/drops', { text, sub, dest }),
   readDrop: (url) => api('POST', '/api/drops/read', { url }),
+
+  submitFeedback: ({ kind, text, contact, page }) => api('POST', '/api/feedback', { kind, text, contact, page }),
+  adminFeedback: (params = {}) => api('GET', `/api/admin/feedback${qs(params)}`),
+  markFeedbackSeen: () => api('POST', '/api/admin/feedback/seen', {}),
   glanceDrop: (url) => api('POST', '/api/drops/glance', { url }),
   putProfile: (payload) => api('PUT', '/api/profile', payload),
   draftProfile: (text) => api('POST', '/api/profile/draft', { text }),

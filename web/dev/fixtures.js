@@ -1698,5 +1698,11 @@ export function createDemoFixtures() {
       { ...DEMO_USER, disabled: false, lastLoginAt: new Date(now - 3 * 3600e3).toISOString() },
       { id: 'demo-friend', username: 'xiaoming', displayName: '小明', role: 'user', disabled: false, lastLoginAt: new Date(now - 4 * 864e5).toISOString() },
     ],
+    feedback: [
+      { id: 'fb-3', kind: 'bug', text: '手机上「在等」便签往左滑删除时，偶尔会把旁边那张也带走，刷新一下又回来了。', contact: '', page: '跟进', ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Mobile Safari/604.1', createdAt: new Date(now - 2 * 3600e3).toISOString(), user: { username: 'xiaoming', displayName: '小明' } },
+      { id: 'fb-2', kind: 'idea', text: '希望信号能按我关心的话题再分一下组，比如 AI 工具、投资分开看。另外能不能每周日给我一封总结？', contact: '', page: '信号', ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) Chrome/140.0', createdAt: new Date(now - 5 * 3600e3).toISOString(), user: { username: 'xiaoming', displayName: '小明' } },
+      { id: 'fb-1', kind: 'other', text: '整体很喜欢这个纸墨的感觉，加油！', contact: '微信 sky_2049', page: '今日', ua: 'Mozilla/5.0 (Linux; Android 15) MicroMessenger/8.0', createdAt: new Date(now - 26 * 3600e3).toISOString(), user: null },
+    ],
+    feedbackUnseen: 2,
   };
 }

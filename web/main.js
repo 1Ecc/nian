@@ -8,6 +8,7 @@ import { slices } from './core/store.js';
 import { startThemeSync } from './core/theme.js';
 import { AuthDialog, GuestPreviewDialog, bootSession, signOut } from './features/auth/index.js';
 import { DropDialog } from './features/drop/index.js';
+import { FeedbackDialogs } from './features/feedback/index.js';
 import { FollowDialogs } from './features/follow/index.js';
 import { SettingsDialog } from './features/settings/index.js';
 import { startRunPolling } from './features/shared/run.js';
@@ -23,6 +24,7 @@ function Screen() {
     <${SettingsDialog} />
     <${FollowDialogs} />
     <${DropDialog} />
+    <${FeedbackDialogs} />
     <${GuestPreviewDialog} />
     <${AuthDialog} />
   `;

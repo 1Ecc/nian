@@ -872,7 +872,7 @@ test('登录屏：登录 / 注册两种表单、错误提示、关闭注册时�
 
 /* ---------- 外壳与「丢给小念」 ---------- */
 
-test('外壳：导航当前项带 aria-current、角标、账号入口；对话栏随「先聊两句」打开', () => {
+test('外壳：导航当前项带 aria-current、角标、账号菜单（设置收进菜单）；对话栏随「先聊两句」打开', () => {
   seed();
   store.patch('shell', { route: 'today' });
   let out = renderToString(html`<${Shell} />`);
@@ -880,7 +880,7 @@ test('外壳：导航当前项带 aria-current、角标、账号入口；对话�
   assert.match(out, /class="mobile-tab active" href="#\/today" aria-current="page"/);
   assert.equal(out.split('aria-current="page"').length - 1, 2);
   assert.match(out, /class="nav-badge"[^>]*>4</);
-  for (const text of ['丢给小念', '设置', '演示用户', '管理员', '今日', '跟进', '信号', '我']) assert.ok(out.includes(text), `缺少「${text}」`);
+  for (const text of ['丢给小念', '演示用户 的账号菜单', '管理员', '今日', '跟进', '信号', '我']) assert.ok(out.includes(text), `缺少「${text}」`);
   assert.ok(!out.includes('chat-open'));
   assert.doesNotMatch(out, /style="/);
 

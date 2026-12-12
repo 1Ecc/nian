@@ -248,6 +248,13 @@ CREATE TABLE IF NOT EXISTS auth_audit_logs (
 CREATE TABLE IF NOT EXISTS user_kv (
   user_id TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL, PRIMARY KEY(user_id,k)
 );
+-- 站点反馈由管理员汇总，user_id 只记录提交人，不参与旧数据认领。
+CREATE TABLE IF NOT EXISTS user_feedback (
+  id TEXT PRIMARY KEY, user_id TEXT, kind TEXT NOT NULL CHECK(kind IN ('bug','idea','other')),
+  text TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', page TEXT NOT NULL DEFAULT '',
+  ua TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS user_feedback_created_at ON user_feedback(created_at);
 CREATE TABLE IF NOT EXISTS user_runs (
   user_id TEXT NOT NULL, day TEXT NOT NULL, stage TEXT NOT NULL, started_at TEXT NOT NULL,
   finished_at TEXT, stats TEXT NOT NULL DEFAULT '{}', note TEXT NOT NULL DEFAULT '', error TEXT,

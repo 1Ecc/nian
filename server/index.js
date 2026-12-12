@@ -89,7 +89,8 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
       const readOnly = method === 'GET';
       const publicSignal = readOnly && url.pathname.match(/^\/api\/public\/signals\/(summary|items|shifts(?:\/([\w-]+))?)$/);
       if (publicSignal) return send(200, readPublicSignals({ db, config, now }, publicSignal, Object.fromEntries(url.searchParams)));
-      const publicRoute = isPublicAuth(req.method, url.pathname);
+      const publicRoute = isPublicAuth(req.method, url.pathname)
+        || (method === 'POST' && url.pathname === '/api/feedback');
       const adminRoute = url.pathname.startsWith('/api/admin/');
       let session = resolveSession(db, config, requestContext, { touch: readOnly });
       if (!publicRoute && !session) return send(401, { error: '请先登录' });

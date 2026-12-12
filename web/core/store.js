@@ -49,6 +49,10 @@ export function createInitialState() {
     shell: {
       route: 'today',
       dropOpen: false,
+      /** 账号菜单打开的弹窗：'form' 反馈 | 'group' 加交流群 | 'records' 反馈记录（管理员）| null。 */
+      feedback: null,
+      /** 管理员：上次看过之后的新反馈条数。 */
+      feedbackUnseen: 0,
       runningNow: false,
     },
     /** 今日卡组。 */

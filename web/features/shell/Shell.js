@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'preact/hooks';
+import { useEffect, useLayoutEffect } from 'preact/hooks';
 import { COPY } from '../../copy.js';
 import { cx, html } from '../../core/html.js';
 import { route } from '../../core/router.js';
@@ -6,10 +6,12 @@ import { slices } from '../../core/store.js';
 import { Svg } from '../../ui/Svg.js';
 import { openAuthDialog } from '../auth/index.js';
 import { closeDrop, openDrop } from '../drop/index.js';
+import { closeFeedback } from '../feedback/index.js';
 import { FollowPage, closeFollowOverlays } from '../follow/index.js';
 import { MePage, closeMeOverlays } from '../me/index.js';
 import { openSettings } from '../settings/index.js';
 import { SignalsPage, closeSignalDialogs } from '../signals/index.js';
+import { AccountMenu } from './AccountMenu.js';
 import {
   RefinePane, TodayPage, closeTodayOverlays, pendingTodayCount, useRefineCard,
 } from '../today/index.js';
@@ -26,7 +28,6 @@ const NAV_ICONS = {
   me: '<circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/>',
 };
 const DROP_ICON = '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/>';
-const SETTINGS_ICON = '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>';
 
 /** 导航角标：未登录不显示个人待办数；已登录显示今日没拍的卡数、跟进在试的件数。 */
 function navBadges(server, authenticated) {
@@ -66,25 +67,6 @@ function RailNav({ current, badges }) {
   `;
 }
 
-function AccountChip() {
-  const { authenticated, user } = slices.session.value;
-  if (!authenticated || !user) {
-    return html`
-      <button type="button" class="rail-account-btn is-guest" title="登录或注册账号" onClick=${() => openAuthDialog()}>
-        <span class="rail-account-name">未登录</span>
-        <span class="pill accent">去登录</span>
-      </button>
-    `;
-  }
-  const owner = user.role === 'owner';
-  return html`
-    <button type="button" class="rail-account-btn" title="账号与安全设置" onClick=${() => openSettings('account')}>
-      <span class="rail-account-name">${user.displayName || user.username}</span>
-      <span class=${cx('pill', owner && 'accent')}>${owner ? '管理员' : '用户'}</span>
-    </button>
-  `;
-}
-
 function Rail({ current, badges }) {
   return html`
     <aside class="rail" aria-label="主工作区导航">
@@ -94,23 +76,19 @@ function Rail({ current, badges }) {
         <button class="rail-btn primary-soft" type="button" onClick=${handleDropClick}>
           <${Svg} paths=${DROP_ICON} stroke=${1.8} /><span>丢给小念</span>
         </button>
-        <button class="rail-btn" type="button" onClick=${() => openSettings()}>
-          <${Svg} paths=${SETTINGS_ICON} /><span>设置</span>
-        </button>
-        <${AccountChip} />
+        <${AccountMenu} variant="rail" />
       </div>
     </aside>
   `;
 }
 
-function MobileTop({ authenticated }) {
+function MobileTop() {
   return html`
     <header class="mobile-top">
       <${Brand} compact />
       <div class="mobile-top-actions">
         <button class="icon-pill accent" type="button" onClick=${handleDropClick}>+ 丢给小念</button>
-        <button class="icon-pill" type="button" onClick=${() => openSettings()}>设置</button>
-        ${!authenticated ? html`<button class="icon-pill" type="button" onClick=${() => openAuthDialog()}>登录</button>` : null}
+        <${AccountMenu} variant="mobile" />
       </div>
     </header>
   `;
@@ -140,7 +118,21 @@ function useCloseOverlaysOnRouteChange(current) {
     closeSignalDialogs();
     closeMeOverlays();
     closeDrop();
+    closeFeedback();
   }, [current]);
+}
+
+/** ⌘, / Ctrl+, 打开设置（账号菜单里标着这个快捷键）。 */
+function useSettingsShortcut() {
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== ',' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      openSettings();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
 }
 
 /** 右侧对话栏开着吗：今日的「先聊两句」。「我」页的对话在页面自己的抽屉里。 */
@@ -157,12 +149,13 @@ export function Shell() {
   const badges = navBadges(server, authenticated);
   const chatOpen = authenticated && useChatOpen(current);
   useCloseOverlaysOnRouteChange(current);
+  useSettingsShortcut();
   const Page = PAGES[current] || TodayPage;
 
   return html`
     <div class=${cx('shell', chatOpen && 'chat-open', SHELL_CLASS[current])}>
       <${Rail} current=${current} badges=${badges} />
-      <${MobileTop} authenticated=${authenticated} />
+      <${MobileTop} />
       <main class="main" id="main">
         ${server.bootstrapped
           ? html`<div class=${cx('stage', STAGE_CLASS[current])} id="view" tabindex="-1"><${Page} key=${current} /></div>`

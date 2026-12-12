@@ -28,6 +28,7 @@ import { dimension, ensureMe, getMe, storeDimension, storeConditions, updateMe, 
 import { dialog, commitDialog } from './me-dialog.js';
 import { resolveDiscovery, summarize } from './discoveries.js';
 import { writePortrait } from './me-portrait.js';
+import { createFeedbackSubmitter, listUserFeedback, markUserFeedbackSeen } from './user-feedback.js';
 import { clip, dayOf, isPublicHttpUrl, nowIso } from './util.js';
 
 const DRAFT_PROMPT = fs.readFileSync(new URL('./pipeline/prompts/profile-draft.md', import.meta.url), 'utf8');
@@ -42,7 +43,10 @@ function pathParam(value) {
 
 export function createApi({ db, config, llm, ctx = {}, now = () => new Date() }) {
   const base = { db, config, llm: userModels(config, llm, ctx.llmDeps) };
-  return async (method, pathname, query, body, { user } = {}) => {
+  const submitFeedback = createFeedbackSubmitter({ db, config, now });
+  return async (method, pathname, query, body, request = {}) => {
+    if (method === 'POST' && pathname === '/api/feedback') return submitFeedback(body, request);
+    const { user } = request;
     if (!user) throw new UserError('请先登录', 401);
     return userApi({ ...userContext(base, user), ctx, now })(method, pathname, query, body);
   };
@@ -83,6 +87,9 @@ function userApi({ db, config, llm, ctx, now, user }) {
       return { settings: snapshot.settings, state: snapshot };
     }],
     ['GET', /^\/api\/settings\/export$/, () => exportData(db, config)],
+
+    ['GET', /^\/api\/admin\/feedback$/, (_m, _b, q) => { admin(); return listUserFeedback(db, q); }],
+    ['POST', /^\/api\/admin\/feedback\/seen$/, () => { admin(); return markUserFeedbackSeen(db, now); }],
 
     // 用户第一次看到当天的卡，用来算“今天用了多久”
     ['POST', /^\/api\/today\/seen$/, () => {
