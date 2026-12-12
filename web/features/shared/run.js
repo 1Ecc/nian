@@ -19,9 +19,11 @@ export async function runNow() {
   if (slices.shell.peek().runningNow) return;
   patch('shell', { runningNow: true });
   try {
-    applyServerState(await client.runPipeline());
+    const out = await client.runPipeline();
+    applyServerState(out);
     invalidateSignals();
-    toast('今日扫描完成');
+    // 站长手动跑而公共快照没好时，后端只跑私人部分并给出说明（ADR-0016）。
+    toast(out?.notice || '今日扫描完成');
   } catch (err) {
     toast(err.message);
   } finally {

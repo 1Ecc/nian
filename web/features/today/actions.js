@@ -11,6 +11,22 @@ const set = (partial) => patch('today', partial);
 const report = (err) => toast(err.message);
 const deckNow = () => getTodayDeck(slices.server.peek(), { wildForceOpen: cur().wildForceOpen });
 
+/** 平台代付一次今日写卡（ADR-0015）：写卡要几十秒，期间按扫描中展示。 */
+export async function startFirstRound() {
+  if (slices.shell.peek().runningNow) return;
+  patch('shell', { runningNow: true });
+  try {
+    const out = await client.startFirstRound();
+    applyServerState(out?.today || out?.run ? out : await client.getState());
+    toast('今天的卡写好了。之后每天的卡需要连上你自己的模型');
+  } catch (err) {
+    report(err);
+    try { applyServerState(await client.getState()); } catch { /* 下次刷新再说 */ }
+  } finally {
+    patch('shell', { runningNow: false });
+  }
+}
+
 const AUTO_ADVANCE_MS = 900;
 let advanceTimer = null;
 

@@ -90,13 +90,17 @@ export function elapsedText(server) {
  * 今日页头说什么（UX-06）。卡组进行中只留一句结论 + 「怎么筛的」入口（compact，主卡数用 accent 强调）；
  * 其余情况给大标题 + 一行说明；followLink 为真时说明后面接「去看跟进」。
  */
-export function describeTodayHead(server, { runningNow = false } = {}, deck = getTodayDeck(server)) {
+export function describeTodayHead(server, { runningNow = false, canScan = true } = {}, deck = getTodayDeck(server)) {
   const t = server.today || {};
   const run = server.run;
   const isBusyRun = Boolean(runningNow || (run && RUNNING_STAGES.includes(run.stage)));
   const runError = run?.stage === 'failed' ? run.error || '' : '';
   const hasModel = Boolean(server.llm?.live);
-  const base = { isBusyRun, runError, hasModel, compact: false, lead: '', accent: null, sub: '', followLink: false };
+  const fr = server.firstRound;
+  // 平台代付一次今日写卡（ADR-0015）：没连自己的模型、且这个账号还没用过时才提供。
+  const firstRound = !hasModel && fr?.eligible && !fr.used ? fr : null;
+  const dailyTime = server.settings?.dailyTime || '06:30';
+  const base = { isBusyRun, runError, hasModel, canScan, firstRound, dailyTime, compact: false, lead: '', accent: null, sub: '', followLink: false };
 
   if (isBusyRun && !deck.ordered.length) {
     return { ...base, lead: '正在替你翻今天的信源…', sub: '抓完、归并后再挑最值得你拍板的几件，稍候几十秒。' };
@@ -109,7 +113,9 @@ export function describeTodayHead(server, { runningNow = false } = {}, deck = ge
         sub: '抓下来的原始条目还在，可以再试一次或先去信号页看看。',
       };
     }
-    if (!hasModel) return { ...base, lead: '先连上大模型，才能替你写卡。', sub: '小念会把信源归并成最多 3 件值得拍板的事交给你。' };
+    if (firstRound) return { ...base, lead: '今天的第一轮卡，小念请客。', sub: '新账号送一次：用平台的模型写今天的卡。先把「我」写完整，卡会写得更准。' };
+    if (!hasModel) return { ...base, lead: '先连上大模型，才能替你写卡。', sub: '小念会把信源归并成最多 3 件值得拍板的事交给你。之后每天到点自动写卡。' };
+    if (!canScan && !run) return { ...base, lead: `今天的卡会在 ${dailyTime} 写好。`, sub: '公共信号每天统一整理，到点小念再按你的情况写卡。' };
     return { ...base, lead: `今天替你看了 ${t.scannedCount || 0} 条，没有够格打扰你的事。`, sub: '宁缺毋滥，没有真能动起来的变化就不硬凑卡。' };
   }
   if (deck.coreAllDecided) {

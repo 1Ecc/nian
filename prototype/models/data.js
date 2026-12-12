@@ -90,7 +90,7 @@ window.M = (() => {
       conns: [
         { pid: 'deepseek', key: 'sk-demo-0000', status: 'ok', checked: '今天 09:12', on: true, n: 4 },
         { pid: 'anthropic', key: 'sk-ant-demo-0000', status: 'ok', checked: '昨天 22:40', on: true, n: 4 },
-        { pid: 'openrouter', key: 'sk-or-v1-5e0f9a7731c2', status: 'bad', err: '余额不足', tip: '到 OpenRouter 充值后点「重新检查」', checked: '今天 06:00', on: true, n: 5 },
+        { pid: 'openrouter', key: 'sk-or-demo-0000', status: 'bad', err: '余额不足', tip: '到 OpenRouter 充值后点「重新检查」', checked: '今天 06:00', on: true, n: 5 },
       ],
       def: 'deepseek:deepseek-flash',
       div: { write: 'anthropic:claude-sonnet-5-5' },

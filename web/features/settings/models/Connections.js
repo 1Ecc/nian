@@ -16,11 +16,15 @@ import { Icon, ProviderMark, Spinner } from './parts.js';
 function ConnectionCard({ cfg, conn, checking }) {
   const p = providerOf(cfg, conn.providerId);
   const name = p?.name || conn.name;
-  const bad = conn.enabled !== false && conn.check?.ok === false;
+  // 改过接口地址后旧 Key 已清掉（B6），要重新粘贴才能用。
+  const needsKey = Boolean(conn.needsKey);
+  const bad = !needsKey && conn.enabled !== false && conn.check?.ok === false;
   const err = bad ? errorOf(conn.check) : null;
   const count = (conn.models || []).length;
   let status;
   if (checking) status = html`<small class="cc-st"><${Spinner} />正在检查…</small>`;
+  else if (needsKey) status = html`<small class="cc-st is-bad"><${Icon} name="alert" />接口地址改过，需重新粘贴 Key</small>`;
+  else if (conn.needsCheck) status = html`<small class="cc-st">还没检查，点菜单里的「重新检查」后才会用它</small>`;
   else if (conn.enabled === false) status = html`<small class="cc-st">已暂停</small>`;
   else if (bad) status = html`<small class="cc-st is-bad"><${Icon} name="alert" />${err.title}</small>`;
   else status = html`<small class="cc-st"><span class="mc-dot is-ok is-sm"></span>连接正常${count ? ` · ${count} 个模型` : ''}</small>`;
@@ -41,6 +45,7 @@ function ConnectionCard({ cfg, conn, checking }) {
         <${Menu} label=${`${name} 的操作`} items=${items} />
       </div>
       ${bad ? html`<p class="cc-tip">${err.tip}</p>` : null}
+      ${needsKey ? html`<p class="cc-tip">为了不把旧 Key 发到新地址，小念已经清掉了它。<button type="button" class="mini-link" onClick=${() => replaceConnectionKey(conn.id)}>重新粘贴 Key</button></p>` : null}
       <div class="cc-meta">
         <span class="mono">${conn.keyHint || '••••'}</span>
         <span>${conn.check?.at ? `${formatAt(conn.check.at)} 检查` : ''}</span>

@@ -18,6 +18,11 @@ function loadEnvFiles(files) {
   }
 }
 
+function quota(value, fallback) {
+  const n = Number(value);
+  return value?.trim() && Number.isSafeInteger(n) && n >= 0 ? n : fallback;
+}
+
 function concurrency(value, fallback) {
   const n = Number(value);
   return value?.trim() && Number.isInteger(n) ? Math.min(8, Math.max(1, n)) : fallback;
@@ -46,6 +51,8 @@ export function loadConfig(overrides = {}) {
     host: env.NIAN_HOST || '127.0.0.1',
     port: Number(env.NIAN_PORT || 4180),
     dataDir: path.resolve(root, env.NIAN_DATA_DIR || 'data'),
+    // 交流群二维码不进仓库，运行时从数据目录读取（或用 NIAN_GROUP_QR 指定文件）。
+    groupQr: path.resolve(root, env.NIAN_GROUP_QR?.trim() || path.join(env.NIAN_DATA_DIR || 'data', 'public', 'wechat-qr.png')),
     webDir: path.join(root, 'web'),
     aihotSocksProxy: env.NIAN_AIHOT_SOCKS_PROXY || '',
     // X 订阅桥：默认走免费的 fxtwitter；付费接口不再接入（旧的 twitterapi 按 off 处理）。
@@ -85,6 +92,11 @@ export function loadConfig(overrides = {}) {
       // 模型因安全策略拒答时，由服务端换模型重跑。设为 off 关闭。
       fallbacks: env.NIAN_LLM_FALLBACKS || 'default',
     },
+    firstRoundTokens: quota(env.NIAN_FIRST_ROUND_TOKENS, 60000),
+    firstRoundDaily: quota(env.NIAN_FIRST_ROUND_DAILY, 50),
+    signalCacheSize: quota(env.NIAN_SIGNAL_CACHE_SIZE, 500),
+    signalCacheTtlMs: quota(env.NIAN_SIGNAL_CACHE_TTL_MS, 600000),
+    pushEnabled: env.NIAN_PUSH === 'on',
     push: {
       serverchanKey: env.NIAN_SERVERCHAN_KEY ?? '',
       wecomWebhook: env.NIAN_WECOM_WEBHOOK ?? '',

@@ -2,7 +2,7 @@
 import { visibleItems, visibleShifts, saveRescue } from '../visibility.js';
 import { userModels } from '../user-context.js';
 import { UserError } from '../follow.js';
-import { LlmPending } from '../llm/index.js';
+import { LlmPending, MODEL_REQUIRED } from '../llm/index.js';
 import { withCallLog } from '../llm/calls.js';
 import { randomUUID } from 'node:crypto';
 import { clip, isPublicHttpUrl, nowIso } from '../util.js';
@@ -11,7 +11,6 @@ import { DEFAULT_SOURCES, SOURCE_KINDS, sourceContext } from './sources.js';
 import { dropArticle, readFull } from '../readers/full.js';
 import { recordSourceFailure, recordSourceSuccess } from './source-health.js';
 import { addUsage, pendingSiftScopes, siftDay } from './sift.js';
-import { publicSiftConfigured, runPublicDay } from './public-sift.js';
 import { translateDay } from './translate.js';
 import { syncCatalog } from './wechat-catalog.js';
 
@@ -191,6 +190,9 @@ export function runDailyForUser({ user, db, config, llm, ...options }) {
   const active = db.get('SELECT id,role FROM users WHERE id=? AND disabled=0', user.id);
   if (!active) throw new UserError('请先登录', 401);
   const current = { ...user, role: active.role };
+  if (options.publicSnapshot && (user.role !== active.role || llm?.userId !== current.id)) {
+    throw new UserError('账号状态已变化，请刷新后再试', 409);
+  }
   const models = llm?.userId === current.id && user.role === active.role
     ? llm : userModels(config, llm, options.ctx?.llmDeps).forUser(current);
   return runDaily({ ...options, db: db.forUser(current), config: { ...config, user: current }, llm: models });
@@ -293,7 +295,7 @@ function resetDay(db, day) {
   db.kvDelete(`empty:${day}`);
 }
 
-const SIFT_SCOPES = [['public', 'sift'], ['private', 'siftPrivate']];
+export const PUBLIC_PENDING_NOTE = '今天的公共信号还没准备好，这次先处理你的私人信号';
 const SIFT_RETRY_NOTE = '已补筛并保存，今天的卡片没有重写';
 
 function updateSiftNote(run, finishedNote = '') {
@@ -304,40 +306,34 @@ function updateSiftNote(run, finishedNote = '') {
   } else {
     delete run.stats.partial;
     delete run.stats.siftRetry;
-    run.note = finishedNote;
+    run.note = finishedNote || run.stats.sift?.reason || '';
   }
 }
 
-async function siftScope({ db, llm, config, day, run, scope, key, retryIds }) {
+async function siftPrivate({ db, llm, config, day, run, retryIds }) {
   let settleFailed;
   try {
     await siftDay({
-      db, llm, config, day, scope, retryIds,
+      db, llm, config, day, scope: 'private', retryIds,
       onAllFailed: settle => { settleFailed = settle; },
-      progress: run.stats.siftProgress?.[scope],
+      progress: run.stats.siftProgress?.private,
       onProgress: (progress) => {
-        const siftProgress = { ...run.stats.siftProgress, [scope]: progress };
+        const siftProgress = { private: progress };
         saveRun(db, { ...run, stats: { ...run.stats, siftProgress } });
         run.stats.siftProgress = siftProgress;
       },
       onComplete: (stats, retry) => {
-        const siftProgress = { ...run.stats.siftProgress };
-        const siftRetry = { ...run.stats.siftRetry };
-        delete siftProgress[scope];
-        if (retry) siftRetry[scope] = retry;
-        else delete siftRetry[scope];
-        const previous = run.stats[key];
-        const nextStats = { ...run.stats, [key]: stats, siftRetry };
-        if (retryIds) {
-          nextStats[key] = { ...previous, unsifted: stats.unsifted, model: stats.model || previous.model,
+        const previous = run.stats.siftPrivate;
+        const nextStats = { ...run.stats, siftPrivate: stats, siftRetry: retry ? { private: retry } : {} };
+        if (retryIds && previous) {
+          nextStats.siftPrivate = { ...previous, unsifted: stats.unsifted, model: stats.model || previous.model,
             usage: addUsage(previous.usage, stats.usage) };
           for (const count of ['shifts', 'inShifts', 'offtopic', 'batches', 'splits', 'dropped']) {
-            nextStats[key][count] = (previous[count] ?? 0) + stats[count];
+            nextStats.siftPrivate[count] = (previous[count] ?? 0) + stats[count];
           }
           settleDrops(db);
         }
-        if (Object.keys(siftProgress).length) nextStats.siftProgress = siftProgress;
-        else delete nextStats.siftProgress;
+        delete nextStats.siftProgress;
         const next = { ...run, stats: nextStats };
         updateSiftNote(next, retryIds ? SIFT_RETRY_NOTE : '');
         saveRun(db, next);
@@ -351,45 +347,27 @@ async function siftScope({ db, llm, config, day, run, scope, key, retryIds }) {
   return null;
 }
 
-async function retrySift({ db, llm, config, day, run, platform }) {
+async function retrySift({ db, llm, config, day, run }) {
   delete run.stats.pending;
   const retry = run.stats.siftRetry ?? {};
   const scopes = pendingSiftScopes(db, day, Object.values(retry).flatMap(({ failedIds }) => failedIds));
-  const regrouped = {};
-  let moved = false;
-  for (const [scope, { fingerprint, failedIds }] of Object.entries(retry)) {
-    for (const id of failedIds) {
-      // 期间捞回或撤销捞回的条目，按当前范围发给模型。
-      const latestScope = scopes.get(id) ?? scope;
-      moved ||= latestScope !== scope || (platform && latestScope === 'public');
-      if (platform && latestScope === 'public') continue;
-      regrouped[latestScope] ??= { fingerprint: retry[latestScope]?.fingerprint ?? fingerprint, failedIds: [] };
-      regrouped[latestScope].failedIds.push(id);
-    }
+  // 撤销捞回的公共条目回到公共待筛池。
+  const retryIds = [...scopes].filter(([, scope]) => scope === 'private').map(([id]) => id);
+  if (run.stats.siftPrivate) {
+    run.stats.siftPrivate.candidates += retryIds.length - (retry.private?.failedIds.length ?? 0);
+    run.stats.siftPrivate.unsifted = retryIds.length;
   }
-  if (moved) {
-    for (const [scope, key] of SIFT_SCOPES) {
-      if (platform && scope === 'public') continue;
-      const unsifted = regrouped[scope]?.failedIds.length ?? 0;
-      run.stats[key].candidates += unsifted - (retry[scope]?.failedIds.length ?? 0);
-      run.stats[key].unsifted = unsifted;
-    }
-    run.stats.siftRetry = regrouped;
-    saveRun(db, run);
-  }
-  for (const [scope, key] of SIFT_SCOPES) {
-    if (platform && scope === 'public') continue;
-    const retryIds = run.stats.siftRetry?.[scope]?.failedIds;
-    if (!retryIds?.length) continue;
+  run.stats.siftRetry = retryIds.length ? { private: { failedIds: retryIds } } : {};
+  if (retryIds.length) {
     try {
-      const failed = await siftScope({ db, llm, config, day, run, scope, key, retryIds });
+      const failed = await siftPrivate({ db, llm, config, day, run, retryIds });
       failed?.settle();
     } catch (err) {
       if (err instanceof LlmPending) {
         run.stats.pending = err.detail;
-        break;
+      } else {
+        throw err;
       }
-      throw err;
     }
   }
   updateSiftNote(run, SIFT_RETRY_NOTE);
@@ -397,15 +375,19 @@ async function retrySift({ db, llm, config, day, run, platform }) {
   return run;
 }
 
-async function executeDaily({ db, config, llm, day, ctx = {}, force = false, backfill = false, shared }) {
-  seedSources(db);
-  const needsBackfill = db.kvGet('needs_backfill') === true;
+async function executeDaily({ db, config, llm, day, ctx = {}, force = false, backfill = false, shared, publicSnapshot }) {
+  if (!publicSnapshot) seedSources(db);
+  const needsBackfill = !publicSnapshot && db.kvGet('needs_backfill') === true;
   let run = getRun(db, day);
+  const snapshot = publicSnapshot ?? db.systemDb().kvGet(`public_sift:${day}`);
+  const publicReady = Boolean(snapshot?.ready && !snapshot.degraded);
+  const refreshPublic = publicReady && run?.stats.sift?.publicPending === true;
   const backfillRequested = backfill || needsBackfill;
   const retryingSift = (run?.stage === 'done' || (run?.stage === 'awaiting-public' && run.stats.translate))
     && !force && !backfillRequested;
-  if (retryingSift && !run.stats.partial) return run;
-  llm = withCallLog(llm, db);
+  if (retryingSift && !refreshPublic && !run.stats.partial) return run;
+  // 首轮代付的模型适配器自己记账（scope=first-round），这里不再重复记一次。
+  if (!publicSnapshot) llm = withCallLog(llm, db);
   if (!run || force) {
     const last = db.get(`SELECT started_at FROM user_runs WHERE user_id = $user AND day < ? AND stage != 'failed' ORDER BY day DESC LIMIT 1`, day);
     const floor = Date.now() - 48 * 3600 * 1000;
@@ -426,35 +408,20 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
       run.stats = { since: new Date(Date.now() - 7 * 86400000).toISOString(), backfill: true };
       run.finished_at = null;
     }
-    const platform = publicSiftConfigured(config, ctx);
-    let publicResults;
-    if (platform) {
-      const result = await runPublicDay({ db, config, day, ctx })
-        .catch(err => ({ ready: false, reason: `公共筛选出错（${err.message}），先用私人信号写卡` }));
-      if (!result) {
-        // 公共处理正由别的进程持有，稍后再来。
-        run.stage = 'awaiting-public';
-        run.note = '公共筛选正在运行，稍后继续写卡';
-        saveRun(db, run);
-        return run;
-      }
-      publicResults = result.bySource;
-      // 公共处理这次没完成时不拦住个人写卡：私人信号照常筛和写，没筛完的公共条目次日续筛。
-      const reason = result.reason || (result.ready ? '' : '公共筛选今天没完成，先用私人信号写卡');
-      run.stats.sift = { ...result.stats, shared: true, usage: null,
-        ...(!result.ready && { degraded: true }), ...(reason && { reason }) };
-      delete run.stats.siftProgress?.public;
-      if (!retryingSift && run.stats.siftRetry?.public) delete run.stats.siftRetry.public;
-    }
+    run.stats.sift = { ...(snapshot?.ready ? snapshot.stats : {}), shared: true, usage: null,
+      ...(!publicReady && { publicPending: true, reason: snapshot?.degraded ? snapshot.reason : PUBLIC_PENDING_NOTE }),
+      ...(publicReady && snapshot.reason && { reason: snapshot.reason }) };
+    delete run.stats.siftProgress?.public;
+    const publicResults = snapshot?.ready ? snapshot.bySource ?? {} : shared ?? {};
     if (retryingSift) {
       run.stage = 'done';
-      return await retrySift({ db, llm, config, day, run, platform });
+      if (!refreshPublic) return await retrySift({ db, llm, config, day, run });
+      if (run.stats.partial) await retrySift({ db, llm, config, day, run });
+      delete run.stats.translate;
     }
     if (!run.stats.fetched) {
       run.stage = 'fetching';
       saveRun(db, run);
-      publicResults ??= shared ?? await fetchSharedSources({ db, day, ctx: effectiveCtx, backfill: run.stats.backfill === true });
-      if (!publicResults) return run;
       const custom = supported(db.all('SELECT * FROM sources WHERE owner_user_id=$user AND enabled=1'));
       const privateResults = await fetchSources({
         db, day, sinceIso: run.stats.since, ctx: { ...effectiveCtx, backfill: run.stats.backfill === true }, sources: custom,
@@ -475,30 +442,23 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
         if (needsBackfill && run.stats.backfill && !allFailed) db.kvDelete('needs_backfill');
       });
     }
-    if (!run.stats.sift || !run.stats.siftPrivate) {
+    if (!run.stats.siftPrivate) {
       run.stage = 'sifting';
       saveRun(db, run);
-      const failed = [];
-      for (const [scope, key] of SIFT_SCOPES) {
-        if (run.stats[key]) continue;
-        const result = await siftScope({ db, llm, config, day, run, scope, key });
-        if (result) failed.push(result);
-      }
-      if (failed.length) {
-        const hasSuccess = SIFT_SCOPES.some(([, key]) => run.stats[key]?.candidates > (run.stats[key]?.unsifted ?? 0));
-        if (!hasSuccess) throw failed[0].error;
-        // 一个范围全部失败时，仍可保留另一个范围筛完的结果。
-        for (const result of failed) result.settle();
+      const failed = await siftPrivate({ db, llm, config, day, run });
+      if (failed) {
+        if (!publicReady || !(snapshot.stats?.shifts > 0)) throw failed.error;
+        failed.settle();
       }
     }
-    if (llm.name === 'none') throw new LlmPending('还没接模型，先保留今天的信号', { missing: 'provider' });
+    if (llm.name === 'none') throw new LlmPending(MODEL_REQUIRED, { missing: 'provider' });
     if (!run.stats.translate) {
       run.stage = 'translating';
       saveRun(db, run);
       if (!profileReady(getProfile(db, config))) {
         throw new LlmPending('档案还没建好，先不写卡', { missing: 'profile' });
       }
-      run.stats.translate = await translateDay({ db, llm, config, day });
+      run.stats.translate = await translateDay({ db, llm, config, day, includePublic: publicReady });
     }
     settleDrops(db);
     delete run.stats.pending;
@@ -507,7 +467,12 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
     updateSiftNote(run);
     run.finished_at = nowIso();
   } catch (err) {
-    if (err instanceof LlmPending) {
+    if (publicSnapshot && llm.limited) {
+      run.stage = 'done';
+      run.note = err.message;
+      run.finished_at = nowIso();
+      delete run.stats.pending;
+    } else if (err instanceof LlmPending) {
       run.stage = llm.name === 'none' ? 'wait_model' : 'awaiting-llm';
       run.note = err.message;
       run.stats.pending = err.detail;

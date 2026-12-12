@@ -3,7 +3,7 @@
 import { cx, html } from '../../core/html.js';
 import { nudgeHours, setAllowOverCap } from '../me/actions.js';
 
-export function CapacityNote({ energy, block = false }) {
+export function CapacityNote({ energy, block = false, canScan = true }) {
   if (!energy?.needsRoom) return null;
   const why = energy.isFull
     ? `这周在试的 ${energy.usedSlots}/${energy.maxSlots} 个都占着`
@@ -16,7 +16,7 @@ export function CapacityNote({ energy, block = false }) {
         <a href="#/follow">换掉一个在试<small>去跟进收口</small></a>
         <button type="button" onClick=${() => setAllowOverCap(true)}>照样开<small>以后不按上限拦</small></button>
       </div>
-      ${block ? html`<p class="capacity-hint">选好后点「立即扫描今天」，小念会重新挑一遍。</p>` : null}
+      ${block ? html`<p class="capacity-hint">${canScan ? '选好后点「立即扫描今天」，小念会重新挑一遍。' : '选好后，下次写卡会按新的余量挑。'}</p>` : null}
     </div>
   `;
 }

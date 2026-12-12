@@ -1,4 +1,6 @@
 // 接口：前端（以及之后的小程序、原生 App）都只通过这些接口读写。
+import { firstRoundStatus, startFirstRound } from './first-round.js';
+import { memberSignals } from './signal-cache.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as follow from './follow.js';
@@ -16,6 +18,7 @@ import { runDailyForUser } from './pipeline/run.js';
 import { ProfileDraft } from './pipeline/schemas.js';
 import { SOURCE_KINDS, sourceContext, sourceFeedUrl, sourceFromText, sourceRunnable, sourceWebsite } from './pipeline/sources.js';
 import { recordSourceFailure, recordSourceSuccess } from './pipeline/source-health.js';
+import { createPreviewLimiter, previewTarget } from './source-preview-limit.js';
 import { buildOpml, parseOpml } from './opml.js';
 import { addSource, approveRequest, glanceDrop, isAdmin, previewSource, readDrop, rejectRequest, removePublic, requestMany, sourceKey, submitDrop, testXBridge, toggleCatalog, withdrawRequest } from './source-pool.js';
 import { listCatalog } from './pipeline/wechat-catalog.js';
@@ -44,22 +47,28 @@ function pathParam(value) {
 export function createApi({ db, config, llm, ctx = {}, now = () => new Date() }) {
   const base = { db, config, llm: userModels(config, llm, ctx.llmDeps) };
   const submitFeedback = createFeedbackSubmitter({ db, config, now });
+  const limitPreview = createPreviewLimiter({ config, now });
   return async (method, pathname, query, body, request = {}) => {
     if (method === 'POST' && pathname === '/api/feedback') return submitFeedback(body, request);
     const { user } = request;
     if (!user) throw new UserError('请先登录', 401);
-    return userApi({ ...userContext(base, user), ctx, now })(method, pathname, query, body);
+    return userApi({ ...userContext(base, user), ctx, now, limitPreview })(method, pathname, query, body);
   };
 }
 
-function userApi({ db, config, llm, ctx, now, user }) {
+function userApi({ db, config, llm, ctx, now, user, limitPreview }) {
   const today = () => dayOf(now(), config.tz);
-  const state = () => buildState({ db, config, llm, day: today() });
-  const sourceCtx = { ...sourceContext(config, ctx), allowFakeIp: !config.allowRemote };
+  const state = () => buildState({ db, config, llm, day: today(), ctx });
+  const firstRound = () => ({ db, config, llm, ctx, user, day: today() });
+  const sourceCtx = { ...sourceContext(config, ctx), allowFakeIp: !config.allowRemote, preview: true, maxPages: 1 };
 
-  const range = q => signalRange(q, today);
+  const signals = (route, q, read) => {
+    const day = today();
+    return memberSignals(db, config, day, route, q, () => read({ ...q, ...signalRange(q, () => day) }));
+  };
   const poolCtx = () => ({ db, config, user, sourceCtx, day: today() });
   const admin = () => { if (!isAdmin(user)) throw new UserError('仅管理员可执行此操作', 403); };
+  const preview = (text, work) => limitPreview(user, () => previewTarget(text), work);
 
   const logged = withCallLog(llm, db);
   const meContext = () => ({ db, config, llm: logged, day: today() });
@@ -79,12 +88,14 @@ function userApi({ db, config, llm, ctx, now, user }) {
 
   /** 路由表：[方法, 路径正则, 处理函数]。处理函数返回要序列化的对象。 */
   const routes = [
+    ['GET', /^\/api\/first-round$/, () => firstRoundStatus(firstRound())],
+    ['POST', /^\/api\/first-round$/, () => startFirstRound(firstRound())],
     ['GET', /^\/api\/state$/, () => state()],
     ['GET', /^\/api\/settings$/, () => getSettings(db, config)],
     ['PUT', /^\/api\/settings$/, (_m, body) => {
-      saveAppSettings(db, config, body);
+      const adjustment = saveAppSettings(db, config, body);
       const snapshot = state();
-      return { settings: snapshot.settings, state: snapshot };
+      return { ...adjustment, settings: snapshot.settings, state: snapshot };
     }],
     ['GET', /^\/api\/settings\/export$/, () => exportData(db, config)],
 
@@ -130,10 +141,10 @@ function userApi({ db, config, llm, ctx, now, user }) {
     }],
 
     // 信号：筛选过程的明细
-    ['GET', /^\/api\/signals\/items$/, (_m, _b, q) => listItems(db, { ...q, ...range(q) })],
-    ['GET', /^\/api\/signals\/shifts$/, (_m, _b, q) => ({ shifts: listShifts(db, { ...q, ...range(q) }) })],
+    ['GET', /^\/api\/signals\/items$/, (_m, _b, q) => signals('items', q, options => listItems(db, options))],
+    ['GET', /^\/api\/signals\/shifts$/, (_m, _b, q) => signals('shifts', q, options => ({ shifts: listShifts(db, options) }))],
     ['GET', /^\/api\/signals\/shifts\/([\w-]+)$/, ([id]) => ({ shift: getShift(db, id) })],
-    ['GET', /^\/api\/signals\/cards$/, (_m, _b, q) => ({ cards: listCards(db, range(q)) })],
+    ['GET', /^\/api\/signals\/cards$/, (_m, _b, q) => signals('cards', q, options => ({ cards: listCards(db, options) }))],
     ['POST', /^\/api\/signals\/shifts\/([\w-]+)\/prioritize$/, ([id], b) => ({ shift: prioritize(db, id, b.prioritized), state: state() })],
     ['POST', /^\/api\/signals\/emerging\/([\w-]+)\/promote$/, ([id]) => ({ ...promote(db, id, today()), state: state() })],
     ['POST', /^\/api\/signals\/items\/(.+)\/rescue$/, ([id], b) => { rescue(db, id, b); return state(); }],
@@ -158,8 +169,8 @@ function userApi({ db, config, llm, ctx, now, user }) {
       return meResult();
     }],
 
-    ['POST', /^\/api\/sources\/preview$/, async (_m, body) => previewSource(body.text, poolCtx())],
-    ['POST', /^\/api\/sources$/, async (_m, body) => ({ ...await addSource(body, poolCtx()), ...state() })],
+    ['POST', /^\/api\/sources\/preview$/, (_m, body) => preview(body.text, () => previewSource(body.text, poolCtx()))],
+    ['POST', /^\/api\/sources$/, (_m, body) => preview(body.text, async () => ({ ...await addSource(body, poolCtx()), ...state() }))],
     ['POST', /^\/api\/source-requests\/([\w-]+)\/withdraw$/, ([id]) => { withdrawRequest(db, id); return state(); }],
     ['POST', /^\/api\/admin\/source-requests\/([\w-]+)\/approve$/, ([id]) => { admin(); approveRequest(db, id, { user, config }); return state(); }],
     ['POST', /^\/api\/admin\/source-requests\/([\w-]+)\/reject$/, ([id], body) => { admin(); rejectRequest(db, id, { user }, body.reason); return state(); }],
@@ -245,33 +256,23 @@ function userApi({ db, config, llm, ctx, now, user }) {
       if (!sourceRunnable(source, config)) {
         throw new UserError('这个信号源暂不支持在线抓取测试', 409);
       }
-      const started = Date.now();
-      try {
-        const items = await SOURCE_KINDS[s.kind](
-          source,
-          {
-            ...sourceCtx,
-            sinceIso: new Date(Date.now() - 24 * 3600 * 1000).toISOString(), maxPages: 1,
-          },
-        );
-        db.tx(() => {
-          recordSourceSuccess(db, s);
-          if (s.owner_user_id === null) {
-            const system = db.systemDb();
-            const sharedKey = `shared:${today()}`;
-            const shared = system.kvGet(sharedKey);
-            if (shared?.bySource?.[s.id]?.error) {
-              shared.bySource[s.id] = { fetched: items.stats?.got ?? items.length, fresh: shared.bySource[s.id].fresh || 0 };
-              system.kvSet(sharedKey, shared);
-            }
-          }
-        });
-        return { ok: true, count: items.length, ms: Date.now() - started, state: state() };
-      } catch (err) {
-        const msg = clip(err?.message || String(err), 160);
-        recordSourceFailure(db, s, msg);
-        return { ok: false, error: msg, ms: Date.now() - started, state: state() };
-      }
+      const target = source.kind === 'x-account' ? sourceWebsite(source, source.config) || source.config.handle
+        : source.kind === 'rss' ? sourceFeedUrl(source.config)
+        : source.config.feedUrl || source.config.articleUrl || sourceWebsite(source, source.config) || source.id;
+      return preview(target, async () => {
+        const started = Date.now();
+        try {
+          const items = await SOURCE_KINDS[s.kind](source, {
+            ...sourceCtx, sinceIso: new Date(started - 86400000).toISOString(), maxPages: 1,
+          });
+          if (s.owner_user_id) recordSourceSuccess(db, s);
+          return { ok: true, count: items.length, ms: Date.now() - started, state: state() };
+        } catch (err) {
+          const msg = clip(err?.message || String(err), 160);
+          if (s.owner_user_id) recordSourceFailure(db, s, msg);
+          return { ok: false, error: msg, ms: Date.now() - started, state: state() };
+        }
+      });
     }],
     ['DELETE', /^\/api\/sources\/([\w-]+)$/, ([id]) => {
       const deleted = db.run('DELETE FROM sources WHERE id=? AND builtin=0 AND owner_user_id=$user', id);
@@ -353,13 +354,16 @@ function userApi({ db, config, llm, ctx, now, user }) {
       }
     }],
 
-    // 现在就刷一次（平时由定时器在推送时间前自动跑）
+    // 手动写卡只读已完成的公共快照。
     ['POST', /^\/api\/run$/, async () => {
-      await runDailyForUser({ db, config, user, llm, day: today(), ctx });
-      return state();
+      if (config.allowRemote && !isAdmin(user)) throw new UserError('今天的卡会在你设定的写卡时间自动生成', 403);
+      const run = await runDailyForUser({ db, config, user, llm, day: today(), ctx });
+      const notice = run.stats.sift?.reason;
+      return { ...state(), ...(notice && { notice }) };
     }],
 
     ['POST', /^\/api\/push\/test$/, async () => {
+      if (!config.pushEnabled) throw new UserError('推送通知已下线', 410);
       if (!channels(config).length) throw new UserError('还没配置推送通道', 409);
       const day = today();
       const message = buildMorning(db, config, day).message || { title: PUSH_TITLE, body: '这是一条测试消息。之后每天早上，它会这样先开口。', url: `${config.publicUrl}/#/today` };

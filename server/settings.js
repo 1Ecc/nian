@@ -11,11 +11,9 @@ import { getProfile } from './profile.js';
 import { safePushError, validWecomWebhook } from './push.js';
 import { NOTIFY_LIMIT, NotifyUrlError, parseNotifyUrl } from './push-channels.js';
 import { nowIso } from './util.js';
+import { HHMM, later, preferences, publicAtOf, validatePushTime } from './schedule-settings.js';
+export { preferences, publicAtOf };
 
-const defaults = { theme: 'light', accent: 'amber', language: 'zh-CN', autoDaily: false, dailyTime: '06:30' };
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
-/** 站点公共数据每天的处理时刻（ADR-0011），默认 06:00。 */
-export const publicAtOf = config => (HHMM.test(config?.publicAt || '') ? config.publicAt : '06:00');
 const settingsInput = z.strictObject({
   theme: z.enum(['light', 'dark', 'system']).optional(),
   accent: z.enum(['amber', 'ink', 'teal', 'indigo']).optional(),
@@ -37,14 +35,6 @@ const inputErrors = {
 };
 const secretName = /^(?:key|apikey|sendkey|serverchankey|wecomwebhook|webhook(?:url|key)?|token|accesstoken|refreshtoken|authtoken|clientsecret|secret|auth|authorization|signature|passwd|password(?:hash)?|tokenhash|credentials?)$/i;
 const isSecretName = (name) => secretName.test(name.replace(/[-_]/g, ''));
-
-export function preferences(db, profile) {
-  const {
-    theme = defaults.theme, accent = defaults.accent, language = defaults.language, pushTime = profile.pushTime,
-    autoDaily = defaults.autoDaily, dailyTime = defaults.dailyTime,
-  } = db.kvGet('settings') ?? {};
-  return { theme, accent, pushTime, language, autoDaily, dailyTime };
-}
 
 function scrubText(text, secrets) {
   const withoutUrls = text
@@ -74,6 +64,8 @@ function notifyList(config) {
 }
 
 export function getSettings(db, config, profile = getProfile(db, config)) {
+  const basic = { ...preferences(db, profile, config), publicAt: publicAtOf(config) };
+  if (!config.pushEnabled) return basic;
   const key = config.push?.serverchanKey || '';
   const secrets = pushSecrets(config);
   const pushLogs = db.all('SELECT day, channel, body, sent_at, ok, error FROM pushes WHERE user_id = $user ORDER BY id DESC LIMIT 10').map(row => {
@@ -85,8 +77,7 @@ export function getSettings(db, config, profile = getProfile(db, config)) {
     };
   });
   return {
-    ...preferences(db, profile),
-    publicAt: publicAtOf(config),
+    ...basic,
     pushChannels: {
       serverchanConfigured: Boolean(key),
       serverchanMask: key.length > 8 ? `${key.slice(0, 4)}****${key.slice(-2)}` : key ? '****' : '',
@@ -99,11 +90,16 @@ export function getSettings(db, config, profile = getProfile(db, config)) {
 }
 
 export function saveSettings(db, config, body) {
+  if (!config.pushEnabled && ['serverchanKey', 'wecomWebhook', 'notifyUrls', 'addNotifyUrl', 'removeNotifyUrl', 'pushChannels']
+    .some(key => Object.hasOwn(body, key))) throw new UserError('推送通知已下线', 410);
   const parsed = settingsInput.safeParse(body);
   if (!parsed.success) throw new UserError(inputErrors[parsed.error.issues[0]?.path[0]] || '设置字段无效');
   const { serverchanKey, wecomWebhook, addNotifyUrl, removeNotifyUrl, ...patch } = parsed.data;
+  if (config.allowRemote && db.user?.role === 'member' && patch.autoDaily === false) {
+    throw new UserError('普通成员需开启每天定时写卡');
+  }
   if (patch.dailyTime && patch.dailyTime < publicAtOf(config)) {
-    throw new UserError(`定时写卡要在公共数据处理（每天 ${publicAtOf(config)}）之后`);
+    throw new UserError(`定时写卡要在公共数据处理（每天 ${publicAtOf(config)}）或之后`);
   }
   if (wecomWebhook && !validWecomWebhook(wecomWebhook)) {
     throw new UserError('企业微信 Webhook 须使用 https://qyapi.weixin.qq.com');
@@ -124,9 +120,16 @@ export function saveSettings(db, config, body) {
     wecomWebhook: wecomWebhook ?? config.push?.wecomWebhook ?? '',
     ...(notifyUrls.length ? { notifyUrls } : {}),
   };
+  let pushTimeAdjusted = false;
   db.tx(() => {
     const current = getProfile(db, config);
-    if (Object.keys(patch).length) db.kvSet('settings', { ...preferences(db, current), ...patch });
+    const previous = preferences(db, current, config);
+    if (patch.pushTime) validatePushTime(patch.pushTime, patch.dailyTime ?? previous.dailyTime);
+    else if (patch.dailyTime && (db.kvGet('settings')?.pushTime ?? current.pushTime) <= patch.dailyTime) {
+      patch.pushTime = later(patch.dailyTime);
+      pushTimeAdjusted = true;
+    }
+    if (Object.keys(patch).length) db.kvSet('settings', { ...previous, ...patch });
     if (patch.pushTime && patch.pushTime !== current.pushTime) {
       const { fromSeed, ...next } = current;
       writeProfile(db, current, { ...next, pushTime: patch.pushTime });
@@ -134,6 +137,7 @@ export function saveSettings(db, config, body) {
     if (push) writeSecret(path.join(secretsRoot(config), 'push.json'), push);
   });
   if (push) config.push = push;
+  return { pushTimeAdjusted };
 }
 
 function modelSecrets(config) {
@@ -164,7 +168,7 @@ export function exportData(db, config) {
   const data = scrub({
     profile,
     me: getMe(db, config),
-    settings: preferences(db, profile),
+    settings: preferences(db, profile, config),
     sources: decoded(db.all(`SELECT * FROM ${visibleSources} ORDER BY created_at,id`), ['config']),
     cards: rows('cards', ['body']),
     decisions: rows('decisions'),
@@ -191,7 +195,7 @@ export function exportData(db, config) {
     itemStates: rows('user_item_states'),
     itemRescues: rows('user_item_rescues'),
     sourcePreferences: rows('user_source_prefs'),
-    pushes: rows('pushes').map(row => ({ ...row, error: safePushError(row.error) })),
+    pushes: config.pushEnabled ? rows('pushes').map(row => ({ ...row, error: safePushError(row.error) })) : [],
     preferences: Object.fromEntries(rows('user_kv').filter(({ k }) => !k.startsWith('run_lock:')).map(({ k, v }) => [k, JSON.parse(v)])),
   });
   return { exportedAt: nowIso(), brand: 'nian', ...data };

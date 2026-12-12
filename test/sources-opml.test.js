@@ -192,7 +192,7 @@ test('源健康：失败累加、成功清零，状态里带出', async () => {
   assert.ok(s.lastErrorAt, '保留最近一次失败时间');
 });
 
-test('源健康：定时抓取失败会累加，手动测试成功会清零', async () => {
+test('源健康：手动试抓无论成功失败都不改公共健康和当天抓取结果', async () => {
   const { db, owner } = twoUsers();
   db.run('UPDATE sources SET enabled=1 WHERE id=?', 'ph');
   const failing = async () => { throw new Error('boom'); };
@@ -202,13 +202,18 @@ test('源健康：定时抓取失败会累加，手动测试成功会清零', as
   assert.ok(ph.consecutiveFailures >= 1);
   assert.ok(ph.error);
   assert.ok(ph.lastErrorAt);
+  const saved = db.systemDb().kvGet('shared:2026-12-08');
+  const health = src => [src.consecutiveFailures, src.error, src.lastErrorAt, src.lastSuccessAt];
   const failed = await owner('POST', '/api/sources/ph/test', {});
   assert.equal(failed.ok, false);
-  assert.ok(failed.state.sources.find(x => x.id === 'ph').consecutiveFailures >= 2, '手动重试失败也累加');
+  assert.deepEqual(health(failed.state.sources.find(x => x.id === 'ph')), health(ph));
   net.ok = true;
   const retried = await owner('POST', '/api/sources/ph/test', {});
   assert.equal(retried.ok, true, retried.error);
-  const healed = retried.state.sources.find(x => x.id === 'ph');
+  assert.deepEqual(health(retried.state.sources.find(x => x.id === 'ph')), health(ph));
+  assert.deepEqual(db.systemDb().kvGet('shared:2026-12-08'), saved);
+  await fetchSharedSources({ db, day: '2026-12-08', ctx: { fetchImpl: fakeFetch } });
+  const healed = (await owner('GET', '/api/state')).sources.find(x => x.id === 'ph');
   assert.equal(healed.consecutiveFailures, 0);
   assert.equal(healed.error, null);
   net.ok = false;

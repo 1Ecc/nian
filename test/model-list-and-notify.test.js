@@ -107,7 +107,7 @@ test('通知地址解析：各协议校验、掩码、拒绝非法与私网目�
 
 test('推送：旧 SendKey/企业微信配置照旧；notifyUrls 经 ntfy 与 Bark 假服务发送并记日志', async (t) => {
   const f = await fake(t, (req) => [200, req.url === '/push' ? { code: 200 } : { id: 'x' }]);
-  const { db, config } = setup({ push: { serverchanKey: 'SCTlegacy1234567', wecomWebhook: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=w',
+  const { db, config } = setup({ pushEnabled: true, push: { serverchanKey: 'SCTlegacy1234567', wecomWebhook: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=w',
     notifyUrls: ['ntfys://ntfy.example.com/nian-topic', 'barks://bark.example.com/devicekey99', 'ntfy://127.0.0.1/evil'] } });
   const list = channels(config);
   assert.deepEqual(list.map((c) => c.id).slice(0, 2), ['serverchan', 'wecom']);
@@ -128,7 +128,7 @@ test('推送：旧 SendKey/企业微信配置照旧；notifyUrls 经 ntfy 与 Ba
 });
 
 test('设置：通知地址只写不读，返回掩码；可追加、去重、删除，并随 push.json 持久化', async (t) => {
-  const { db, config } = setup();
+  const { db, config } = setup({ pushEnabled: true });
   config.root = fs.mkdtempSync(path.join(os.tmpdir(), 'nian-notify-'));
   t.after(() => fs.rmSync(config.root, { recursive: true, force: true }));
   saveSettings(db, config, { addNotifyUrl: 'ntfy://private-topic-xyz' });

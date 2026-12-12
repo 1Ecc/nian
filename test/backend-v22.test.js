@@ -15,7 +15,7 @@ const sendKey = 'SCTsecret123456789XYZ';
 const webhook = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=webhook-private-value';
 
 function fixture(t, models = {}) {
-  const { db, config } = setup();
+  const { db, config } = setup({ pushEnabled: true });
   config.root = config.dataDir;
   const llm = createFixtureLlm(models);
   t.after(() => {

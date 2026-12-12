@@ -8,7 +8,8 @@ export const GROUP = {
   name: 'Ecc',
   note: '小念',
   wechatId: '',
-  qr: 'features/feedback/wechat-qr.png',
+  // 二维码不进仓库，由服务器从数据目录读取；没设置时卡片只显示文字。
+  qr: 'api/public/group-qr',
 };
 
 export const KINDS = [

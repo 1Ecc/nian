@@ -44,7 +44,7 @@ function siftIndexes(raw) {
 
 export function parseSiftLenient(raw) {
   if (!isObject(raw) || !Array.isArray(raw.shifts)) {
-    throw new LlmError('模型输出不合结构（sift）：缺少 shifts 数组', { code: 'invalid' });
+    throw new LlmError('模型没给出可用的信号归并结果，请稍后再试', { code: 'invalid' });
   }
   const shifts = [];
   for (const entry of raw.shifts) {
@@ -129,7 +129,7 @@ export const RankOutput = TranslateOutput.omit({ cards: true }).extend({
 
 export function parseRankLenient(raw) {
   if (!isObject(raw) || !Array.isArray(raw.picks)) {
-    throw new LlmError('模型输出不合结构（rank）：缺少 picks 数组', { code: 'invalid' });
+    throw new LlmError('模型没给出可用的写卡候选，请稍后再试', { code: 'invalid' });
   }
   const entries = (key) => (Array.isArray(raw[key]) ? raw[key] : []).flatMap(entry => {
     const parsed = RankOutput.shape[key].element.safeParse(entry);

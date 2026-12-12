@@ -23,7 +23,7 @@ export function modelUsage(db, today, tz) {
   const lookup = new Map(days.map(d => [d.day, d]));
   // day 是管线的业务日期；跨午夜和补跑的调用按实际发生时间归属。
   const calls = db.all(`SELECT day, created_at, provider, model, input, output, cache_read, cache_write
-    FROM llm_calls WHERE user_id=$user AND scope IS NOT 'public' AND
+    FROM llm_calls WHERE user_id=$user AND scope IS NOT 'public' AND scope IS NOT 'first-round' AND
     ((created_at>=? AND created_at<?) OR (created_at IS NULL AND day BETWEEN ? AND ?))`,
   shiftDay(days[0].day, -1), shiftDay(today, 2), days[0].day, today);
   let partial = false;

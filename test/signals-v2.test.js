@@ -252,7 +252,7 @@ test('投喂的 DNS 检查拒绝内网解析并把检查过的地址直接交给
   assert.deepEqual(await resolve(true), [{ address: addresses[0], family: 4 }]);
 });
 
-test('单源连通测试可清除异常状态、记录失败，X 账号走 fxtwitter 试抓', async () => {
+test('私人单源连通测试可清除异常状态、记录失败，公共 X 仅返回 fxtwitter 试抓结果', async () => {
   const { db, config, llm } = await radar();
   let shouldFail = true;
   const api = createApi({
@@ -264,9 +264,11 @@ test('单源连通测试可清除异常状态、记录失败，X 账号走 fxtwi
   const list = (await api('GET', '/api/state')).sources;
   const rss = list.find(s => s.kind === 'rss' && s.origin === 'admin');
   const xSrc = list.find(s => s.kind === 'x-account');
+  db.run('UPDATE sources SET owner_user_id=$user,builtin=0 WHERE id=?', rss.id);
   const xRes = await api('POST', `/api/sources/${xSrc.id}/test`, {});
   assert.equal(xRes.ok, false);
   assert.match(xRes.error, /fxtwitter 不可用/);
+  assert.equal(xRes.state.sources.find(s => s.id === xSrc.id).error, null);
   const failRes = await api('POST', `/api/sources/${rss.id}/test`, {});
   assert.equal(failRes.ok, false);
   assert.match(failRes.error, /network down/);

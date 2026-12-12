@@ -3,12 +3,13 @@ import { computeEnergySummary, getDueTrials } from '../../core/cards.js';
 import { html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
-import { GuestPreviewGuard } from '../auth/index.js';
+import { GuestPreviewGuard, openAuthDialog } from '../auth/index.js';
 import { openDue } from '../follow/index.js';
 import { OnboardingPage } from '../onboarding/index.js';
 import { openSettings } from '../settings/index.js';
 import { refreshState, runNow } from '../shared/run.js';
-import { consumeJump } from './actions.js';
+import { canScanManually } from '../../core/permissions.js';
+import { consumeJump, startFirstRound } from './actions.js';
 import { Deck, clampIndex } from './Deck.js';
 import { CapacityNote } from './CapacityNote.js';
 import { ScanStage } from './ScanStage.js';
@@ -54,10 +55,12 @@ function Banners({ head, scanning }) {
     ${head.runError ? html`
       <div class="state-banner warn">
         <span>上次运行未完成：${head.runError}</span>
-        <${Button} size="sm" variant="primary" onClick=${runNow}>重试一次</${Button}>
+        ${head.canScan
+          ? html`<${Button} size="sm" variant="primary" onClick=${runNow}>重试一次</${Button}>`
+          : html`<span class="faint">到写卡时间会自动再试</span>`}
       </div>
     ` : null}
-    ${!head.hasModel ? html`
+    ${!head.hasModel && !head.firstRound ? html`
       <div class="state-banner warn">
         <span>还没有启用的模型连接，连接好模型后就能自动整理并写卡。</span>
         <${Button} size="sm" variant="primary" onClick=${() => openSettings('models')}>配置模型</${Button}>
@@ -87,12 +90,19 @@ function EmptyDeck({ head, server }) {
   return html`
     <div class="today-card">
       <p>${server.today?.emptyNote || server.run?.note || '每一条看过的原始信号去了哪里、为什么被略过，都可以在信号页里查到。'}</p>
-      <${CapacityNote} energy=${computeEnergySummary(server)} block />
+      <${CapacityNote} energy=${computeEnergySummary(server)} block canScan=${head.canScan} />
+      ${head.firstRound?.waitingPublic ? html`<p class="settings-note">今天的公共信号还在整理，${server.settings?.publicAt || '06:00'} 之后再来生成。</p>` : null}
       <div class="empty-card-actions">
-        ${!head.hasModel ? html`<${Button} size="sm" variant="primary" onClick=${() => openSettings('models')}>去配置模型</${Button}>` : null}
-        ${!head.runError ? html`
-          <${Button} size="sm" variant=${head.hasModel ? 'primary' : undefined} busy=${head.isBusyRun} busyLabel="正在扫描…" onClick=${runNow}>立即扫描今天</${Button}>
+        ${head.firstRound ? html`
+          <${Button} size="sm" variant="primary" busy=${head.isBusyRun} busyLabel="正在写卡…"
+            disabled=${Boolean(head.firstRound.waitingPublic)} onClick=${startFirstRound}>生成今天的卡</${Button}>
+          <a class="btn sm" href="#/me">先完善「我」</a>
         ` : null}
+        ${!head.hasModel ? html`<${Button} size="sm" variant=${head.firstRound ? undefined : 'primary'} onClick=${() => openSettings('models')}>去配置模型</${Button}>` : null}
+        ${head.hasModel && head.canScan && !head.runError ? html`
+          <${Button} size="sm" variant="primary" busy=${head.isBusyRun} busyLabel="正在扫描…" onClick=${runNow}>立即扫描今天</${Button}>
+        ` : null}
+        ${head.hasModel && !head.canScan ? html`<${Button} size="sm" onClick=${() => openSettings('push')}>改写卡时间</${Button}>` : null}
         <a class="btn sm" href="#/signals">去信号页看看</a>
       </div>
     </div>
@@ -122,7 +132,7 @@ function TodayDeckPage({ server }) {
   const { runningNow } = slices.shell.value;
   const flashId = useJumpFlash();
   const deck = getTodayDeck(server, { wildForceOpen: today.wildForceOpen });
-  const head = describeTodayHead(server, { runningNow }, deck);
+  const head = describeTodayHead(server, { runningNow, canScan: canScanManually() }, deck);
   // 正在扫描、还没有卡：整块换成扫描进度纸，不再叠一条横幅加一张空卡。
   const scanning = head.isBusyRun && !deck.slides.length;
   let body = html`<${EmptyDeck} head=${head} server=${server} />`;
@@ -148,12 +158,22 @@ const TODAY_GUEST_MODAL = {
   secondaryHref: '#/signals',
 };
 
+/** 游客态常驻示例条：一句定位 + 注册入口，放在拦截层外面，点了不会弹示例预览。 */
+function GuestBar() {
+  return html`
+    <div class="state-banner guest-bar" role="note">
+      <span><span class="guest-bar-tag">示例</span>下面是演示用户的卡。小念每天替你翻信源，只挑 1–3 件值得你拍板的事。</span>
+      <${Button} size="sm" variant="primary" onClick=${() => openAuthDialog({ mode: 'register' })}>注册，看我的</${Button}>
+    </div>
+  `;
+}
+
 /** 今日页：未登录清晰展示示例卡组，点击卡片或动作后弹出示例预览引导卡；已登录没建档先走首次建档。 */
 export function TodayPage() {
   const { authenticated } = slices.session.value;
   const server = slices.server.value;
   if (!authenticated) {
-    return html`<${GuestPreviewGuard} modal=${TODAY_GUEST_MODAL}><${TodayDeckPage} server=${server} /></${GuestPreviewGuard}>`;
+    return html`<${GuestBar} /><${GuestPreviewGuard} modal=${TODAY_GUEST_MODAL}><${TodayDeckPage} server=${server} /></${GuestPreviewGuard}>`;
   }
   return server.profileReady ? html`<${TodayDeckPage} server=${server} />` : html`<${OnboardingPage} />`;
 }

@@ -316,6 +316,12 @@ async function fetchXAccount(source, ctx) {
   const handle = /^[a-z0-9_]{1,15}$/i.test(saved) ? saved : xHandle(saved);
   if (!handle) throw new Error('请添加有效的 X 账号主页或 @账号名');
   const author = `X：@${handle}`;
+  const fetchAccount = async () => {
+    if (ctx.xBridge === 'fxtwitter') return fetchFxTwitter(handle, author, source, ctx);
+    const items = await fetchFeed(rsshubUrl(`/twitter/user/${handle}`, ctx.rsshubBase), ctx);
+    return items.slice(0, 40).map(it => ({ ...it, author, score: null }));
+  };
+  if (ctx.preview) return fetchAccount();
   const previous = lastX;
   const job = (async () => {
     if (previous) {
@@ -325,9 +331,7 @@ async function fetchXAccount(source, ctx) {
       if (wait > 0) await (ctx.sleep ?? sleep)(Math.ceil(wait));
     }
     ctx.signal?.throwIfAborted();
-    if (ctx.xBridge === 'fxtwitter') return fetchFxTwitter(handle, author, source, ctx);
-    const items = await fetchFeed(rsshubUrl(`/twitter/user/${handle}`, ctx.rsshubBase), ctx);
-    return items.slice(0, 40).map(it => ({ ...it, author, score: null }));
+    return fetchAccount();
   })();
   const entry = { done: job.catch(() => {}).finally(() => { entry.finished = performance.now(); }) };
   lastX = entry;

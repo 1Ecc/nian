@@ -1,5 +1,7 @@
 // 给前端的数据：一次取全“今日、跟进、信号、我”四页要用的东西；信号页的明细另有接口按需取。
 import { visibleItems, visibleSources } from './visibility.js';
+import { firstRoundStatus } from './first-round.js';
+import { memberSignals } from './signal-cache.js';
 import { channels, safePushError } from './push.js';
 import { getProfile, profileMissing, profileReady } from './profile.js';
 import { dayOf, daysBetween, shiftDay } from './util.js';
@@ -44,8 +46,10 @@ function minutesSpent(db, tz, from, to) {
   return ms;
 }
 
-export function buildState({ db, config, llm, day }) {
+export function buildState({ db, config, llm, day, ctx }) {
   const profile = getProfile(db, config);
+  const settings = getSettings(db, config, profile);
+  profile.pushTime = settings.pushTime;
   const runRow = db.get('SELECT * FROM user_runs WHERE user_id = $user AND day = ?', day);
   const stats = runRow ? JSON.parse(runRow.stats) : {};
   const recentCards = cardsOf(db, shiftDay(day, -3), day);
@@ -102,7 +106,7 @@ export function buildState({ db, config, llm, day }) {
       };
     });
 
-  const lastPush = db.get(`SELECT day, channel, body, sent_at, ok, error FROM pushes WHERE user_id = $user AND channel != 'test' ORDER BY id DESC LIMIT 1`);
+  const lastPush = config.pushEnabled && db.get(`SELECT day, channel, body, sent_at, ok, error FROM pushes WHERE user_id = $user AND channel != 'test' ORDER BY id DESC LIMIT 1`);
   const lastDecided = cards.length && cards.every((c) => c.decision)
     ? cards.reduce((last, c) => c.decision.at > last ? c.decision.at : last, '')
     : null;
@@ -128,12 +132,16 @@ export function buildState({ db, config, llm, day }) {
     const { dest, quality, title, chars } = dropRows[i];
     return { id, text, status, at: createdAt, dest, quality, title, chars };
   });
-  const counts = { today: funnel(db, day, day), week: funnel(db, weekFrom, day) };
-  const emergingItems = listShifts(db, { from: day, to: day, stage: 'emerging' });
+  const { counts, emergingItems } = memberSignals(db, config, day, 'state', {}, () => ({
+    counts: { today: funnel(db, day, day), week: funnel(db, weekFrom, day) },
+    emergingItems: listShifts(db, { from: day, to: day, stage: 'emerging' }),
+  }));
+  const { eligible, used, waitingPublic } = firstRoundStatus({ db, config, llm, day, ctx });
   const emptyNote = cards.length ? '' : (db.kvGet(`empty:${day}`) || '');
   return {
     brand: 'nian',
-    settings: getSettings(db, config, profile),
+    firstRound: { eligible, used, ...(waitingPublic && { waitingPublic: true }) },
+    settings,
     day,
     maxCards: config.maxCards,
     llm: { provider: llm.name, live: llm.live },

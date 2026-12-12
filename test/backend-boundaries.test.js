@@ -82,6 +82,7 @@ test('自定义 RSS 拒绝私网、内嵌凭据和非 HTTP 地址，抓取只逐
     assert.equal((await add(url)).status, 400, url);
   }
   assert.equal((await add('https://reader.example/entry')).status, 200);
+  context.db.run("UPDATE sources SET owner_user_id=$user,builtin=0 WHERE origin='admin'");
   const urls = [];
   const fetchImpl = async (url, options) => {
     urls.push(url);

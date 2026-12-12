@@ -12,7 +12,7 @@ import {
 const STEP_TITLES = {
   1: '先选 1–3 个你最想推进的方向',
   2: '告诉小念你的现实边界',
-  3: '每天什么时候叫醒你',
+  3: '每天几点写好今天的卡',
 };
 
 const dimName = (id) => COPY.dimensions.find((d) => d.id === id)?.name || id;
@@ -79,16 +79,17 @@ function StepBounds({ values }) {
 }
 
 function StepPush({ values, busy }) {
-  const [pushTime, setPushTime] = useState(values.pushTime);
+  const publicAt = slices.server.value.settings?.publicAt || '06:00';
+  const [dailyTime, setDailyTime] = useState(values.dailyTime < publicAt ? publicAt : values.dailyTime);
   const onSubmit = (e) => {
     e.preventDefault();
-    finish(pushTime);
+    finish(dailyTime);
   };
   return html`
     <form class="ob-form" onSubmit=${onSubmit}>
-      <p class="ob-text">每天早上，小念会在你设定的时间前 40 分钟安静完成抓取与筛选，只在真有值得你拍板的事时才叫醒你。</p>
-      <${Field} label="晨间开口时间">
-        <input class="input ob-narrow-input" type="time" required value=${pushTime} onInput=${(e) => setPushTime(e.currentTarget.value)} />
+      <p class="ob-text">公共信号每天 ${publicAt} 统一整理好，小念再在你定的时间按你的情况写好今天的卡，打开就能看。以后可以在「设置 → 写卡时间」里改。</p>
+      <${Field} label="写卡时间">
+        <input class="input ob-narrow-input" type="time" required min=${publicAt} value=${dailyTime} onInput=${(e) => setDailyTime(e.currentTarget.value)} />
       </${Field}>
       <div class="ob-summary-box">
         <div><strong>已选方向：</strong>${values.dims.map(dimName).join('、')}</div>

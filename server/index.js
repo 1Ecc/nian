@@ -10,8 +10,9 @@ import { openDb } from './db.js';
 import { UserError } from './follow.js';
 import { createSwitchableLlm } from './llm/index.js';
 import { releaseHeldLeases, seedSources } from './pipeline/run.js';
-import { readPublicSignals } from './public-signals.js';
+import { publicSignalsResponse } from './signal-cache.js';
 import { startScheduler } from './scheduler.js';
+import { readGroupQr } from './user-feedback.js';
 import { createWebAssets } from './web-assets.js';
 
 const TYPES = {
@@ -87,8 +88,14 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
       }
       const method = req.method === 'HEAD' ? 'GET' : req.method;
       const readOnly = method === 'GET';
+      if (readOnly && url.pathname === '/api/public/group-qr') {
+        const qr = readGroupQr(config);
+        if (!qr) return send(404, { error: '没有设置交流群二维码' });
+        res.writeHead(200, { 'Content-Type': qr.type, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(req.method === 'HEAD' ? undefined : qr.body);
+      }
       const publicSignal = readOnly && url.pathname.match(/^\/api\/public\/signals\/(summary|items|shifts(?:\/([\w-]+))?)$/);
-      if (publicSignal) return send(200, readPublicSignals({ db, config, now }, publicSignal, Object.fromEntries(url.searchParams)));
+      if (publicSignal) return publicSignalsResponse({ db, config, now }, publicSignal, Object.fromEntries(url.searchParams), req, res);
       const publicRoute = isPublicAuth(req.method, url.pathname)
         || (method === 'POST' && url.pathname === '/api/feedback');
       const adminRoute = url.pathname.startsWith('/api/admin/');

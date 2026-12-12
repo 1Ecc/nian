@@ -7,14 +7,14 @@ import { runDaily } from '../server/pipeline/run.js';
 import { SiftOutput } from '../server/pipeline/schemas.js';
 import { buildMorning, morningPush } from '../server/push.js';
 import { buildState } from '../server/state.js';
-import { createServer, cardDraft, item, requestInProcess, seedItems, setup, TEST_USER } from './helpers.js';
+import { createServer, cardDraft, item, requestInProcess, seedPrivateItems, setup, TEST_USER } from './helpers.js';
 
 const DAY = '2026-11-12';
 const cardId = rank => `${DAY}-c${rank}-${TEST_USER.id}`;
 
 async function withCards(extraConfig = {}) {
   const { db, config } = setup(extraConfig);
-  seedItems(db, DAY, [item(1), item(2), item(3)]);
+  seedPrivateItems(db, DAY, [item(1), item(2), item(3)]);
   const llm = createFixtureLlm({
     sift: { shifts: [1, 2, 3].map((n) => ({ title: `变化 ${n}`, shift: '变了', who: '个人', kind: '作品', items: [n] })), ignored: [] },
     translate: { cards: [cardDraft('S1'), cardDraft('S2'), cardDraft('S3')], skipped: [], waitChecks: [], emptyNote: '' },
@@ -66,7 +66,7 @@ test('晨间推送：有卡才推，没有够格的事不推，一天只推一�
     sent.push({ url, body: JSON.parse(init.body) });
     return Response.json({ errcode: 0, errmsg: 'ok' });
   };
-  const cfg = { ...config, publicUrl: 'https://nian.example', push: { serverchanKey: '', wecomWebhook: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=TESTKEY' } };
+  const cfg = { ...config, pushEnabled: true, publicUrl: 'https://nian.example', push: { serverchanKey: '', wecomWebhook: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=TESTKEY' } };
 
   assert.match(buildMorning(db, cfg, DAY).message.body, /值得你拍板的有 3 件/);
   const first = await morningPush({ db, config: cfg, day: DAY, fetchImpl });
@@ -87,7 +87,7 @@ test('晨间推送：有卡才推，没有够格的事不推，一天只推一�
 
 test('推送失败会如实记录', async () => {
   const { db, config } = await withCards();
-  const cfg = { ...config, push: { serverchanKey: 'SCTtestkey', wecomWebhook: '' } };
+  const cfg = { ...config, pushEnabled: true, push: { serverchanKey: 'SCTtestkey', wecomWebhook: '' } };
   const out = await morningPush({ db, config: cfg, day: DAY, fetchImpl: async () => new Response(JSON.stringify({ code: 40001, message: 'bad key' }), { status: 400 }) });
   assert.equal(out.results[0].ok, false);
   assert.equal(out.results[0].error, 'Server酱返回 400');

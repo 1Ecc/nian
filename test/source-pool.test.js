@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createApi as createRawApi } from '../server/api.js';
 import { createFixtureLlm } from '../server/llm/index.js';
+import { fetchSharedSources } from '../server/pipeline/run.js';
 import { catalogEntry, listCatalog, parseCatalog, syncCatalog } from '../server/pipeline/wechat-catalog.js';
 import { PublicFetchError, publicLookup } from '../server/pipeline/drop-page.js';
 import { readFull } from '../server/readers/full.js';
@@ -17,7 +18,7 @@ function app({ fetchImpl, llm = createFixtureLlm({}), now, config: overrides } =
   db.run(`INSERT INTO users (id,username,display_name,role,password_hash,created_at) VALUES ('m1','m1','小李','member','x',?)`, new Date().toISOString());
   const raw = createRawApi({ db, config, llm, now, ctx: { fetchImpl: fetchImpl || (async () => new Response(feed)), sleep: async () => {} } });
   const as = (user) => (method, url, body = {}) => raw(method, url, {}, body, { user });
-  return { db, config, owner: as({ id: 'test-owner', role: 'owner' }), member: as({ id: 'm1', role: 'member' }) };
+  return { db, config, as, owner: as({ id: 'test-owner', role: 'owner' }), member: as({ id: 'm1', role: 'member' }) };
 }
 
 test('去重标识：X 不分大小写，订阅地址去掉末尾斜杠，公众号按名称', () => {
@@ -251,16 +252,100 @@ test('审核时公众号已进目录就使用当前订阅地址', async () => {
   assert.equal(result.sources.find((s) => s.name === '新目录号').runnable, true);
 });
 
-test('X 桥：站长可立刻试抓，失败时信源页显示中断', async () => {
-  const { owner, member } = app({ fetchImpl: async () => Response.json({ code: 404, message: 'User not found' }) });
+test('X 桥：站长立刻试抓只返回当次失败，正式采集才记为中断', async () => {
+  const fetchImpl = async () => Response.json({ code: 404, message: 'User not found' });
+  const { db, config, owner, member } = app({ fetchImpl });
   await owner('POST', '/api/sources', { text: '@karpathy' });
   const res = await owner('POST', '/api/admin/bridges/x/test', {});
   assert.equal(res.bridge.ok, false);
   assert.match(res.bridge.error, /fxtwitter 不可用（404/);
+  assert.equal(res.sourcesView.bridges.x.ok, true);
+  assert.equal(db.systemDb().kvGet('bridge:x'), null);
+  await fetchSharedSources({ db, day: '2026-12-12', ctx: { fetchImpl, xBridge: config.xBridge, sleep: async () => {} } });
   const view = (await member('GET', '/api/state')).sourcesView.bridges.x;
   assert.deepEqual([view.via, view.ok], ['fxtwitter', false]);
   assert.ok(view.since);
   await assert.rejects(member('POST', '/api/admin/bridges/x/test', {}), { status: 403 });
+});
+
+test('远程成员试抓共用目标限额和站点并发，正式抓取与站长不受试抓限制', async () => {
+  const gate = Promise.withResolvers();
+  const reached = Promise.withResolvers();
+  let blocked = 0;
+  let fetched = 0;
+  const fetchImpl = async url => {
+    fetched += 1;
+    if (new URL(url).hostname === 'hold.example') {
+      if (++blocked === 4) reached.resolve();
+      await gate.promise;
+    }
+    return new Response(feed.replace(/<pubDate>.*?<\/pubDate>/, ''));
+  };
+  const { db, owner, member, as } = app({ config: { allowRemote: true }, fetchImpl });
+  db.run("INSERT INTO users (id,username,display_name,role,password_hash,created_at) VALUES ('m2','m2','成员','member','x','2026-12-12')");
+  const other = as({ id: 'm2', role: 'member' });
+  const preview = (send, text) => send('POST', '/api/sources/preview', { text });
+  await owner('POST', '/api/sources', { text: 'https://collect.example/feed' });
+  const active = Array.from({ length: 4 }, (_, i) => preview(member, 'https://hold.example/' + i));
+  try {
+    await reached.promise;
+    await assert.rejects(preview(other, 'https://other.example/feed'), { status: 429, message: /现在试抓的人有点多/ });
+    assert.equal((await preview(owner, 'https://other.example/feed')).kind, 'rss');
+    const collected = await fetchSharedSources({ db, day: '2026-12-12', ctx: { fetchImpl } });
+    assert.equal(Object.values(collected)[0].fetched, 1);
+  } finally {
+    gate.resolve();
+    await Promise.all(active);
+  }
+  const before = fetched;
+  for (let i = 0; i < 10; i++) await preview(i % 2 ? other : member, `https://target.example/feed/?v=${i}#fragment`);
+  await assert.rejects(preview(other, 'http://TARGET.example/feed'), { status: 429, message: /这个地址刚试抓了多次/ });
+  await assert.rejects(member('POST', '/api/sources', { text: 'https://target.example/feed?different' }), { status: 429 });
+  assert.equal(fetched - before, 10);
+});
+
+test('远程成员每小时 20 次、24 小时 60 次，本机模式不限额', async () => {
+  const start = Date.parse('2026-12-12T06:00Z');
+  let at = start;
+  const options = { now: () => new Date(at) };
+  const { member, owner } = app({ ...options, config: { allowRemote: true } });
+  const local = app({ ...options, config: { allowRemote: false } });
+  const preview = (send, i) => send('POST', '/api/sources/preview', { text: '关键词 ' + i });
+  for (let hour = 0; hour < 3; hour++) {
+    at = start + hour * 3600000;
+    for (let i = 0; i < 20; i++) {
+      await preview(member, hour * 20 + i);
+      await preview(local.member, 1);
+    }
+    if (hour < 2) await assert.rejects(preview(member, 'next'), { status: 429, message: /这一小时/ });
+  }
+  await assert.rejects(preview(member, 'next'), { status: 429, message: /过去 24 小时/ });
+  assert.equal((await preview(owner, 'next')).kind, 'keyword');
+  at = start + 24 * 3600000;
+  assert.equal((await preview(member, 'next')).kind, 'keyword');
+});
+
+test('阻塞中的 X 预览不占用正式 X 抓取的串行队列', { timeout: 3000 }, async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const fetchImpl = async url => {
+    if (url.includes('/previewing/')) {
+      entered.resolve();
+      await release.promise;
+    }
+    return Response.json({ code: 200, results: [] });
+  };
+  const { db, config, owner, member } = app({ config: { allowRemote: true }, fetchImpl });
+  await owner('POST', '/api/sources', { text: '@collecting' });
+  const preview = member('POST', '/api/sources/preview', { text: 'https://twitter.com/previewing' });
+  try {
+    await entered.promise;
+    const collected = await fetchSharedSources({ db, day: '2026-12-12', ctx: { fetchImpl, xBridge: config.xBridge, sleep: async () => {} } });
+    assert.equal(Object.values(collected)[0].error, undefined);
+  } finally {
+    release.resolve();
+    await preview;
+  }
 });
 
 test('预览最长八秒，超时会结束请求并允许提交已识别的信源', async (t) => {

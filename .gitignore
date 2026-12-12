@@ -6,3 +6,13 @@ data/llm/
 data/profile.seed.json
 .DS_Store
 node_modules/
+.env.*
+!.env.example
+data/*
+!data/.gitkeep
+*.sqlite*
+*.db-wal
+*.db-shm
+reference/
+prototype/feedback/wechat-qr.jpg
+deploy/Caddyfile.public-preview

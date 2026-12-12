@@ -36,6 +36,10 @@
 | `ADR-0011` | 公共筛选由平台连接全站跑一次，每日固定时刻处理 | `accepted` | 2026-12-08 | [0011-platform-public-sift-and-daily-schedule.md](ADR/0011-platform-public-sift-and-daily-schedule.md) |
 | `ADR-0012` | 模型接入只留自带 Key，模型按工作跨服务商选择 | `accepted` | 2026-12-11 | [0012-byok-only-and-cross-provider-routing.md](ADR/0012-byok-only-and-cross-provider-routing.md) |
 | `ADR-0013` | 信源改为站长审核的公共池，X 与公众号默认走免费桥，丢给小念当场读全文 | `accepted` | 2026-12-11 | [0013-public-source-pool-and-free-bridges.md](ADR/0013-public-source-pool-and-free-bridges.md) |
+| `ADR-0014` | 下线微信与推送通知，晨间触达留给小程序 | `accepted` | 2026-12-12 | [0014-retire-push-notifications.md](ADR/0014-retire-push-notifications.md) |
+| `ADR-0015` | 每个新账号由平台代付一次今日写卡（ADR-0012 的唯一例外） | `accepted` | 2026-12-12 | [0015-one-time-platform-first-round.md](ADR/0015-one-time-platform-first-round.md) |
+| `ADR-0016` | 普通成员不手动扫描，公共筛选只由定时任务触发、全站复用一份 | `accepted` | 2026-12-12 | [0016-scheduled-only-scans.md](ADR/0016-scheduled-only-scans.md) |
+| `ADR-0017` | 仓库开源为 1Ecc/nian：AGPL-3.0，清理历史与邮箱后新建公开仓库 | `accepted` | 2026-12-12 | [0017-open-source-and-rename.md](ADR/0017-open-source-and-rename.md) |
 
 ## 常用跨板块直达（`../global/`）
 

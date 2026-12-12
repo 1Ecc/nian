@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { solveChallenge } from 'altcha-lib';
 import { deriveKey } from 'altcha-lib/algorithms/web/pbkdf2';
 import { spawnSync } from 'node:child_process';
+import { createHook } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,7 +10,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createAdmin, grantAdmin } from '../server/auth.js';
+import { createAdmin, createAuth, grantAdmin } from '../server/auth.js';
 import { loadConfig } from '../server/config.js';
 import { LEGACY_USER, openDb } from '../server/db.js';
 import { createServer, validateBindSafety } from '../server/index.js';
@@ -17,7 +18,7 @@ import { createSwitchableLlm } from '../server/llm/index.js';
 import { seedSources } from '../server/pipeline/run.js';
 import { startScheduler } from '../server/scheduler.js';
 import { userSecretsRoot } from '../server/secrets.js';
-import { cardDraft, item, requestInProcess, seedItems } from './helpers.js';
+import { cardDraft, item, requestInProcess, seedItems, seedPrivateItems } from './helpers.js';
 
 const DAY = '2026-11-29';
 const NOW = `${DAY}T08:00:00.000Z`;
@@ -28,7 +29,7 @@ function fixture(t, { legacy, config: patch, ctx } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nian-auth-test-'));
   const file = path.join(root, 'nian.db');
   if (legacy) legacy(file, root);
-  const config = loadConfig({ root, dataDir: root, tz: 'UTC', scheduler: false, publicUrl: 'http://localhost:4180',
+  const config = loadConfig({ root, dataDir: root, tz: 'UTC', pushEnabled: true, scheduler: false, publicUrl: 'http://localhost:4180',
     publicUrls: [], allowRemote: false, trustProxy: false, llm: { provider: 'none', fallbacks: 'off' }, ...patch });
   const db = openDb(file);
   seedSources(db);
@@ -218,7 +219,7 @@ test('旧库暂存、重开和首次认领保留主键、旧档案、归属、�
   const state = (await owner.send('GET', '/api/state')).body;
   assert.equal(state.profileReady, true);
   assert.equal(state.me.dimensions.find(d => d.id === 'career').summary, '旧职业');
-  assert.equal(state.settings.pushTime, '06:30');
+  assert.equal(state.settings.pushTime, '07:00', '旧推送时间与默认写卡时间相同，读时顺延');
   assert.equal(state.seenAt, NOW);
   assert.equal(state.run.stage, 'done');
   assert.equal(state.sources.find(s => s.id === 'public-old').on, false);
@@ -303,6 +304,59 @@ test('口令与 token 只存哈希，会话 Cookie、滑动有效期、节流与
   assert.equal((await next('/api/auth/login', { ...loginBody, password: 'new-password' })).status, 200);
   assert.doesNotMatch(JSON.stringify(app.db.all('SELECT * FROM auth_audit_logs')), /new-password|wrong|nian_session=/);
   assert.deepEqual(new Set(app.db.all("SELECT detail FROM auth_audit_logs WHERE event='login_fail'").map(r => r.detail)), new Set(['bad_user', 'bad_pwd']));
+});
+
+test('登录与改密在限流时不派发 scrypt，同一账号可从另一来源登录', async t => {
+  const app = fixture(t, { config: { trustProxy: true } });
+  const member = await app.member();
+  const headers = { 'x-forwarded-for': '192.0.2.20' };
+  const login = (username, password, source = headers) => app.call('POST', '/api/auth/login', {
+    body: { username, password }, headers: source,
+  });
+  const change = currentPassword => member.send('POST', '/api/auth/password', { currentPassword, newPassword: 'new-password' }, headers);
+  let hashes = 0;
+  const hook = createHook({ init(_id, type) { if (type === 'SCRYPTREQUEST') hashes += 1; } }).enable();
+  t.after(() => hook.disable());
+  for (let i = 0; i < 5; i++) {
+    for (const username of [member.user.username, 'missing-account']) {
+      assert.equal((await login(username, 'wrong')).status, i < 4 ? 401 : 429);
+    }
+    assert.equal((await change('wrong')).status, i < 4 ? 403 : 429);
+  }
+  assert.equal(hashes, 15);
+  assert.equal((await login(member.user.username, PASSWORD)).status, 429);
+  assert.equal((await login('missing-account', 'wrong')).status, 429);
+  assert.equal((await change(PASSWORD)).status, 429);
+  assert.equal(hashes, 15);
+  for (let i = 21; i < 25; i++) {
+    for (let j = 0; j < 5; j++) {
+      const out = await login(member.user.username, 'wrong', { 'x-forwarded-for': '192.0.2.' + i });
+      assert.equal(out.status, j < 4 ? 401 : 429);
+    }
+  }
+  assert.equal((await login(member.user.username, PASSWORD, { 'x-forwarded-for': '192.0.2.25' })).status, 200);
+});
+
+test('同一来源限制并发，scrypt 全局闸限制派发量并拒绝排队溢出', async t => {
+  const { db, config } = fixture(t);
+  const instances = [createAuth({ db, config }), createAuth({ db, config })];
+  let hashes = 0;
+  const hook = createHook({ init(_id, type) { if (type === 'SCRYPTREQUEST') hashes += 1; } }).enable();
+  t.after(() => hook.disable());
+  const login = (i, username, instance = i % 2) => instances[instance]('POST', '/api/auth/login',
+    { username, password: 'wrong' }, { req: { headers: {}, socket: { remoteAddress: '192.0.2.' + i } } })
+    .catch(err => err.status);
+  const requests = Array.from({ length: 13 }, (_, i) => login(i, 'unknown'));
+  const duplicate = login(0, 'unknown');
+  assert.equal(hashes, 3);
+  assert.equal(await duplicate, 429);
+  const statuses = await Promise.all(requests);
+  assert.deepEqual(statuses, [...Array(11).fill(401), 429, 429]);
+  assert.equal(hashes, 11);
+  // 在全局闸还有容量的情况下单独验证来源并发上限。
+  const sameIp = await Promise.all([login(0, 'one'), login(0, 'two'), login(0, 'three')]);
+  assert.deepEqual(sameIp, [401, 401, 429]);
+  assert.equal(hashes, 13);
 });
 
 test('直接注册不会提权，服务器显式授权后账号需要重新登录', async t => {
@@ -623,9 +677,11 @@ test('调度器共享抓取一次，各账号按设置时间运行，未接模�
   await member.send('POST', '/api/sources/aihot/toggle', {});
   await useConnection(owner, connection('owner-own-model'));
   seedItems(app.db, DAY, [item(1)]);
+  seedPrivateItems(app.db.forUser(owner.user), DAY, [item(2)]);
+  seedPrivateItems(app.db.forUser(member.user), DAY, [item(3)]);
   const done = Promise.withResolvers();
   const scheduler = startScheduler({ db: app.db, config: { ...app.config, scheduler: true }, llm: app.llm, ctx: { fetchImpl },
-    now: () => now, log: msg => { if (msg === DAY + '：done') done.resolve(); } });
+    now: () => now, log: msg => { if (msg.startsWith(DAY + '：done')) done.resolve(); } });
   t.after(scheduler.stop);
   await done.promise;
   assert.equal(app.db.get('SELECT count(*) AS n FROM user_runs').n, 1);

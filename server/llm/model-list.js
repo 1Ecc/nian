@@ -4,6 +4,7 @@ import { isPublicHttpUrl } from '../util.js';
 import { createPublicModelFetch } from './public-fetch.js';
 
 const messages = {
+  missing_key: ['请重新粘贴 Key', '保存 Key 后再检查连接'],
   invalid_key: ['Key 不对', '检查是否复制完整、是不是这家服务商的 Key'],
   insufficient_balance: ['账户余额不足', '到服务商控制台充值后再检查一次'],
   bad_endpoint: ['接口地址不对，或服务暂时不可用', '核对接口地址'],

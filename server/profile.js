@@ -1,4 +1,5 @@
 // 档案：它眼里的用户。同一个变化，对不同的档案会写出不同的卡。
+import { preferences, validatePushTime } from './schedule-settings.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { importProfile, writeProfile } from './me-profile.js';
@@ -46,6 +47,7 @@ export function getProfile(db, config) {
 export function saveProfile(db, config, patch) {
   return db.tx(() => {
     const { fromSeed, ...current } = getProfile(db, config);
+    if ('pushTime' in patch) validatePushTime(patch.pushTime, preferences(db, current, config).dailyTime);
     const next = cleanProfile(patch, current);
     // 整表回传时，避免清洗器截断 v2.2 中未被用户修改的字段。
     for (const key of ['goals', 'have', 'wont', 'hours', 'budget']) {

@@ -16,6 +16,8 @@ export function emptyStateKind(state, ui = {}) {
  */
 export function describeEmptyState(state, ui = {}, { scope = 'signals', kind = emptyStateKind(state, ui) } = {}) {
   const hasModel = Boolean(state.llm?.live);
+  const canScan = ui.canScan !== false;
+  const dailyTime = state.settings?.dailyTime || '06:30';
   const run = state.run;
   const what = scope === 'follow' ? '在试的事' : '变化';
   if (kind === 'running') {
@@ -31,19 +33,25 @@ export function describeEmptyState(state, ui = {}, { scope = 'signals', kind = e
       kind,
       title: '今天这一轮没跑完。',
       body: run?.error ? `原因：${run.error}` : '抓取或整理中途出了问题。已抓到的内容还在，可以再试一次。',
-      actions: [{ label: '重试一次', action: 'run-now', primary: true }],
+      actions: [canScan
+        ? { label: '重试一次', action: 'run-now', primary: true }
+        : { label: '刷新状态', action: 'refresh-state' }],
     };
   }
   if (kind === 'idle') {
     return {
       kind,
       title: hasModel ? '今天还没开始扫描。' : '还没连上大模型，所以没有可看的。',
-      body: hasModel
-        ? `点一下“现在扫描”，小念会去翻信源并归并出${what === '变化' ? '今天的变化' : '值得动手的事'}。`
-        : '连上模型后，小念才能替你归并变化、写卡。',
-      actions: [hasModel
-        ? { label: '现在扫描今天', action: 'run-now', primary: true }
-        : { label: '去配置模型', action: 'open-settings-tab', tab: 'models', primary: true }],
+      body: !hasModel
+        ? '连上模型后，小念才能替你归并变化、写卡。'
+        : canScan
+          ? `点一下“现在扫描”，小念会去翻信源并归并出${what === '变化' ? '今天的变化' : '值得动手的事'}。`
+          : `每天 ${dailyTime} 小念会自动翻信源，归并出${what === '变化' ? '今天的变化' : '值得动手的事'}。`,
+      actions: [!hasModel
+        ? { label: '去配置模型', action: 'open-settings-tab', tab: 'models', primary: true }
+        : canScan
+          ? { label: '现在扫描今天', action: 'run-now', primary: true }
+          : { label: '改写卡时间', action: 'open-settings-tab', tab: 'push' }],
     };
   }
   return {

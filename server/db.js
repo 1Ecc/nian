@@ -1,3 +1,4 @@
+import { installSignalVersions } from './signal-versions.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DimensionId } from './pipeline/schemas.js';
@@ -400,7 +401,7 @@ export function openDb(file) {
   const db = new DatabaseSync(file);
   const handle = wrap(db);
   try {
-    db.exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
+    db.exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA recursive_triggers = ON;
       PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`);
     handle.tx(() => {
       db.exec(SCHEMA);
@@ -418,6 +419,7 @@ export function openDb(file) {
       // 信源 v3：个人订阅标成 private（origin 列默认 system，只该给内置源）。
       db.exec("UPDATE sources SET origin='private' WHERE owner_user_id IS NOT NULL AND origin='system'");
       numberWorks(handle);
+      installSignalVersions(db);
     });
     db.exec('PRAGMA optimize = 0x10002;');
     return handle;

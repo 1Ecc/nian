@@ -215,6 +215,52 @@ test('慢检查遇到换 Key 或删除时只影响原连接，其他账号用量
   assert.deepEqual([partial.calls, partial.cost, partial.partial], [3, 0.75, true]);
 });
 
+test('换接口地址清掉旧 Key，保留分工到新 Key 检查通过', async () => {
+  const { config, db } = setup();
+  const scoped = { ...config, user: db.user };
+  const sent = [];
+  const fetchImpl = async (url, init) => {
+    sent.push([url, new Headers(init.headers).get('authorization')]);
+    if (url.endsWith('/models')) return Response.json({ data: models });
+    return Response.json({ choices: [{ message: { content: '{"ok":true}' } }] });
+  };
+  const llm = createSwitchableLlm(scoped, { fetchImpl });
+  const api = createApi({ config: scoped, db, llm, ctx: { llmDeps: { fetchImpl } } });
+  const send = (method, suffix, body) => api(method, '/api/model-config' + suffix, {}, body);
+  const added = await send('POST', '/connect', input);
+  const { connectionId: id } = added;
+  const suffix = '/connections/' + id;
+  const call = () => llm.json({ step: 'write', system: '', user: '', schema: z.object({ ok: z.boolean() }) });
+  await call();
+  await assert.rejects(send('PATCH', suffix, { baseUrl: 'https://127.0.0.1' }), { status: 400 });
+  assert.equal(readConnections(scoped).credentials[id].apiKey, input.apiKey);
+  const changed = await send('PATCH', suffix, { baseUrl: 'https://first.example/v1' });
+  const [pending] = changed.config.connections;
+  assert.equal(pending.needsKey, true);
+  assert.equal(pending.needsCheck, true);
+  assert.equal(pending.check, null);
+  assert.deepEqual(pending.models, []);
+  assert.deepEqual(changed.config.routing, added.config.routing);
+  assert.equal(changed.config.effective.write, null);
+  assert.equal(Object.hasOwn(readConnections(scoped).credentials, id), false);
+  assert.equal((await send('POST', suffix + '/check')).code, 'missing_key');
+  await assert.rejects(call(), LlmPending);
+  assert.equal(sent.length, 2);
+
+  const baseUrl = 'https://second.example/v1';
+  const apiKey = 'sk-replacement-1234';
+  const replaced = await send('PATCH', suffix, { baseUrl, apiKey });
+  assert.equal(replaced.config.connections[0].needsKey, false);
+  assert.equal(replaced.config.connections[0].needsCheck, true);
+  await assert.rejects(call(), LlmPending);
+  const checked = await send('POST', suffix + '/check');
+  assert.equal(checked.config.connections[0].needsCheck, false);
+  await call();
+  assert.deepEqual(sent.slice(2), [
+    [baseUrl + '/models', 'Bearer ' + apiKey], [baseUrl + '/chat/completions', 'Bearer ' + apiKey],
+  ]);
+});
+
 test('旧 PUT /api/llm 在用户首次写入时创建 v3 文件，GET 仍可读取', async () => {
   const { config, db } = setup();
   const api = createApi({ config, db });

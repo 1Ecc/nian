@@ -83,7 +83,8 @@ export function saveLegacySettings(config, input) {
 }
 
 export function effectiveRouting(state) {
-  const available = r => r && state.connections.some(c => c.id === r.connectionId && c.enabled && c.check?.ok !== false);
+  const available = r => r && state.connections.some(c =>
+    c.id === r.connectionId && c.enabled && !c.needsCheck && c.check?.ok !== false);
   return Object.fromEntries(works.map(work => {
     const own = state.routing[work];
     const fallback = state.routing.default;
@@ -143,13 +144,17 @@ export function publicConnections(config) {
     version: 3, catalogSyncedAt,
     providers: PROVIDERS.map(({ id, name, mark, baseUrl, keyUrl, keyPrefix, blurb, recommended, picks }) =>
       ({ id, name, mark, baseUrl, keyUrl, keyPrefix, blurb, recommended, picks })),
-    connections: state.connections.map(c => ({ ...c, keyHint: keyHint(state.credentials[c.id]?.apiKey),
-      models: mergeCatalog(getProvider(c.providerId), availableModels(c)) })),
+    connections: state.connections.map(c => {
+      const key = state.credentials[c.id]?.apiKey;
+      return { ...c, needsCheck: !!c.needsCheck, needsKey: !!c.needsCheck && !key,
+        keyHint: keyHint(key), models: c.needsCheck ? [] : mergeCatalog(getProvider(c.providerId), availableModels(c)) };
+    }),
     routing: state.routing, effective, live: Object.values(effective).some(Boolean),
   };
 }
 
 function applyCheck(c, result, started) {
+  if (result.ok) delete c.needsCheck;
   c.updatedAt = now();
   c.models = result.models || [];
   c.check = { at: c.updatedAt, ok: result.ok, code: result.code || '', message: result.message || result.title || '',
@@ -194,13 +199,14 @@ export async function checkConnection(config, id, deps) {
   const before = readConnections(config);
   const original = connection(before, id);
   const key = before.credentials[id]?.apiKey || '';
+  if (original.needsCheck && !key) return modelFailure('missing_key');
   const started = performance.now();
   let base;
   try { base = endpoint(original.baseUrl, !!config.user); } catch { /* 旧地址可能已不可用。 */ }
   const result = base ? await listProviderModels(config, getProvider(original.providerId), base, key, deps) : modelFailure('bad_endpoint');
   const state = readConnections(config);
   const c = connection(state, id);
-  if (c.baseUrl !== original.baseUrl || state.credentials[id]?.apiKey !== key) throw new UserError('连接已更改，请重新检查', 409);
+  if (c.baseUrl !== original.baseUrl || (state.credentials[id]?.apiKey || '') !== key) throw new UserError('连接已更改，请重新检查', 409);
   applyCheck(c, result, started);
   save(config, state);
   return result.ok ? { ok: true } : result;
@@ -217,9 +223,22 @@ export function patchConnection(config, id, input) {
     if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 60) throw new UserError('连接名称须为 1–60 个字符');
     c.name = input.name.trim();
   }
-  if ('baseUrl' in input) {
-    const base = endpoint(input.baseUrl, !!config.user);
-    if (base !== c.baseUrl) Object.assign(c, { baseUrl: base, check: null, models: [] });
+  const base = 'baseUrl' in input ? endpoint(input.baseUrl, !!config.user) : c.baseUrl;
+  const oldKey = state.credentials[id]?.apiKey || '';
+  let apiKey;
+  if ('apiKey' in input) {
+    apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+    if (!apiKey || /[\r\n\0]/.test(apiKey) || apiKey.length > 4000) throw new UserError('请粘贴完整的 Key');
+  }
+  if ((base !== c.baseUrl || apiKey !== undefined) &&
+      [oldKey, apiKey].some(key => key?.length >= 8 && base.includes(key))) {
+    throw new UserError('接口地址不能包含 Key');
+  }
+  if (base !== c.baseUrl || apiKey !== undefined) {
+    c.baseUrl = base;
+    delete state.credentials[id];
+    Object.assign(c, { check: null, models: [], needsCheck: true });
+    if (apiKey !== undefined) state.credentials[id] = { apiKey };
   }
   c.updatedAt = now();
   save(config, state);

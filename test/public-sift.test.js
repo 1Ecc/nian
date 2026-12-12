@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { createApi as createRawApi } from '../server/api.js';
 import { loadConfig } from '../server/config.js';
 import { openDb } from '../server/db.js';
 import { createFixtureLlm, LlmError } from '../server/llm/index.js';
-import { runPublicDay } from '../server/pipeline/public-sift.js';
+import { runPublicDay as runScheduledPublicDay } from '../server/pipeline/public-sift.js';
 import { getRun, runDaily, seedSources } from '../server/pipeline/run.js';
 import { startScheduler } from '../server/scheduler.js';
 import { readPublicLlmKey, userSecretsRoot, writeSecret } from '../server/secrets.js';
@@ -18,6 +19,9 @@ const DAY = '2026-11-27';
 const RANGE = { from: DAY, to: DAY };
 const formed = { title: '独立工具开放测试', shift: '个人也能搭建样机', who: '独立开发者', kind: '工具', items: [1] };
 const publicKeyEnv = 'NIAN_PUBLIC_LLM_KEY';
+
+const runPublicDay = (options, time = '06:00') =>
+  runScheduledPublicDay({ ...options, scheduleAt: Date.parse(`${options.day}T${time}Z`) });
 
 function withEnv(t, name, value) {
   const old = process.env[name];
@@ -93,6 +97,7 @@ test('两个账号共用一次公共归并，各自写卡。停用来源、捞�
   const ctx = { publicLlm };
   const ownerLlm = ownLlm();
   const memberLlm = ownLlm();
+  await runPublicDay({ ...options, ctx });
   const [ownerRun, memberRun] = await Promise.all([
     runDaily({ ...options, ctx, llm: ownerLlm }),
     runDaily({ db: member, config, day: DAY, ctx, llm: memberLlm }),
@@ -136,7 +141,7 @@ test('两个账号共用一次公共归并，各自写卡。停用来源、捞�
   assert.equal(db.systemDb().get("SELECT count(*) AS n FROM llm_calls WHERE user_id=$user AND day=? AND scope='public'", DAY).n, 1);
 });
 
-test('未配置平台密钥时仍由各账号筛公共条目', async t => {
+test('未配置平台密钥时公共条目待筛，各账号只筛自己的私人条目', async t => {
   const options = fixture(t);
   const member = addMember(options.db);
   seedItems(options.db, DAY, [item(1)]);
@@ -144,14 +149,33 @@ test('未配置平台密钥时仍由各账号筛公共条目', async t => {
   for (const db of [options.db, member]) {
     const run = await runDaily({ ...options, db, llm });
     assert.equal(run.stage, 'done', run.error);
-    assert.equal(run.stats.sift.shared, undefined);
+    assert.equal(run.stats.sift.publicPending, true);
   }
-  assert.deepEqual(llm.calls.map(req => req.scope), ['public', 'public']);
+  assert.deepEqual(llm.calls, []);
+  assert.equal(funnel(options.db, DAY, DAY).pending, 1);
   assert.equal(options.db.systemDb().kvGet(`public_sift:${DAY}`), null);
 });
 
+test('补上平台 Key 后，定时筛选会带上无 Key 时采集的公共条目', async t => {
+  const { db, config } = fixture(t);
+  seedItems(db, DAY, [item(1)]);
+  const now = () => new Date(DAY + 'T06:00Z');
+  const scheduler = startScheduler({ db, config, llm: ownLlm(), now, ctx: { fetchImpl: async () => assert.fail('信源已禁用') } });
+  t.after(scheduler.stop);
+  await scheduler.tick();
+  assert.equal(funnel(db, DAY, DAY).pending, 1);
+  const publicLlm = createFixtureLlm({ sift: { shifts: [formed] } });
+  const tomorrow = shiftDay(DAY, 1);
+  const withKey = startScheduler({ db, config, llm: ownLlm(), ctx: { publicLlm },
+    now: () => new Date(tomorrow + 'T06:00Z') });
+  t.after(withKey.stop);
+  await withKey.tick();
+  assert.equal(publicLlm.calls.length, 1);
+  assert.equal(funnel(db, DAY, DAY).pending, 0);
+});
+
 test('平台接口使用站点密钥与模型，预算耗尽只保留规则去向，次日补筛', async t => {
-  const options = fixture(t, { siftBatchSize: 1, publicLlm: { baseUrl: 'https://platform.example/v1', model: 'platform-model', dailyTokens: 3 } });
+  const options = fixture(t, { siftBatchSize: 1, publicLlm: { baseUrl: 'https://platform.example/v1', model: 'platform-model', dailyTokens: 30000 } });
   process.env[publicKeyEnv] = 'platform-key';
   const { db, config } = options;
   seedItems(db, DAY, [item(1), item(2), item(3, { score: 10 })]);
@@ -161,11 +185,13 @@ test('平台接口使用站点密钥与模型，预算耗尽只保留规则去�
     calls.push(body.messages[1].content);
     assert.equal(url, 'https://platform.example/v1/chat/completions');
     assert.equal(init.headers.Authorization, 'Bearer platform-key');
+    assert.equal(init.redirect, 'error');
     assert.equal(body.model, 'platform-model');
     return Response.json({ choices: [{ message: { content: '{"shifts":[],"ignored":[]}' } }],
-      usage: { prompt_tokens: 1, completion_tokens: 2 } });
+      usage: { prompt_tokens: 10000, completion_tokens: 4000 } });
   } } };
   const personal = ownLlm();
+  await runPublicDay({ ...options, ctx });
   const run = await runDaily({ ...options, ctx, llm: personal });
   assert.equal(run.stage, 'done', run.error);
   assert.equal(run.stats.sift.unsifted, 1);
@@ -175,7 +201,7 @@ test('平台接口使用站点密钥与模型，预算耗尽只保留规则去�
   assert.equal(calls.length, 1);
   assert.equal(personal.calls.length, 0);
   assert.deepEqual({ ...db.systemDb().get('SELECT input,output,scope FROM llm_calls WHERE user_id=$user AND day=?', DAY) },
-    { input: 1, output: 2, scope: 'public' });
+    { input: 10000, output: 4000, scope: 'public' });
   const result = await runPublicDay({ db, config, ctx, day: shiftDay(DAY, 1) });
   assert.equal(result.ready, true);
   assert.equal(calls.length, 2);
@@ -201,12 +227,12 @@ test('中断后用系统指纹续跑，失败批次修复时不重复已完成�
   assert.match(system.kvGet(key).progress.fingerprint, /^[a-f\d]{16}$/);
   assert.equal(db.kvGet(key), null);
   stage = 'partial';
-  const partial = await runPublicDay(options);
+  const partial = await runPublicDay(options, '06:10');
   assert.equal(partial.ready, false);
   assert.deepEqual(partial.retry.failedIds, ['aihot:e2']);
   assert.equal(partial.stats.offtopic, 2);
   stage = 'ready';
-  const complete = await runPublicDay(options);
+  const complete = await runPublicDay(options, '06:20');
   assert.equal(complete.ready, true);
   assert.equal(complete.stats.offtopic, 3);
   assert.equal(complete.stats.candidates, 3);
@@ -256,7 +282,7 @@ test('公共预告跨日续接原 ID，历史证据按观察日和账号来源�
   assert.deepEqual(getShift(db, continued, DAY).evidence.map(it => it.id), ['hn:e2']);
 });
 
-test('另一 SQLite 连接持有公共租约时，账号等待且稍后复用结果', async t => {
+test('另一 SQLite 连接持有公共租约时，手动写卡只走私人流程且稍后复用结果', async t => {
   const { config } = fixture(t);
   const file = path.join(config.root, 'lease.db');
   const first = openDb(file);
@@ -279,7 +305,8 @@ test('另一 SQLite 连接持有公共租约时，账号等待且稍后复用结
   try {
     await entered.promise;
     const waiting = await runDaily({ ...options, db: account, llm: ownLlm() });
-    assert.equal(waiting.stage, 'awaiting-public');
+    assert.equal(waiting.stage, 'done');
+    assert.equal(waiting.stats.sift.publicPending, true);
     assert.equal(publicLlm.calls.length, 1);
   } finally {
     release.resolve();
@@ -402,12 +429,74 @@ test('公共筛选三次定时重试都失败后降级：账号照常写私人�
   assert.equal(funnel(db, DAY, DAY).pending, 0);
 });
 
-test('手动写卡遇到公共筛选失败时不卡在等待公共处理', async t => {
-  const options = fixture(t);
-  seedItems(options.db, DAY, [item(1)]);
-  const publicLlm = createFixtureLlm({ sift: () => { throw new LlmError('返回失败'); } });
-  const run = await runDaily({ ...options, ctx: { publicLlm }, llm: ownLlm() });
-  assert.notEqual(run.stage, 'awaiting-public');
-  assert.equal(run.stage, 'done', run.error);
-  assert.equal(run.stats.sift.shared, true);
+test('远程成员不能手动写卡，站长与本机只使用已完成的公共快照', async t => {
+  const { db, config } = fixture(t, { allowRemote: true });
+  const member = addMember(db);
+  seedItems(db, DAY, [item(1)]);
+  db.run("UPDATE sources SET enabled=1 WHERE id='aihot'");
+  db.run("INSERT INTO drops (user_id,id,text,created_at,status) VALUES ($user,'private','站长私人线索',?,'new')", DAY);
+  const publicLlm = createFixtureLlm({ sift: { shifts: [formed] } });
+  const personal = createFixtureLlm({
+    sift: { shifts: [{ ...formed, title: '私人样机' }] },
+    translate: { cards: [], skipped: [], waitChecks: [], emptyNote: '' },
+  });
+  let grabs = 0;
+  const ctx = { publicLlm, fetchImpl: async () => { grabs++; return Response.json({ items: [] }); } };
+  let now = () => new Date(DAY + 'T05:59Z');
+  const options = { db, config, llm: personal, ctx, now: () => now() };
+  assert.equal(await runScheduledPublicDay({ ...options, day: DAY }), null);
+  assert.equal(await runPublicDay({ ...options, day: DAY }, '05:59'), null);
+  const api = createRawApi(options);
+  const run = (handler, user) => handler('POST', '/api/run', {}, {}, { user });
+  await assert.rejects(run(api, member.user), { status: 403, message: '今天的卡会在你设定的写卡时间自动生成' });
+  assert.equal(getRun(member, DAY), null);
+  const manual = await run(api, db.user);
+  assert.equal(manual.run.stage, 'done');
+  assert.match(manual.notice, /先处理你的私人信号/);
+  assert.equal(publicLlm.calls.length, 0);
+  assert.equal(grabs, 0);
+  assert.match(personal.calls[0].user, /站长私人线索/);
+  assert.doesNotMatch(personal.calls[0].user, /摘要 1/);
+  const local = createRawApi({ ...options, config: { ...config, allowRemote: false } });
+  assert.equal((await run(local, member.user)).run.stage, 'done');
+  assert.equal(funnel(db, DAY, DAY).pending, 1);
+
+  const scheduler = startScheduler(options);
+  t.after(scheduler.stop);
+  await scheduler.tick();
+  assert.equal(publicLlm.calls.length, 0);
+  now = () => new Date(DAY + 'T06:00Z');
+  await scheduler.tick();
+  const after = await run(api, db.user);
+  assert.equal(after.notice, undefined);
+  assert.equal(publicLlm.calls.length, 1);
+  assert.equal(grabs, 1);
+});
+
+test('预算不足以发送单批时零请求，自动重试也必须逐次预留预算', async t => {
+  const { db, config } = fixture(t);
+  seedItems(db, DAY, [item(1), item(2, { score: 10 })]);
+  process.env[publicKeyEnv] = 'retry-budget-test-key';
+  let calls = 0;
+  const ctx = { publicLlmDeps: { sleep: async () => {}, fetchImpl: async () => {
+    calls += 1;
+    return new Response('', { status: 503 });
+  } } };
+  const run = (day, dailyTokens) => runPublicDay({ db, day, ctx,
+    config: { ...config, publicLlm: { ...config.publicLlm, dailyTokens } } });
+  const tiny = await run(DAY, 3);
+  assert.equal(tiny.ready, true);
+  assert.match(tiny.reason, /预算/);
+  assert.equal(tiny.stats.weak, 1);
+  assert.equal(tiny.stats.unsifted, 1);
+  assert.equal(calls, 0);
+
+  const tomorrow = shiftDay(DAY, 1);
+  const constrained = await run(tomorrow, 30000);
+  assert.equal(constrained.ready, true);
+  assert.match(constrained.reason, /预算/);
+  assert.equal(calls, 1);
+  assert.equal(db.systemDb().get("SELECT attempts FROM llm_calls WHERE user_id=$user AND day=?", tomorrow).attempts, 1);
+  const charged = db.systemDb().kvGet(`public_budget:${tomorrow}`);
+  assert.ok(charged > 16000 && charged <= 30000);
 });

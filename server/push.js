@@ -49,6 +49,7 @@ export function readPushSettings(config, user = config.user) {
 
 /** 已配置的所有通道：旧的 SendKey / 企业微信字段按 schan:// 与 wecom 处理，再加上 notifyUrls 里的通知地址。 */
 export function channels(config) {
+  if (!config.pushEnabled) return [];
   const { serverchanKey, wecomWebhook, notifyUrls = [] } = config.push ?? {};
   const raws = [serverchanKey && { id: 'serverchan', raw: `schan://${serverchanKey}` }, wecomWebhook && { id: 'wecom', raw: wecomWebhook },
     ...notifyUrls.map((raw) => ({ raw }))].filter(Boolean);
@@ -66,6 +67,7 @@ export function channels(config) {
 
 /** 发到所有已配置的通道，每个通道的结果都记一行。错误信息里不带密钥。 */
 export async function sendAll({ db, config, day, message, fetchImpl = fetch, test = false, selected = channels(config) }) {
+  if (!config.pushEnabled) return [];
   const results = [];
   for (const ch of selected) {
     let ok = 1;
@@ -85,6 +87,7 @@ export async function sendAll({ db, config, day, message, fetchImpl = fetch, tes
 
 /** 每个通道每天成功一次，失败通道可以单独重试。 */
 export async function morningPush({ db, config, day, fetchImpl = fetch }) {
+  if (!config.pushEnabled) return { skipped: '推送通知已下线' };
   const successful = new Set(db.all("SELECT channel FROM pushes WHERE user_id = $user AND day = ? AND ok = 1 AND channel <> 'test'", day).map(p => p.channel));
   const { message, why } = buildMorning(db, config, day);
   const note = (channel, body) => db.run('INSERT INTO pushes (user_id, day, channel, title, body, sent_at, ok) VALUES ($user,?, ?, ?, ?, ?, 1)', day, channel, PUSH_TITLE, body, nowIso());

@@ -19,7 +19,29 @@ const LEGACY_SECRET_CLEANUP = 'legacy_secret_cleanup';
 const activeSession = 'revoked_at IS NULL AND expires_at>?';
 const authError = '账号或密码不正确';
 const rateLimitError = () => new UserError('操作过于频繁，请 15 分钟后再试', 429);
+const busyError = () => new UserError('尝试过于频繁，请稍后再试', 429);
 const dummy = `scrypt:${randomBytes(16).toString('hex')}:${randomBytes(64).toString('hex')}`;
+// 默认 libuv 池有四个线程，给其他工作留一个。
+const MAX_HASHES = 3;
+const MAX_WAITING_HASHES = 8;
+const waitingHashes = [];
+let activeHashes = 0;
+
+async function derivePassword(password, salt, beforeHash) {
+  if (activeHashes < MAX_HASHES) activeHashes += 1;
+  else {
+    if (waitingHashes.length >= MAX_WAITING_HASHES) throw busyError();
+    await new Promise(resolve => waitingHashes.push(resolve));
+  }
+  try {
+    beforeHash?.();
+    return await derive(password, salt, 64, SCRYPT);
+  } finally {
+    const next = waitingHashes.shift();
+    if (next) next();
+    else activeHashes -= 1;
+  }
+}
 
 const usernameOf = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const length = value => [...value].length;
@@ -45,15 +67,15 @@ function accountInput(body) {
 
 async function hashPassword(password) {
   const salt = randomBytes(16);
-  const key = await derive(password, salt, 64, SCRYPT);
+  const key = await derivePassword(password, salt);
   return `scrypt:${salt.toString('hex')}:${key.toString('hex')}`;
 }
 
-async function matches(password, stored = dummy) {
+async function matches(password, stored = dummy, beforeHash) {
   if (typeof password !== 'string' || password.length > 256) password = '';
   if (!/^scrypt:[a-f0-9]{32}:[a-f0-9]{128}$/.test(stored)) return false;
   const [, salt, key] = stored.split(':');
-  return timingSafeEqual(await derive(password, Buffer.from(salt, 'hex'), 64, SCRYPT), Buffer.from(key, 'hex'));
+  return timingSafeEqual(await derivePassword(password, Buffer.from(salt, 'hex'), beforeHash), Buffer.from(key, 'hex'));
 }
 
 const publicUser = row => ({ id: row.id, username: row.username, displayName: row.display_name, role: row.role });
@@ -244,14 +266,14 @@ export function createFailureLimiter() {
   };
   const check = (key, now, limit = 5) => {
     clearExpired(now);
-    const times = failures.get(key) ?? [];
-    if ((!times.length && failures.size >= 10000) || (times.length >= limit && times.at(-1) > now - WINDOW)) {
-      throw rateLimitError();
-    }
-    return times.filter(at => at > now - WINDOW);
+    const times = (failures.get(key) ?? []).filter(at => at > now - WINDOW);
+    if (times.length >= limit) throw rateLimitError();
+    return times;
   };
   const fail = (key, now, limit = 5) => {
     const times = [...check(key, now, limit), now];
+    failures.delete(key);
+    if (failures.size >= 10000) failures.delete(failures.keys().next().value);
     failures.set(key, times);
     return times.length >= limit;
   };
@@ -261,6 +283,20 @@ export function createFailureLimiter() {
 export function createAuth({ db, config }) {
   finishLegacySecrets(db, config);
   const { check: checkFailures, fail, clear: clearFailures } = createFailureLimiter();
+  const attempts = new Map();
+  const withAttempt = async (limits, work) => {
+    for (const [key, limit] of limits) if ((attempts.get(key) || 0) >= limit) throw busyError();
+    for (const [key] of limits) attempts.set(key, (attempts.get(key) || 0) + 1);
+    try {
+      return await work();
+    } finally {
+      for (const [key] of limits) {
+        const remaining = attempts.get(key) - 1;
+        if (remaining) attempts.set(key, remaining);
+        else attempts.delete(key);
+      }
+    }
+  };
   const authProof = config.requireAuthProof ? createAuthProof() : null;
 
   const users = () => db.all('SELECT * FROM users ORDER BY created_at,id').map(adminUser);
@@ -300,29 +336,30 @@ export function createAuth({ db, config }) {
       case 'POST /api/auth/login': {
         const username = usernameOf(body.username).slice(0, 128);
         const key = JSON.stringify(['login', ip, username]);
-        const limits = [[key, 5], [JSON.stringify(['login-ip', ip]), 45], [JSON.stringify(['login-user', username]), 20]];
-        for (const [scope, limit] of limits) checkFailures(scope, +now, limit);
-        if (authProof) await authProof.consume(ip, 'login', body.authProof, +now);
-        const candidate = db.get('SELECT * FROM users WHERE username=?', username);
-        const valid = await matches(body.password, candidate?.password_hash);
-        const checkedAt = Date.now();
-        for (const [scope, limit] of limits) checkFailures(scope, checkedAt, limit);
-        const login = db.tx(() => {
-          const row = candidate && byId(candidate.id);
-          if (!row || row.disabled || !valid || candidate.password_hash !== row.password_hash) {
-            const limited = limits.map(([scope, limit]) => fail(scope, checkedAt, limit)).some(Boolean);
-            audit('login_fail', row ?? null, !row ? 'bad_user' : row.disabled ? 'disabled' : 'bad_pwd', username);
-            return { limited };
-          }
-          db.run('UPDATE users SET last_login_at=? WHERE id=?', at, row.id);
-          audit('login_ok', row);
-          return { row, setSession: createSession(db, config, ctx, row.id, body.remember !== false, now) };
+        const ipKey = JSON.stringify(['login-ip', ip]);
+        const checkLogin = () => checkFailures(key, Date.now());
+        checkLogin();
+        return withAttempt([[key, 1], [ipKey, 2]], async () => {
+          if (authProof) await authProof.consume(ip, 'login', body.authProof, +now);
+          const candidate = db.get('SELECT * FROM users WHERE username=?', username);
+          const valid = await matches(body.password, candidate?.password_hash, checkLogin);
+          const login = db.tx(() => {
+            const row = candidate && byId(candidate.id);
+            if (!row || row.disabled || !valid || candidate.password_hash !== row.password_hash) {
+              const limited = fail(key, Date.now());
+              audit('login_fail', row ?? null, !row ? 'bad_user' : row.disabled ? 'disabled' : 'bad_pwd', username);
+              return { limited };
+            }
+            db.run('UPDATE users SET last_login_at=? WHERE id=?', at, row.id);
+            audit('login_ok', row);
+            return { row, setSession: createSession(db, config, ctx, row.id, body.remember !== false, now) };
+          });
+          if (login.limited) throw rateLimitError();
+          if (!login.row) throw new UserError(authError, 401);
+          clearFailures(key);
+          login.setSession();
+          return { ok: true, user: publicUser(login.row) };
         });
-        if (login.limited) throw rateLimitError();
-        if (!login.row) throw new UserError(authError, 401);
-        clearFailures(key);
-        login.setSession();
-        return { ok: true, user: publicUser(login.row) };
       }
       case 'POST /api/auth/register': {
         if (config.registrationOpen === false) throw new UserError('预发暂由管理员开通账号', 403);
@@ -357,17 +394,26 @@ export function createAuth({ db, config }) {
         db.run('UPDATE users SET display_name=? WHERE id=?', displayName(body.displayName), user.id);
         return { user: account(byId(user.id)) };
       case 'POST /api/auth/password': {
-        const current = byId(user.id).password_hash;
-        if (!await matches(body.currentPassword, current)) throw new UserError('当前密码不正确', 403);
-        const next = await hashPassword(passwordInput(body.newPassword));
-        return db.tx(() => {
-          const t = new Date().toISOString();
-          const updated = db.run(`UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND disabled=0
-            AND EXISTS (SELECT 1 FROM sessions WHERE id=? AND user_id=users.id AND ${activeSession})`, next, user.id, current, sessionId, t);
-          if (!updated.changes) throw new UserError('登录状态或密码已变更，请重试', 403);
-          const revoked = revokeOthers(user.id, sessionId, t);
-          audit('pwd_change');
-          return { ok: true, revokedOthers: revoked };
+        const key = JSON.stringify(['password', ip, user.id]);
+        checkFailures(key, +now);
+        return withAttempt([[key, 1]], async () => {
+          const current = byId(user.id).password_hash;
+          if (!await matches(body.currentPassword, current)) {
+            if (fail(key, Date.now())) throw rateLimitError();
+            throw new UserError('当前密码不正确', 403);
+          }
+          const next = await hashPassword(passwordInput(body.newPassword));
+          const result = db.tx(() => {
+            const t = new Date().toISOString();
+            const updated = db.run(`UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND disabled=0
+              AND EXISTS (SELECT 1 FROM sessions WHERE id=? AND user_id=users.id AND ${activeSession})`, next, user.id, current, sessionId, t);
+            if (!updated.changes) throw new UserError('登录状态或密码已变更，请重试', 403);
+            const revoked = revokeOthers(user.id, sessionId, t);
+            audit('pwd_change');
+            return { ok: true, revokedOthers: revoked };
+          });
+          clearFailures(key);
+          return result;
         });
       }
       case 'GET /api/auth/sessions':

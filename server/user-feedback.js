@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { clientIp } from './auth.js';
 import { UserError } from './follow.js';
@@ -75,4 +76,19 @@ export function markUserFeedbackSeen(db, now) {
     db.kvSet(SEEN_KEY, { at: now().toISOString(), rowId });
   });
   return { unseen: 0 };
+}
+
+const QR_MAX_BYTES = 2 * 1024 * 1024;
+
+/** 交流群二维码：只认 PNG / JPEG，文件不在就 404，前端只显示文字。 */
+export function readGroupQr(config) {
+  let buf;
+  try {
+    const stat = fs.statSync(config.groupQr);
+    if (!stat.isFile() || stat.size > QR_MAX_BYTES) return null;
+    buf = fs.readFileSync(config.groupQr);
+  } catch { return null; }
+  if (buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { type: 'image/png', body: buf };
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { type: 'image/jpeg', body: buf };
+  return null;
 }

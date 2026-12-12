@@ -10,6 +10,8 @@ import { createPublicModelFetch } from './public-fetch.js';
 import { createOpenAiLlm } from './openai.js';
 import { effectiveRouting, inactiveRuntime, readConnections, runtimeFor } from './connections.js';
 
+export const MODEL_REQUIRED = '还没连上你的模型，先去「设置 → 模型」连一个';
+
 /** 这一步现在做不了，要等模型：没接模型，或手动模式下结果还没放回来。不算失败。 */
 export class LlmPending extends Error {
   constructor(message, detail = {}) {
@@ -37,12 +39,12 @@ export function stepTimeoutMs(step) {
 }
 
 /** 按结构校验模型输出，不合格抛 LlmError。 */
-export function validate(schema, raw, step, parse) {
+export function validate(schema, raw, parse) {
   if (parse) return parse(raw);
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
-    throw new LlmError(`模型输出不合结构（${step}）：${first?.path?.join('.') || '根'} ${first?.message || ''}`.trim());
+    throw new LlmError('模型输出不合结构，请稍后再试', { cause: first });
   }
   return parsed.data;
 }
@@ -70,9 +72,9 @@ function createManualLlm(config) {
         try {
           raw = JSON.parse(fs.readFileSync(resFile, 'utf8'));
         } catch (err) {
-          throw new LlmError(`${resFile} 不是合法的 JSON`, { cause: err });
+          throw new LlmError('模型结果文件不是合法的 JSON', { cause: err });
         }
-        return { data: validate(schema, raw, step, parse), usage: null, model: 'manual' };
+        return { data: validate(schema, raw, parse), usage: null, model: 'manual' };
       }
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const doc = [
@@ -83,7 +85,7 @@ function createManualLlm(config) {
         `把结果写到同目录的 ${name}.response.json，然后重新运行。`,
       ].join('\n\n');
       fs.writeFileSync(reqFile, doc, { mode: 0o600 });
-      throw new LlmPending(`手动模式：等 ${step} 的结果`, { request: reqFile, response: resFile });
+      throw new LlmPending('正在等你放回模型结果', { request: reqFile, response: resFile });
     },
   };
 }
@@ -92,8 +94,8 @@ function createNoLlm() {
   return {
     name: 'none',
     live: false,
-    async json({ step }) {
-      throw new LlmPending(`还没接模型，${step} 这一步做不了`, { missing: 'provider' });
+    async json() {
+      throw new LlmPending(MODEL_REQUIRED, { missing: 'provider' });
     },
   };
 }
@@ -108,9 +110,9 @@ export function createFixtureLlm(handlers) {
     async json(req) {
       calls.push(req);
       const h = handlers[req.step];
-      if (!h) throw new LlmError(`fixture 里没有 ${req.step}`);
+      if (!h) throw new LlmError('模型暂时无法处理这次请求');
       const raw = typeof h === 'function' ? await h(req) : h;
-      return { data: validate(req.schema, raw, req.step, req.parse), usage: null, model: 'fixture' };
+      return { data: validate(req.schema, raw, req.parse), usage: null, model: 'fixture' };
     },
   };
 }

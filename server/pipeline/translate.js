@@ -195,10 +195,12 @@ function failedUsage(err) {
   };
 }
 
-export async function translateDay({ db, llm, config, day }) {
+export async function translateDay({ db, llm, config, day, includePublic = true }) {
   const stats = { cards: 0, skipped: 0, invalid: 0, waitHits: 0, usage: null, ranked: false, rankUsage: null };
   const shifts = db.all(`SELECT * FROM ${signalShifts} WHERE (day = ? OR (prioritized = 1 AND day < ?))
-    AND stage = 'formed' AND fate = 'pool' ORDER BY prioritized DESC, day DESC, id`, day, day).map((s, i) => ({
+    AND stage = 'formed' AND fate = 'pool'
+    ${includePublic ? '' : "AND owner_user_id=$user AND COALESCE(sift_scope,'private')='private'"}
+    ORDER BY prioritized DESC, day DESC, id`, day, day).map((s, i) => ({
     ...s,
     item_count: s.visible_item_count,
     key: `S${i + 1}`,

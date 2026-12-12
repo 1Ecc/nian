@@ -1,5 +1,6 @@
 import { describeEmptyState } from '../../core/empty-state.js';
 import { html } from '../../core/html.js';
+import { canScanManually } from '../../core/permissions.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { EmptyState } from '../../ui/EmptyState.js';
@@ -13,7 +14,7 @@ import { refreshState, runNow } from './run.js';
 export function RunEmptyState({ scope, onSignalTab }) {
   const server = slices.server.value;
   const { runningNow } = slices.shell.value;
-  const { kind, title, body, actions } = describeEmptyState(server, { runningNow }, { scope });
+  const { kind, title, body, actions } = describeEmptyState(server, { runningNow, canScan: canScanManually() }, { scope });
   const buttons = actions.map((a) => {
     if (a.action === 'link') return html`<a key=${a.label} class="btn sm" href=${a.href}>${a.label}</a>`;
     const click = {

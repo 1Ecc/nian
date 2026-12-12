@@ -69,7 +69,7 @@ export function requestInProcess(server, url, { method = 'GET', headers, body, e
     let responseHeaders;
     res.writeHead = (code, values) => { status = code; responseHeaders = values; };
     res.on('error', reject);
-    res.on('finish', () => resolve(new Response(Buffer.concat(chunks), { status, headers: responseHeaders })));
+    res.on('finish', () => resolve(new Response(status === 304 ? null : Buffer.concat(chunks), { status, headers: responseHeaders })));
     server.emit('request', req, res);
   });
 }
@@ -81,13 +81,18 @@ const TOPICS = ['独立游戏上架', '漫剧分账账本', '电视协议逆向'
 export const item = (n, extra = {}) => ({ extId: `e${n}`, url: `https://example.com/p/${n}`, title: `${TOPICS[n % TOPICS.length]}和${TOPICS[(Math.floor(n / 30) * 13 + n * 7 + 3) % TOPICS.length]}`, summary: `摘要 ${n}`, author: '测试源', publishedAt: '2026-11-12T01:00:00.000Z', score: 80, ...extra });
 
 /** 把一批条目直接塞进某一天，省掉抓取。 */
-export function seedItems(db, day, items, sourceId = 'aihot') {
+export function seedItems(db, day, items, sourceId = 'aihot', ownerId = null) {
   for (const it of items) {
     db.run(
-      'INSERT INTO items (id, source_id, url, title, summary, author, published_at, fetched_at, day, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      `${sourceId}:${it.extId}`, sourceId, it.url, it.title, it.summary, it.author, it.publishedAt, '2026-11-12T02:00:00.000Z', day, it.score,
+      'INSERT INTO items (id, source_id, url, title, summary, author, published_at, fetched_at, day, score, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      `${sourceId}:${it.extId}`, sourceId, it.url, it.title, it.summary, it.author, it.publishedAt, '2026-11-12T02:00:00.000Z', day, it.score, ownerId,
     );
   }
+}
+
+export function seedPrivateItems(db, day, items, sourceId = `private-${db.userId}`) {
+  seedItems(db, day, items, sourceId, db.userId);
+  return sourceId;
 }
 
 export const cardDraft = (shiftKey, extra = {}) => ({

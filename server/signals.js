@@ -74,7 +74,9 @@ export function itemFilters({ from, to, fate, source, shift, q }, { fateColumn =
 }
 
 export function itemPage({ limit = 60, offset = 0 }) {
-  return [Math.min(200, integer(limit, 1)), integer(offset, 0)];
+  const start = integer(offset, 0);
+  if (start > 10000) throw new UserError('最多翻到第 10000 条，请缩小日期范围');
+  return [Math.min(200, integer(limit, 1)), start];
 }
 
 export function itemView(r) {

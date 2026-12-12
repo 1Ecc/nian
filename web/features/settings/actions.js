@@ -15,7 +15,7 @@ export const SETTINGS_TABS = [
   { id: 'appearance', label: '外观与时间' },
   { id: 'models', label: '模型连接' },
   { id: 'sources', label: '信号源' },
-  { id: 'push', label: '写卡与推送' },
+  { id: 'push', label: '写卡时间' },
   { id: 'data', label: '数据与隐私' },
   { id: 'account', label: '账号与安全' },
 ];
@@ -239,39 +239,6 @@ export async function saveDaily({ autoDaily, dailyTime }) {
   }
 }
 
-/* ---------- 推送 ---------- */
-
-/** 返回是否保存成功（成功后清空密钥输入框）。 */
-export async function savePush({ pushTime, serverchanKey, wecomWebhook }) {
-  const body = { pushTime: pushTime || '08:00' };
-  if (serverchanKey.trim()) body.serverchanKey = serverchanKey.trim();
-  if (wecomWebhook.trim()) body.wecomWebhook = wecomWebhook.trim();
-  try {
-    applyServerState(await client.putSettings(body));
-    toast('推送设置已保存');
-    return true;
-  } catch (err) {
-    report(err);
-    return false;
-  }
-}
-
-export async function clearPushChannel(channel) {
-  try {
-    applyServerState(await client.putSettings(channel === 'serverchan' ? { serverchanKey: '' } : { wecomWebhook: '' }));
-    toast('已清除该推送通道配置');
-  } catch (err) { report(err); }
-}
-
-export async function sendTestPush() {
-  try {
-    const res = await client.testPush();
-    applyServerState(await client.getState());
-    const firstFail = (res.results || []).find((r) => !r.ok);
-    toast(firstFail ? `发送失败：${firstFail.error || '请检查配置'}` : '测试消息已发送');
-  } catch (err) { report(err); }
-}
-
 /* ---------- 数据 ---------- */
 
 export async function exportData() {
@@ -321,25 +288,6 @@ function flushRemovals() {
   }
 }
 globalThis.addEventListener?.('pagehide', flushRemovals);
-
-/* ---------- 推送：更多通知方式 ---------- */
-
-/** 返回错误文案；成功返回空串。 */
-export async function addNotifyUrl(url) {
-  try {
-    applyServerState(await client.putSettings({ addNotifyUrl: url }));
-    toast('已添加通知地址');
-    return '';
-  } catch (err) {
-    return err.message;
-  }
-}
-
-export function removeNotifyUrl(item, label) {
-  removeLater(`notify:${item.id}`, label, async () => {
-    applyServerState(await client.putSettings({ removeNotifyUrl: item.id }));
-  });
-}
 
 /* ---------- 模型连接（v3：每家一条连接 + 按工作跨服务商路由） ---------- */
 

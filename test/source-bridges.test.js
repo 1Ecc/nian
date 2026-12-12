@@ -5,6 +5,7 @@ import { loadConfig } from '../server/config.js';
 import { fetchSharedSources, recordXBridge, runDaily } from '../server/pipeline/run.js';
 import { SOURCE_KINDS, sourceFromText, sourceRunnable, sourceWebsite, xWindowStart } from '../server/pipeline/sources.js';
 import { translateDay } from '../server/pipeline/translate.js';
+import { startScheduler } from '../server/scheduler.js';
 import { saveItemState } from '../server/visibility.js';
 import { createApi, setup } from './helpers.js';
 
@@ -201,15 +202,22 @@ test('识别 X 主页、账号和公众号文章，并按桥配置判断可运�
 
 const fxPage = (id, text) => Response.json({ code: 200, results: [{ id, text, created_timestamp: Math.floor(Date.now() / 1000) - 60, author: { screen_name: 'Test' }, likes: 61 }], cursor: {} });
 
-test('站长加的信源直接进公共池；目录外的公众号只在自建桥下可订；状态、开关、在线测试和日批都走桥', async t => {
-  const { db, config } = setup({ xBridge: 'fxtwitter', wechatRssBase: 'https://wechat.example.org' });
+test('X 与自建公众号桥在手动试抓和未配平台模型的定时采集中使用相同配置', async t => {
+  const oldKey = process.env.NIAN_PUBLIC_LLM_KEY;
+  process.env.NIAN_PUBLIC_LLM_KEY = '';
+  t.after(() => {
+    if (oldKey === undefined) delete process.env.NIAN_PUBLIC_LLM_KEY;
+    else process.env.NIAN_PUBLIC_LLM_KEY = oldKey;
+  });
+  const { db, config } = setup({ tz: 'UTC', scheduler: true, xBridge: 'fxtwitter',
+    fxtwitterBase: 'https://fx.example.org', wechatRssBase: 'https://wechat.example.org' });
   t.after(() => db.close());
   const llm = createFixtureLlm({ sift: { shifts: [], ignored: [] } });
   const fetchImpl = async (url) => {
     if (url === wechatUrl) return new Response(wechatHtml);
     if (url === 'https://mp.weixin.qq.com/s/challenge') return new Response('<html><body>环境异常</body></html>');
     if (url === 'https://wechat.example.org/feeds/abc%3D%3D.atom') return new Response(atom);
-    assert.equal(url, 'https://api.fxtwitter.com/2/profile/Test/statuses');
+    assert.equal(url, 'https://fx.example.org/2/profile/Test/statuses');
     return fxPage('123', '测试帖子');
   };
   const api = createApi({ db, config, llm, ctx: { fetchImpl, sleep: noSleep } });
@@ -230,7 +238,16 @@ test('站长加的信源直接进公共池；目录外的公众号只在自建�
   assert.equal((await api('POST', `/api/sources/${mp.id}/test`, {})).count, 1);
   assert.equal((await api('POST', `/api/sources/${x.id}/test`, {})).count, 1);
   await api('POST', '/api/run', {});
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM items').n, 0);
+  const logs = [];
+  const today = new Date().toISOString().slice(0, 10);
+  const scheduler = startScheduler({ db, config, llm, ctx: { fetchImpl, sleep: noSleep },
+    now: () => new Date(today + 'T07:00Z'), log: msg => logs.push(msg) });
+  t.after(scheduler.stop);
+  await scheduler.tick();
   assert.deepEqual(db.all('SELECT author FROM items ORDER BY author').map(item => item.author), ['X：@Test', '公众号：试验笔记']);
+  assert.ok(db.all('SELECT public_fate FROM items').every(row => row.public_fate === null));
+  assert.ok(logs.some(msg => /请站长配置平台 Key/.test(msg)));
   const after = (await api('GET', '/api/state')).sources.find(s => s.id === x.id);
   assert.deepEqual([after.funnel.got, after.funnel.keep, after.funnel.via], [1, 1, 'fxtwitter']);
 
@@ -302,7 +319,7 @@ test('日批复用已存投递，成员旧链接不读取，摘要和写卡各�
   assert.equal(excerpt, `${'正'.repeat(1500)}${'文'.repeat(2499)}…`);
 });
 
-test('定时与命令行日批只传 config 时也带上桥配置', async t => {
+test('私人日批也从 sourceContext 获得站点桥配置', async t => {
   const { db, config } = setup({ xBridge: 'fxtwitter' });
   t.after(() => db.close());
   const llm = createFixtureLlm({ sift: { shifts: [], ignored: [] } });

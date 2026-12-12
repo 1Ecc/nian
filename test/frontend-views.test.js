@@ -76,8 +76,7 @@ function renderTab(tab) {
 const TAB_TEXTS = {
   appearance: ['外观与主题', '暖白亮色', '深邃暗色', '跟随系统', '强调色', '琥珀金', '靛蓝'],
   sources: ['信号源', '全站共用一个信源池', '公共池里的信源', '信源池', '公众号目录', '想多盯一个信源？', 'RSSHub 路由', '导入 OPML', '导出 OPML', 'Hacker News', '近 7 天看了', '正常 · ', '连续 3 次没取到 · 最近一次：对方拒绝访问（403）', '重试', 'role="switch"'],
-  push: ['每日写卡', '公共信号每天 06:00 统一处理', '每天定时写卡', '写卡时间', '微信与推送通知', 'Server酱 SendKey', '已配置 (SCT29****8K)', '企业微信群机器人 Webhook', '推送时间', '保存推送设置',
-    '更多通知方式', 'ntfy://nian****me', '添加通知地址', 'ntfy://你的主题', 'bark://设备 Key', 'schan://SendKey', '发送测试消息', '推送记录', '已推微信（Server酱）'],
+  push: ['每日写卡', '公共信号每天 06:00 统一整理', '每天定时写卡', '写卡时间'],
   data: ['数据主权与本地访问范围', '导出我的数据（JSON）', '目前只能在这台电脑上打开'],
   account: ['当前账号', '@demo', '修改密码', '已登录会话（2）', '退出其他全部会话', '用户管理（2）', '小明', '退出当前账号'],
 };
@@ -90,7 +89,7 @@ test('设置弹窗：通用标签渲染关键文案，且标签栏符合 ARIA', 
     assert.match(out, /role="tablist"/);
     assert.match(out, new RegExp(`id="settings-tab-${tab}"[^>]*aria-selected="true"`));
     assert.match(out, new RegExp(`role="tabpanel" id="settings-panel-${tab}"`));
-    for (const label of ['外观与时间', '模型连接', '信号源', '写卡与推送', '数据与隐私', '账号与安全']) assert.ok(out.includes(label));
+    for (const label of ['外观与时间', '模型连接', '信号源', '写卡时间', '数据与隐私', '账号与安全']) assert.ok(out.includes(label));
     assert.doesNotMatch(out, /style="/, `${tab} 不应有内联样式`);
   }
 });
@@ -231,11 +230,10 @@ test('模型连接 v3：纯函数（识别 Key、预设、花费、实际生效�
   assert.deepEqual(Object.keys(mv.routingPayload({ default: { connectionId: 'a', model: 'm', extra: 1 } })), ['default', 'write', 'sift', 'refine', 'learn']);
 });
 
-test('通知地址删除后原位显示撤销', () => {
+test('写卡时间：推送通知已下线，不再出现推送渠道', () => {
   seed();
-  store.patch('settings', { pendingRemovals: { 'notify:ntfy-3fa9c1': 'ntfy ntfy://nian****me' } });
   const out = renderTab('push');
-  assert.ok(out.includes('已移除「ntfy ntfy://nian****me」') && out.includes('撤销'));
+  for (const gone of ['微信与推送通知', 'Server酱', '推送记录', '发送测试消息']) assert.ok(!out.includes(gone), `不应出现「${gone}」`);
 });
 
 test('store：resetSession 从同一个工厂重置，登录态保留；applyServerState 认得包了一层的返回', () => {
@@ -682,6 +680,28 @@ const decideAllCore = (v = 'try') => {
   store.setServerState({ ...server(), today: { ...server().today, cards } });
 };
 
+test('今日·空态按角色：远程成员不显示扫描，没模型时有一次首轮卡；本机可扫描（ADR-0015/0016）', () => {
+  const fx = seed();
+  const empty = { ...server(), today: { ...server().today, cards: [] }, run: null };
+  store.patch('session', { allowRemote: true, user: { ...fx.user, role: 'member' } });
+  store.setServerState({ ...empty, llm: { live: false }, firstRound: { eligible: true, used: false } });
+  let out = renderToday();
+  assert.ok(out.includes('今天的第一轮卡，小念请客。') && out.includes('生成今天的卡') && out.includes('先完善「我」'));
+  assert.ok(out.includes('去配置模型') && !out.includes('立即扫描今天'));
+
+  store.setServerState({ ...empty, llm: { live: false }, firstRound: { eligible: true, used: true } });
+  out = renderToday();
+  assert.ok(out.includes('先连上大模型') && !out.includes('生成今天的卡') && !out.includes('立即扫描今天'));
+
+  store.setServerState({ ...empty, llm: { live: true }, settings: { ...empty.settings, dailyTime: '07:10' } });
+  out = renderToday();
+  assert.ok(out.includes('今天的卡会在 07:10 写好。') && out.includes('改写卡时间') && !out.includes('立即扫描今天'));
+
+  store.patch('session', { allowRemote: false });
+  out = renderToday();
+  assert.ok(out.includes('立即扫描今天'), '本机模式保留手动扫描');
+});
+
 test('今日·卡组：紧凑页头、到期一行、页码进度、并排滑卡带 ARIA 标签', () => {
   seed();
   const out = renderToday();
@@ -844,7 +864,7 @@ test('首次建档：只缺投入时间时直接到补全页，否则三步表�
 
   onboarding.saveBounds({ hours: '5', budget: '100', haveText: '会剪辑', wontText: '', limitsText: '' });
   out = renderToString(html`<${OnboardingPage} />`);
-  assert.ok(out.includes('每天什么时候叫醒你') && out.includes('type="time"'));
+  assert.ok(out.includes('每天几点写好今天的卡') && out.includes('type="time"'));
   assert.ok(out.includes('每周约 5 小时 · 每月 ¥100 以内'));
   assert.ok(out.includes(dims.map((d) => ({ career: '职业', interest: '兴趣' }[d] || d)).filter(Boolean)[0]));
   assert.ok(out.includes('完成建档，进入今日'));

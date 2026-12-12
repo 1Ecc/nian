@@ -4,10 +4,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { openDb } from '../server/db.js';
 import { createFixtureLlm, createLlm, createSwitchableLlm, LlmError, LlmPending } from '../server/llm/index.js';
+import { runPublicDay } from '../server/pipeline/public-sift.js';
 import { getRun, runDaily, seedSources } from '../server/pipeline/run.js';
 import { siftDay } from '../server/pipeline/sift.js';
 import { saveItemState, saveRescue, visibleItems, visibleShifts } from '../server/visibility.js';
-import { cardDraft, item, seedItems, setup } from './helpers.js';
+import { cardDraft, item, seedItems, seedPrivateItems, setup } from './helpers.js';
 
 const day = '2026-11-12';
 const yesterday = '2026-11-11';
@@ -55,11 +56,12 @@ test('公共归并只见内建信源，私人投递、未知信源和混合旧�
     translate: noCards,
   });
 
+  await runPublicDay({ db, config, day, scheduleAt: Date.parse(day + 'T08:00Z'), ctx: { publicLlm: llm } });
   const run = await runDaily({ db, config, llm, day });
   assert.equal(run.stage, 'done', run.error || run.note);
   assert.deepEqual(llm.calls.map(req => req.scope ?? req.step), ['public', 'private', 'translate']);
   const state = id => db.get(`SELECT fate,shift_id FROM ${visibleItems} WHERE id=?`, id);
-  assert.equal(state('aihot:e1').shift_id, `${day}-s1-${db.userId}`);
+  assert.equal(state('aihot:e1').shift_id, db.get("SELECT public_shift_id AS id FROM items WHERE id='aihot:e1'").id);
   assert.equal(state('aihot:e4').fate, 'weak');
   assert.equal(state('drop:d').shift_id, 'old-mixed');
   assert.equal(run.stats.siftPrivate.candidates, 3);
@@ -86,6 +88,7 @@ test('私人归并等待模型时保留公共结果，续跑只调用未完成�
   });
 
   const options = { db, config, llm, day };
+  await runPublicDay({ ...options, scheduleAt: Date.parse(day + 'T08:00Z'), ctx: { publicLlm: llm } });
   const waiting = await runDaily(options);
   assert.equal(waiting.stage, 'awaiting-llm');
   assert.equal(waiting.stats.sift.shifts, 1);
@@ -146,12 +149,13 @@ test('一人的捞回、投递和自建信源只进入自己的私人归并', as
   });
   const fetchImpl = async () => new Response('<rss><channel></channel></rss>');
   const options = { config, day, ctx: { fetchImpl } };
+  await runPublicDay({ ...options, db: owner, scheduleAt: Date.parse(day + 'T08:00Z'), ctx: { fetchImpl, publicLlm: ownerLlm } });
   const a = await runDaily({ ...options, db: owner, llm: ownerLlm });
   assert.equal(a.stage, 'done', a.error || a.note);
   const b = await runDaily({ ...options, db: member, llm: memberLlm });
   assert.equal(b.stage, 'done', b.error || b.note);
   assert.deepEqual(ownerLlm.calls.map(req => req.scope ?? req.step), ['public', 'private', 'translate']);
-  assert.deepEqual(memberLlm.calls.map(req => req.scope ?? req.step), ['public', 'translate']);
+  assert.deepEqual(memberLlm.calls.map(req => req.scope ?? req.step), ['translate']);
   assert.equal(b.stats.siftPrivate.candidates, 0);
   const state = db => db.get(`SELECT fate,rescued FROM ${visibleItems} WHERE id='aihot:e4'`);
   assert.deepEqual({ ...state(owner) }, { fate: 'shift', rescued: 1 });
@@ -271,7 +275,7 @@ test('手动模式的同一范围和输入在不同账号使用独立文件', as
 test('分批归并支持跨批合并、断点续跑、截断对半拆批与单条预告容错', async t => {
   const { db, config } = setup({ siftBatchSize: 3, siftBatchChars: 16000 });
   t.after(() => db.close());
-  seedItems(db, day, Array.from({ length: 6 }, (_, i) => item(i + 1)));
+  seedPrivateItems(db, day, Array.from({ length: 6 }, (_, i) => item(i + 1)));
 
   let failSecondBatch = true;
   let siftCalls = 0;
@@ -303,12 +307,12 @@ test('分批归并支持跨批合并、断点续跑、截断对半拆批与单�
 
   const paused = await runDaily({ db, config, llm, day });
   assert.equal(paused.stage, 'awaiting-llm');
-  assert.equal(getRun(db, day).stats.siftProgress.public.batches.filter(Boolean).length, 1);
+  assert.equal(getRun(db, day).stats.siftProgress.private.batches.filter(Boolean).length, 1);
 
   const resumed = await runDaily({ db, config, llm, day });
   assert.equal(resumed.stage, 'done', resumed.error || resumed.note);
   assert.equal(siftCalls, 3, '续跑只重跑第二批，不重复跑第一批');
-  assert.equal(resumed.stats.sift.batches, 2);
+  assert.equal(resumed.stats.siftPrivate.batches, 2);
 
   const savedShifts = db.all(`SELECT * FROM ${visibleShifts} WHERE day=? ORDER BY id`, day);
   assert.equal(savedShifts.length, 2, '跨批同事件自动合并');
@@ -359,7 +363,7 @@ test('筛选截断可以把四条再拆成两批，累计宽容解析丢弃数',
 test('失败批保留待筛，补筛仅处理仍为 new 的失败候选并保留当天卡片', async t => {
   const { db, config } = setup({ siftBatchSize: 2 });
   t.after(() => db.close());
-  seedItems(db, day, [1, 2, 3, 4].map(n => item(n)));
+  const source = seedPrivateItems(db, day, [1, 2, 3, 4].map(n => item(n)));
   let recovering = false;
   const llm = createFixtureLlm({
     sift: req => {
@@ -376,66 +380,68 @@ test('失败批保留待筛，补筛仅处理仍为 new 的失败候选并保留
   const first = await runDaily(options);
   assert.equal(first.stage, 'done');
   assert.equal(first.stats.partial, true);
-  assert.equal(first.stats.sift.unsifted, 2);
+  assert.equal(first.stats.siftPrivate.unsifted, 2);
   assert.equal(first.note, '有 2 条今天没筛完，稍后会自动再试');
-  assert.deepEqual(getRun(db, day).stats.siftRetry.public.failedIds, ['aihot:e3', 'aihot:e4']);
-  assert.match(first.stats.siftRetry.public.fingerprint, /^[a-f\d]{16}$/);
+  assert.deepEqual(getRun(db, day).stats.siftRetry.private.failedIds, [source + ':e3', source + ':e4']);
+  assert.match(first.stats.siftRetry.private.fingerprint, /^[a-f\d]{16}$/);
   assert.equal(first.stats.siftProgress, undefined);
   const fate = id => db.get(`SELECT fate FROM ${visibleItems} WHERE id=?`, id).fate;
-  assert.deepEqual([1, 2, 3, 4].map(n => fate(`aihot:e${n}`)), ['shift', 'offtopic', 'new', 'new']);
+  assert.deepEqual([1, 2, 3, 4].map(n => fate(`${source}:e${n}`)), ['shift', 'offtopic', 'new', 'new']);
   const cards = db.all('SELECT * FROM cards WHERE user_id=$user');
   assert.equal(cards.length, 1);
   const calls = db.all('SELECT step,scope,outcome,error_code FROM llm_calls WHERE user_id=$user ORDER BY id')
     .map(row => Object.values(row));
-  assert.deepEqual(calls.slice(0, 2).sort(), [['sift', 'public', 'error', 'invalid'], ['sift', 'public', 'ok', null]]);
+  assert.deepEqual(calls.slice(0, 2).sort(), [['sift', 'private', 'error', 'invalid'], ['sift', 'private', 'ok', null]]);
   assert.deepEqual(calls.slice(2), [['translate', null, 'ok', null]]);
 
   const stillPartial = await runDaily(options);
   assert.equal(stillPartial.stage, 'done');
   assert.equal(stillPartial.stats.partial, true);
-  assert.equal(stillPartial.stats.sift.unsifted, 2);
+  assert.equal(stillPartial.stats.siftPrivate.unsifted, 2);
 
-  saveItemState(db, 'aihot:e4', 'offtopic', '已经处理');
-  seedItems(db, day, [item(5)]);
+  saveItemState(db, source + ':e4', 'offtopic', '已经处理');
+  seedPrivateItems(db, day, [item(5)]);
   recovering = true;
   const resumed = await runDaily(options);
   assert.equal(resumed.stage, 'done');
   assert.equal(resumed.stats.partial, undefined);
   assert.equal(getRun(db, day).stats.siftRetry, undefined);
-  assert.equal(resumed.stats.sift.unsifted, 0);
-  assert.equal(resumed.stats.sift.shifts, 2);
+  assert.equal(resumed.stats.siftPrivate.unsifted, 0);
+  assert.equal(resumed.stats.siftPrivate.shifts, 2);
   assert.match(resumed.note, /已补筛.*卡片没有重写/);
-  assert.deepEqual([3, 4, 5].map(n => fate(`aihot:e${n}`)), ['shift', 'offtopic', 'new']);
+  assert.deepEqual([3, 4, 5].map(n => fate(`${source}:e${n}`)), ['shift', 'offtopic', 'new']);
   assert.deepEqual(db.all('SELECT * FROM cards WHERE user_id=$user'), cards);
   assert.deepEqual(llm.calls.map(req => req.step), ['sift', 'sift', 'translate', 'sift', 'sift']);
 });
 
-test('失败的公共条目捞回后仅在私人范围补筛', async t => {
+test('补筛时撤销捞回的公共条目回到公共待筛池', async t => {
   const { db, config } = setup({ siftBatchSize: 1 });
   t.after(() => db.close());
-  seedItems(db, day, [item(1), item(2)]);
+  seedItems(db, day, [item(2)]);
+  seedPrivateItems(db, day, [item(1)]);
+  saveRescue(db, 'aihot:e2', true, day);
   const llm = createFixtureLlm({
     sift: req => {
-      if (!req.user.includes('摘要 2')) return { shifts: [] };
-      if (req.scope === 'public') throw new LlmError('这一批失败');
-      return { shifts: [change] };
+      assert.equal(req.scope, 'private');
+      if (req.user.includes('摘要 2')) throw new LlmError('这一批失败');
+      return { shifts: [] };
     },
-    translate: noCards,
   });
   const options = { db, config, llm, day };
   assert.equal((await runDaily(options)).stats.partial, true);
-  saveRescue(db, 'aihot:e2', true, day);
+  saveRescue(db, 'aihot:e2', false, day);
   const completed = await runDaily(options);
   assert.equal(completed.stats.partial, undefined);
-  assert.equal(completed.stats.siftPrivate.inShifts, 1);
-  assert.equal(llm.calls.at(-1).scope, 'private');
+  assert.equal(completed.stats.siftPrivate.unsifted, 0);
+  assert.equal(llm.calls.length, 2);
+  assert.equal(db.get("SELECT public_fate AS fate FROM items WHERE id='aihot:e2'").fate, null);
 });
 
-test('某个范围全失败时保留另一范围的成功，全天都失败则抛出首个错误', async t => {
+test('公共归并失败仍能写私人信号，私人失败只报告自己的错误', async t => {
   const { db, config } = setup();
   t.after(() => db.close());
   seedItems(db, day, [item(1)]);
-  seedItems(db, day, [item(2)], 'custom');
+  seedPrivateItems(db, day, [item(2)], 'custom');
   const firstError = new LlmError('公共批失败');
   let privateWorks = false;
   const llm = createFixtureLlm({
@@ -450,15 +456,16 @@ test('某个范围全失败时保留另一范围的成功，全天都失败则�
   const progress = [];
   await assert.rejects(siftDay({ ...options, onProgress: result => { progress.push(result); } }), err => err === firstError);
   assert.deepEqual(progress[0].batches, [{ failed: true, error: firstError.message }]);
+  await runPublicDay({ ...options, scheduleAt: Date.parse(day + 'T08:00Z'), ctx: { publicLlm: llm } });
   const failed = await runDaily(options);
   assert.equal(failed.stage, 'failed');
-  assert.equal(failed.error, firstError.message);
+  assert.equal(failed.error, '私人批失败');
   privateWorks = true;
   const partial = await runDaily(options);
   assert.equal(partial.stage, 'done');
-  assert.equal(partial.stats.partial, true);
+  assert.equal(partial.stats.sift.publicPending, true);
   assert.equal(partial.stats.siftPrivate.inShifts, 1);
-  assert.deepEqual(partial.stats.siftRetry.public.failedIds, ['aihot:e1']);
+  assert.equal(partial.stats.siftRetry, undefined);
 });
 
 test('筛选提示只带最近二十条预告的 id、标题和最多六十字的缺口', async t => {

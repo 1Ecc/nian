@@ -1,92 +1,149 @@
-# 小念（Nian）
+# 小念 Nian
+
+**Nian** is a decision-driven personal agent. It watches the AI and maker world for you (RSS feeds, Hacker News, GitHub, Product Hunt, X and WeChat official-account bridges), distills the signals against a living profile of who you are and what you are working on, and hands you at most three decision cards per day. It is a self-hostable Node.js app with a zero-build web front end and a SQLite database; users bring their own model API key (OpenAI-compatible or Anthropic); the platform pays only for the shared daily public sift and one first-round card run per new account. Hosted instance: <https://nian.eccxai.com>. Documentation is mostly in Chinese.
 
 > 接住你心里一闪而过的念头，平时替你养着，时机到了叫醒你。
-> *(原暂定名“拍板”；定位：决策驱动的个人智能体 / Decision-Driven Personal Agent)*
 
-一个面向个人创造者的 to C 产品：替你盯着世界的能力边界变化、拆解别人怎么用 AI 拼出作品的「造物配方」，对照你的多身份活档案做跨界推演，每天最多递给你 3 张决策卡。日常 30 秒快拍即走；遇到真正心动的，卡内过两招锻造成「蓝图金卡」，一键装填发射给外部 Agent 开工；还没到火候的梦想替你养着，条件齐了自动叫醒你，并定期对账复盘。
+产品地址：<https://nian.eccxai.com>
 
----
+## 它是什么
 
-## 现状
+小念是一个面向个人创造者的「决策驱动型个人智能体」。它替你盯着信息源，把每天的信号对照你的档案做归并与推演，**每天最多递给你 3 张决策卡**。遇到心动的，在卡内继续推进；还没到火候的，替你养着，条件齐了再叫醒你，并定期对账。
 
-- **v0.1 现行运行底座（优化前）**（2026-11-13~14）：真实信号抓取（AIHOT / HN / GitHub / PH）、去重归并、决策卡流转、信号透明漏斗、微信推送代码、定时器、多模型连接（订阅 CLI + BYOK，22 项测试通过）已落地，默认运行在端口 `4180`。**尚未接通真实模型凭据与推送密钥进行连续 7 天实测**。
-- **v2.0 大刀阔斧改版已对齐**（2026-11-26）：正式更名为 **「小念（Nian）」**，确立“一期核心形态大改造 → 二期 Personal Agent 化”的演进路线，并启用 [docs/spec/](docs/spec/README.md) 分板块 SDD 管理。
-- **v2.2 原型与后端持续交付中**：`prototype/v2/`（端口 `4181`）已落地「我」「信号」「今日」「跟进」四主空间并合入对应后端；详尽进展见 [handoff.md](handoff.md) 与 [docs/spec/INDEX.md](docs/spec/INDEX.md)。
+> 截图占位：`docs/screenshots/today.png`（今日）、`docs/screenshots/follow.png`（跟进）、`docs/screenshots/signals.png`（信号）、`docs/screenshots/me.png`（我）。上线前补图。
 
----
+## 核心能力
 
-## 运行与对比预览
+- **四个主空间**：今日（决策卡）、跟进（周历与在等）、信号（晨报式的当日信号漏斗）、我（档案与「小念眼里的你」）。
+- **公共信号与私人推理分层**：平台每天统一抓取、去重、归并公共信号；私人推理只用你自己的档案和你自己接入的模型。
+- **多种信源**：RSS / OPML 导入、RSSHub 路由、X 账号订阅桥、公众号目录、「丢给小念」直接贴链接让它读。
+- **自带模型**：在「设置 → 模型连接」粘贴自己的 API Key，自动认出服务商；写卡、归并等工作可以分别指定不同服务商的模型。平台只为全站共用的公共筛选付费，另外给每个新账号代付一次今日写卡。
+- **每日定时**：公共信号每天统一整理一次，全站复用；每个人在自己设定的写卡时间收到当天的卡。
+- **多用户与隔离**：账号认证、公开与私人数据拆分、可选的自托管反自动化校验。
+- **零构建前端**：`web/` 是原生模块加少量内置库，没有打包步骤。
 
-需要 Node.js 24 或更高。两套前端默认使用不同端口，**可以同时启动并排对比**：
+## 自托管快速开始
 
-### 1. 打开优化后的 v2.0 前端原型（纯前端，零依赖）
+需要 Node.js 24 或更高。
 
-```bash
-node scripts/preview-v2.mjs
-```
-
-浏览器打开 <http://127.0.0.1:4181>（内置完整演示数据，支持体验四主空间、快拍、卡内「过两招」锻造蓝图金卡、装填发射与分享图导出、游戏化跟进、Muse 式对话建档及独立设置弹窗）。
-
-### 2. 打开优化前的 v0.1 现行前端（正式底座）
-
-```bash
-npm install
+```sh
+git clone https://github.com/1Ecc/nian.git
+cd nian
+npm ci
 npm start
 ```
 
-浏览器打开 <http://localhost:4180>。空实例也可直接注册普通账号。如果需要管理权限，在运行 Nian 的电脑上执行 `node server/cli.js admin:create <账号名>`。
-*(如需查看更早期的 A/B 形态静态对照原型，可运行 `python3 -m http.server 4173 --directory prototype` 后访问 <http://localhost:4173/a/> 与 <http://localhost:4173/b/>。)*
+浏览器打开 <http://127.0.0.1:4180>。空实例可以直接注册账号。需要管理员权限时，在运行小念的机器上执行：
 
-常用命令：
-
-```bash
-npm test                 # 运行自动化测试（不联网）
-node server/cli.js daily # 手动跑一次当天日批
-node server/cli.js status # 查看抓取、筛选与 token 统计
+```sh
+node server/cli.js admin:create <账号名>
 ```
 
-### 常驻服务（Mac）
+常用命令（都来自 `package.json`）：
 
-```bash
+```sh
+npm test                  # 自动化测试（不联网）
+npm run daily             # 手动跑一次当天日批
+npm run status            # 看抓取、筛选与 token 统计
+npm run check:docs        # 校验文档链接、体积与索引
+npm run catalog:sync      # 同步模型目录
+npm run eval:readers      # 评估链接读取器
+```
+
+独立验证（不碰日常数据，端口换成 4181，关掉定时器与模型）：
+
+```sh
+NIAN_DATA_DIR="$(mktemp -d)" NIAN_PORT=4181 \
+NIAN_PUBLIC_URL=http://localhost:4181 \
+NIAN_LLM=none NIAN_SCHEDULER=off npm start
+```
+
+### Docker Compose
+
+仓库在 `deploy/` 下提供 `Dockerfile` 与 `compose.yml`（非 root、只读文件系统、数据卷与凭据卷分开，默认只在宿主机回环地址发布端口）：
+
+```sh
+docker compose -f deploy/compose.yml build
+docker compose -f deploy/compose.yml run --rm nian node server/cli.js admin:create <账号名>
+docker compose -f deploy/compose.yml up -d
+```
+
+对外提供 HTTPS 时，参考 `deploy/Caddyfile.example`，用 Caddy 反代到本机 `4180` 端口，并在环境里设置 `NIAN_PUBLIC_URL`。更多部署说明见 [docs/global/delivery/部署方案.md](docs/global/delivery/部署方案.md)。
+
+### Mac 常驻服务
+
+```sh
+scripts/service.sh install    # 安装为当前用户的 LaunchAgent
 scripts/service.sh status
-scripts/service.sh restart
+scripts/service.sh restart    # 改了代码或 .env 之后
 scripts/service.sh logs
+scripts/service.sh uninstall
 ```
 
-另有 `install` 和 `uninstall`。改了代码或 `.env` 后需 `restart`。服务运行中不要同时执行 `npm start`（端口 4180 会冲突）。
+## 配置
 
----
+配置读取顺序：进程环境变量优先，其次是 `.secrets/*.env`，再是根目录的 `.env`。复制 `.env.example` 为 `.env` 后按需修改。**密钥不要写进 `.env`，放在 `.secrets/` 下，两者都不会进 Git。**
 
-## 接上模型与推送
+| 变量 | 作用 |
+| --- | --- |
+| `NIAN_HOST`、`NIAN_PORT` | 监听地址与端口，默认 `127.0.0.1:4180` |
+| `NIAN_ALLOW_REMOTE` | 设为 `1` 才允许绑定非回环地址 |
+| `NIAN_TRUST_PROXY` | 部署在 TLS 反向代理之后时设为 `1` |
+| `NIAN_PUBLIC_URL` | 对外访问地址，多个地址用逗号分隔 |
+| `NIAN_DATA_DIR` | 数据目录，默认 `data/` |
+| `NIAN_TZ` | 站点时区，默认 `Asia/Shanghai` |
+| `NIAN_REGISTRATION_OPEN` | 设为 `0` 关闭自助注册 |
+| `NIAN_AUTH_PROOF` | 设为 `1` 启用注册与登录的反自动化校验 |
+| `NIAN_SCHEDULER`、`NIAN_SCHEDULER_CONCURRENCY` | 进程内定时器开关与并发；用外部定时任务时设 `off` |
+| `NIAN_PUBLIC_AT` | 平台每天处理公共信号的时刻，`HH:MM` |
+| `NIAN_PUBLIC_LLM_BASE`、`NIAN_PUBLIC_LLM_MODEL`、`NIAN_PUBLIC_LLM_DAILY_TOKENS` | 公共筛选用的 OpenAI 兼容接口、模型与每日 token 预算 |
+| `NIAN_PUBLIC_LLM_KEY` | 公共筛选的 API Key。优先读 `.secrets/public-llm.json`（权限 0600），也可由部署环境注入 |
+| `NIAN_FIRST_ROUND_TOKENS`、`NIAN_FIRST_ROUND_DAILY` | 新账号一次性代付今日写卡的单次 token 上限与全站每日次数上限（ADR-0015） |
+| `NIAN_PUSH` | 推送通知开关，默认 `off`（已下线，见 ADR-0014） |
+| `NIAN_LLM`、`NIAN_MODEL_SIFT`、`NIAN_MODEL_TRANSLATE`、`NIAN_LLM_FALLBACKS` | 旧的环境级模型入口。默认 `none`，推荐在网页里接自己的模型 |
+| `NIAN_SIFT_LIMIT`、`NIAN_SIFT_BATCH_SIZE`、`NIAN_SIFT_BATCH_CHARS`、`NIAN_SIFT_CONCURRENCY`、`NIAN_WEAK_SCORE` | 归并批量与评分阈值 |
+| `NIAN_RSSHUB_BASE` | RSSHub 实例地址，默认公共实例，建议自建 |
+| `NIAN_X_BRIDGE`、`NIAN_FXTWITTER_BASE` | X 订阅桥：`fxtwitter`（默认）、`rsshub` 或 `off` |
+| `NIAN_JINA_READER`、`NIAN_JINA_KEY` | 「丢给小念」读不到正文时的兜底读取器及其 Key |
+| `NIAN_WECHAT_CATALOG_SYNC`、`NIAN_WECHAT_RSS_BASE` | 公众号目录同步，及自建 we-mp-rss / WeWe RSS 的地址 |
+| `NIAN_AIHOT_SOCKS_PROXY` | 仅在需要代理访问 AIHOT 时配置 |
 
-- **接上模型**。打开「设置 → 模型连接」，填写自己的 API Key，或先在这台电脑上登录 Claude Code / Codex，再按「配对电脑」的提示运行本机程序。保持终端在线后，在网页选择设备、测试并启用。关闭终端后，依赖该设备的任务可在重新上线后重试。
-- **接上推送**：在 `.secrets/push.env` 中配置 `NIAN_SERVERCHAN_KEY`（Server酱 SendKey）或 `NIAN_WECOM_WEBHOOK`（企业微信群机器人地址），重启服务后发测试消息。外网部署时在 `.env` 配置 `NIAN_PUBLIC_URL`。
-- **远程访问**。先在实例终端创建管理员，再配置远程监听和 HTTPS。
+凭据只放这几处：`.secrets/*.env`（环境变量形式）、`.secrets/public-llm.json`（公共筛选 Key）、网页「设置 → 模型连接」里每个用户自己的连接。不要把任何真值提交到仓库，也不要贴进 issue。
 
----
+## 架构简图
 
-## 文档导航（`docs/`）
+```text
+浏览器（web/，原生 ES 模块，无构建）
+        │  同源 HTTP / JSON
+        ▼
+Node.js 服务（server/index.js）
+  ├─ api.js / auth.js        接口、账号与会话
+  ├─ pipeline/ + readers/    信源抓取 → 去重 → 归并 → 翻译；链接读取器
+  ├─ scheduler.js            每日定时：公共信号处理与每人写卡
+  ├─ llm/                    模型连接：用户自带 Key、跨服务商路由、公共筛选
+  ├─ me*.js / follow*.js     档案、推演、决策卡与跟进
+  └─ db.js                   SQLite（data/）
+外部：RSS / HN / GitHub / Product Hunt / RSSHub / fxtwitter / Jina Reader / 各模型服务
+```
 
-遵循渐进式披露，完整入口见 [docs/README.md](docs/README.md) 与规则 [docs/AGENTS.md](docs/AGENTS.md)：
+目录对照：`server/` 服务端，`web/` 正式前端，`prototype/` 交互原型，`deploy/` 部署文件，`scripts/` 运维脚本，`test/` 自动化测试，`docs/` 文档。
 
-- **spec/**（**当前生效 SDD 中心**）：
-  - [README.md](docs/spec/README.md)（人读地图 + 流程图） · [INDEX.md](docs/spec/INDEX.md)（模型索引 + 状态表） · `ADR/`（全局永久决策）
-  - 分板块：`00-全局与视觉` / `01-今日` / `02-跟进` / `03-信号` / `04-我` / `05-设置与连接`
-- **global/**（**全局共识与跨板块资产**，完整索引见 [docs/global/README.md](docs/global/README.md)）：
-  - `product/`：[产品定义.md](docs/global/product/产品定义.md) · [形态与定位决策.md](docs/global/product/形态与定位决策.md) · [产品认知手册.md](docs/global/product/产品认知手册.md)
-  - `architecture/`：[系统架构.md](docs/global/architecture/系统架构.md) · [后端架构-信号与我.md](docs/global/architecture/后端架构-信号与我.md) · [模型与Agent连接.md](docs/global/architecture/模型与Agent连接.md) · [提示词与推演设计.md](docs/global/architecture/提示词与推演设计.md) · [调研-信号源与推送.md](docs/global/architecture/调研-信号源与推送.md)
-  - `delivery/`：[README.md](docs/global/delivery/README.md) · [前后端接口契约.md](docs/global/delivery/前后端接口契约.md) · [前端与体验任务清单.md](docs/global/delivery/前端与体验任务清单.md) · [后端任务清单-Codex.md](docs/global/delivery/后端任务清单-Codex.md) · [迭代规划.md](docs/global/delivery/迭代规划.md) · [需求清单.md](docs/global/delivery/需求清单.md)
-- **archive/**（**只读历史归档**）：[README.md](docs/archive/README.md)
-- **原始资料**：[reference/沟通记录.md](reference/沟通记录.md) · [reference/muse/](reference/muse/)
+## 文档入口
 
----
+- 文档中心：[docs/README.md](docs/README.md)
+- 当前生效的规格与决策索引：[docs/spec/INDEX.md](docs/spec/INDEX.md)
+- 产品定义：[docs/global/product/产品定义.md](docs/global/product/产品定义.md)
+- 系统架构：[docs/global/architecture/系统架构.md](docs/global/architecture/系统架构.md)
+- 部署方案：[docs/global/delivery/部署方案.md](docs/global/delivery/部署方案.md)
 
-## 代码目录
+## 参与
 
-- `server/`：接口、日批（刷、筛、译）、跟进、推送、定时、多模型连接（当前为 v0.1）
-- `web/`：正式 Web 页面（零依赖无构建，当前为 v0.1，待原型验收后按 v2.0 重构）
-- `scripts/preview-v2.mjs`：v2.0 原型纯前端预览服务（`http://127.0.0.1:4181`）
-- `scripts/service.sh`：Mac 常驻服务脚本
-- `test/`：自动化测试
-- `data/`：本地运行数据（不进 Git）
-- `prototype/`：`v2/` 为小念 v2.0 高保真可交互原型（`FE-03`）；`a/`、`b/` 为早期 A/B 形态对照原型
+欢迎 issue 与 PR。提交前请运行 `npm test` 与 `npm run check:docs`。漏洞请不要公开提 issue，使用仓库的 Private vulnerability reporting（待开启）。
+
+## 许可证
+
+[AGPL-3.0](LICENSE)。可以自由使用、修改和自托管；如果把修改后的版本作为网络服务提供给别人，需要同样以 AGPL-3.0 公开修改后的源码。
+
+## 链接
+
+- 产品：<https://nian.eccxai.com>

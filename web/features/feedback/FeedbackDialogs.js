@@ -16,17 +16,18 @@ const pageLabel = () => COPY.nav.find((n) => n.id === route.peek())?.label || ''
 
 /** 交流群卡片。compact：反馈弹窗底部的横条；否则是「加交流群」弹窗里的大码。 */
 function GroupCard({ compact = false }) {
+  const [hasQr, setHasQr] = useState(true);
   return html`
-    <div class=${cx('fb-group', compact ? 'is-compact' : 'is-big')}>
-      <img class="fb-qr" src=${GROUP.qr} alt=${`${GROUP.name} 的微信二维码`} width="200" height="200" />
+    <div class=${cx('fb-group', compact ? 'is-compact' : 'is-big', !hasQr && 'no-qr')}>
+      ${hasQr ? html`<img class="fb-qr" src=${GROUP.qr} alt=${`${GROUP.name} 的微信二维码`} width="200" height="200" onError=${() => setHasQr(false)} />` : null}
       <div class="fb-group-text">
         ${compact ? html`<b>想直接聊？加交流群</b>` : null}
-        <p>${compact ? '加 ' : '扫码加 '}<strong>${GROUP.name}</strong> 为微信好友，备注「<strong>${GROUP.note}</strong>」，通过后拉你进交流群。</p>
+        <p>${compact || !hasQr ? '加 ' : '扫码加 '}<strong>${GROUP.name}</strong> 为微信好友，备注「<strong>${GROUP.note}</strong>」，通过后拉你进交流群。</p>
         <div class="fb-group-acts">
           ${GROUP.wechatId ? html`<${Button} size="sm" onClick=${copyWechatId}>复制微信号</${Button}>` : null}
-          <a class="btn sm fb-save" href=${GROUP.qr} download="xiaonian-wechat.png">保存二维码</a>
+          ${hasQr ? html`<a class="btn sm fb-save" href=${GROUP.qr} download="xiaonian-wechat.png">保存二维码</a>` : null}
         </div>
-        <p class="fb-hint fb-mobile-only">在微信里打开时，可以长按二维码识别。</p>
+        ${hasQr ? html`<p class="fb-hint fb-mobile-only">在微信里打开时，可以长按二维码识别。</p>` : null}
       </div>
     </div>
   `;

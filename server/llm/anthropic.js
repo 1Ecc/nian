@@ -53,10 +53,10 @@ export function createAnthropicLlm(config, { anthropicClient, fetchImpl } = {}) 
       }
       const meta = { model: message.model || model, usage: message.usage || null };
       if (message.stop_reason === 'refusal') {
-        throw new LlmError(`模型拒绝了这次请求（${step}）${message.stop_details?.category ? `：${message.stop_details.category}` : ''}`, { meta });
+        throw new LlmError('模型拒绝了这次请求', { meta });
       }
       if (message.stop_reason === 'max_tokens') {
-        throw new LlmError(`模型输出被截断（${step}），需要调大 max_tokens 或减少候选条数`, {
+        throw new LlmError('模型输出被截断，内容没有传完整', {
           code: 'truncated',
           meta: { ...meta, stopReason: 'max_tokens' },
         });
@@ -66,11 +66,11 @@ export function createAnthropicLlm(config, { anthropicClient, fetchImpl } = {}) 
       try {
         raw = JSON.parse(text);
       } catch (err) {
-        throw new LlmError(`模型输出不是合法的 JSON（${step}）`, { cause: err, meta });
+        throw new LlmError('模型给的回复格式不对，请稍后再试', { cause: err, meta });
       }
       const u = message.usage || {};
       return {
-        data: validate(schema, raw, step, parse),
+        data: validate(schema, raw, parse),
         usage: { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 },
         model: message.model,
       };

@@ -44,14 +44,14 @@ function recordFailure(connection, now) {
   circuits.set(connection, { failures, openUntil: failures >= 3 ? now + circuitPauseMs : 0 });
 }
 
-export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now = Date.now } = {}) {
+export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now = Date.now, reserveTokens } = {}) {
   const base = String(config.llm.baseUrl || '').replace(/\/+$/, '');
   const apiKey = config.llm.apiKey || '';
   const connection = JSON.stringify([base, createHash('sha256').update(apiKey).digest('hex').slice(0, 8)]);
   return {
     name: 'openai',
     live: Boolean(base),
-    async json({ step, model, system, shared = '', user, schema, parse, maxTokens = 16000, timeoutMs = stepTimeoutMs(step) }) {
+    async json({ step, model, system, shared = '', user, schema, parse, tokenBudget, maxTokens = 16000, timeoutMs = stepTimeoutMs(step) }) {
       if (!base) throw new LlmError('还没填接口地址', { meta: { model } });
       const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, attempts: 0 };
       const circuit = circuits.get(connection);
@@ -76,35 +76,44 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
         body.thinking = { type: 'disabled' };
       }
       const request = async () => {
-        const signal = AbortSignal.timeout(timeoutMs);
         const serialized = JSON.stringify(body);
-        let res;
+        // 按本次实际发送的消息估计，包含 Schema、重试追加的内容和角色开销。
+        const settle = reserveTokens && await reserveTokens(maxTokens + 32 + Buffer.byteLength(JSON.stringify(body.messages)));
+        let reported;
         try {
+          const signal = AbortSignal.timeout(timeoutMs);
           usage.attempts += 1;
-          res = await fetchImpl(`${base}/chat/completions`, {
+          const res = await fetchImpl(`${base}/chat/completions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
             body: serialized,
             signal,
+            ...(reserveTokens && { redirect: 'error' }),
           });
-        } catch (err) {
-          throw connectionError(err, model);
-        }
-        if (!res.ok) await res.body?.cancel().catch(() => {});
-        if (res.status === 401 || res.status === 403) throw new LlmError('模型密钥无效，或没有权限调用这个模型', { meta: { model } });
-        if (res.status === 429) {
-          throw new LlmError('模型接口限流，稍后重试', {
+          if (!res.ok) await res.body?.cancel().catch(() => {});
+          if (res.status === 401 || res.status === 403) throw new LlmError('模型密钥无效，或没有权限调用这个模型', { meta: { model } });
+          if (res.status === 429) throw new LlmError('模型接口限流，稍后重试', {
             retryable: true, meta: { model, retryAfterMs: retryAfter(res.headers?.get('Retry-After'), now) },
           });
-        }
-        if (!res.ok) throw new LlmError(`模型接口返回 ${res.status}，请检查接口地址、模型名称与服务商状态`, {
-          retryable: res.status >= 500, meta: { model },
-        });
-        try {
-          return await res.json();
+          if (!res.ok) throw new LlmError(`模型接口返回 ${res.status}，请检查接口地址、模型名称与服务商状态`, {
+            retryable: res.status >= 500, meta: { model },
+          });
+          try {
+            const data = await res.json();
+            const { prompt_tokens, completion_tokens } = data?.usage ?? {};
+            if (Number.isSafeInteger(prompt_tokens) && prompt_tokens >= 0 &&
+                Number.isSafeInteger(completion_tokens) && completion_tokens >= 0) {
+              reported = prompt_tokens + completion_tokens;
+            }
+            return data;
+          } catch (err) {
+            if (!(err instanceof SyntaxError)) throw connectionError(err, model);
+            return {};
+          }
         } catch (err) {
-          if (!(err instanceof SyntaxError)) throw connectionError(err, model);
-          return {};
+          throw connectionError(err, model);
+        } finally {
+          settle?.(reported);
         }
       };
       let networkRetries = 0;
@@ -112,6 +121,12 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
       while (true) {
         let data;
         try {
+          if (tokenBudget != null) {
+            // UTF-8 字节数保守预留输入（含 schema 和纠错轮），输出再由供应商限长。
+            const available = tokenBudget - usage.input - usage.output - Buffer.byteLength(JSON.stringify(body.messages)) - 64;
+            if (available <= 0) throw new LlmError('本次写卡已达到用量上限', { code: 'token_budget' });
+            body.max_tokens = Math.min(maxTokens, available);
+          }
           data = await request();
         } catch (err) {
           if (!(err instanceof LlmError)) throw err;
@@ -126,8 +141,9 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
           continue;
         }
         const u = data?.usage;
-        usage.input += u?.prompt_tokens ?? 0;
-        usage.output += u?.completion_tokens ?? 0;
+        // 自托管接口可能省略 usage。代付时保守计费，防止余额一直不变。
+        usage.input += u?.prompt_tokens ?? (tokenBudget == null ? 0 : Buffer.byteLength(JSON.stringify(body.messages)) + 64);
+        usage.output += u?.completion_tokens ?? (tokenBudget == null ? 0 : body.max_tokens);
         usage.cacheRead += Math.max(u?.prompt_tokens_details?.cached_tokens ?? 0, u?.prompt_cache_hit_tokens ?? 0);
         usage.cacheWrite += u?.prompt_tokens_details?.cache_write_tokens ?? 0;
         usage.reasoning += u?.completion_tokens_details?.reasoning_tokens ?? 0;
@@ -135,13 +151,13 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
         const choice = data?.choices?.[0];
         const content = choice?.message?.content;
         if (choice?.finish_reason === 'length') {
-          throw new LlmError(`模型输出被截断（${step}）`, {
+          throw new LlmError('模型输出被截断，内容没有传完整', {
             code: 'truncated',
             meta: { finishReason: 'length', model: returnedModel, usage },
           });
         }
         try {
-          const validated = validate(schema, extractJson(content), step, parse);
+          const validated = validate(schema, extractJson(content), parse);
           // 并行调用中已打开的熔断保持到期。
           if (!circuits.get(connection)?.openUntil) circuits.delete(connection);
           return { data: validated, usage, model: returnedModel };
@@ -154,7 +170,7 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
           askedAgain = true;
           body.messages.push(
             { role: 'assistant', content: Array.from(String(content ?? '')).slice(0, 4000).join('') },
-            { role: 'user', content: `上一次输出不合结构：${err?.message || String(err)}。只输出修正后的完整 JSON。` },
+            { role: 'user', content: `上一次输出不合结构：${err?.cause?.path?.join('.') || ''} ${err?.cause?.message || err?.message || String(err)}。只输出修正后的完整 JSON。` },
           );
         }
       }

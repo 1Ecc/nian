@@ -7,7 +7,7 @@ import { grams, prefilter, similar } from '../server/pipeline/sift.js';
 import { looksLikeStarFarm, parseFeed, sourceFromText } from '../server/pipeline/sources.js';
 import { funnel } from '../server/state.js';
 import { canonicalUrl, dayOf, isPublicHttpUrl, normTitle, shiftDay } from '../server/util.js';
-import { cardDraft, item, seedItems, setup } from './helpers.js';
+import { cardDraft, item, seedItems, seedPrivateItems, setup } from './helpers.js';
 
 const DAY = '2026-11-12';
 
@@ -70,7 +70,7 @@ test('规则筛选：重复、近似重复、低分各有去向，每个来源�
 
 test('日批端到端：每一条都有去向，最多 3 张卡，依据来自库里而不是模型', async () => {
   const { db, config } = setup();
-  seedItems(db, DAY, Array.from({ length: 8 }, (_, i) => item(i + 1)));
+  const source = seedPrivateItems(db, DAY, Array.from({ length: 8 }, (_, i) => item(i + 1)));
   const llm = createFixtureLlm({
     sift: { shifts: [1, 2, 3, 4].map((n) => ({ title: `变化 ${n}`, shift: '以前不行，现在行了。', who: '个人', kind: '作品', items: [n] })), ignored: [{ reason: '行业新闻', items: [5, 6] }] },
     translate: {
@@ -89,7 +89,7 @@ test('日批端到端：每一条都有去向，最多 3 张卡，依据来自�
   assert.equal(f.scanned, f.dup + f.weak + f.offtopic + f.relevant + f.pending, '漏斗要对得上');
   assert.equal(f.pending, 0);
   assert.equal(f.cards, 3, '第 4 张和找不到出处的那张都不能要');
-  assert.equal(db.get(`SELECT fate_reason AS r FROM ${visibleItems} WHERE id = 'aihot:e7'`).r, '和个人能做的事关系不大');
+  assert.equal(db.get(`SELECT fate_reason AS r FROM ${visibleItems} WHERE id = ?`, source + ':e7').r, '和个人能做的事关系不大');
   assert.equal(db.get(`SELECT fate_reason AS r FROM ${visibleShifts} WHERE fate = 'skipped'`).r, '和你的目标不沾边');
 
   const third = JSON.parse(db.get(`SELECT body FROM cards WHERE rank = 3`).body);
@@ -99,14 +99,16 @@ test('日批端到端：每一条都有去向，最多 3 张卡，依据来自�
 
 test('没接模型时停在等模型，不算失败；档案没建好时不写卡', async () => {
   const { db, config } = setup();
-  seedItems(db, DAY, [item(1)]);
+  seedPrivateItems(db, DAY, [item(1)]);
   const { createLlm } = await import('../server/llm/index.js');
   const run = await runDaily({ db, config, llm: createLlm({ ...config, llm: { provider: 'none' } }), day: DAY });
   assert.equal(run.stage, 'wait_model');
+  assert.equal(run.note, '还没连上你的模型，先去「设置 → 模型」连一个');
+  assert.deepEqual(run.stats.pending, { missing: 'provider' });
 
   const b = setup();
   b.db.kvSet('profile', { confirmed: false, goals: [], hours: 0, budget: 0, pushTime: '08:00', have: [], wont: [], learned: [] });
-  seedItems(b.db, DAY, [item(1)]);
+  seedPrivateItems(b.db, DAY, [item(1)]);
   const llm = createFixtureLlm({ sift: { shifts: [{ title: '变化', shift: '变了', who: '个人', kind: '作品', items: [1] }], ignored: [] } });
   const run2 = await runDaily({ db: b.db, config: b.config, llm, day: DAY });
   assert.equal(run2.stage, 'awaiting-llm');
@@ -116,7 +118,7 @@ test('没接模型时停在等模型，不算失败；档案没建好时不写�
 
 test('今天没有够格的事：零张卡，留下一句说明', async () => {
   const { db, config } = setup();
-  seedItems(db, DAY, [item(1)]);
+  seedPrivateItems(db, DAY, [item(1)]);
   const llm = createFixtureLlm({
     sift: { shifts: [{ title: '变化', shift: '变了', who: '个人', kind: '作品', items: [1] }], ignored: [] },
     translate: { cards: [], skipped: [{ shiftKey: 'S1', reason: '和你无关' }], waitChecks: [], emptyNote: '今天的变化都和你的目标不沾边。' },

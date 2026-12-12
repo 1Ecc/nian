@@ -1,6 +1,7 @@
-// 首次建档：三步表单（方向 → 边界 → 晨间时间）和「只差投入时间」的补全页。读写 slices.onboarding。
+// 首次建档：三步表单（方向 → 边界 → 写卡时间）和「只差投入时间」的补全页。读写 slices.onboarding。
 import { COPY } from '../../copy.js';
 import { client } from '../../core/api.js';
+import { canScanManually } from '../../core/permissions.js';
 import { applyServerState, patch, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
 
@@ -30,7 +31,7 @@ export function onboardingValues(server, ob = cur()) {
     haveText: ob.haveText ?? joinTexts(cond.have),
     wontText: ob.wontText ?? joinTexts(cond.wont),
     limitsText: ob.limitsText ?? joinTexts(cond.limits),
-    pushTime: ob.pushTime || server.settings?.pushTime || '08:00',
+    dailyTime: ob.dailyTime || server.settings?.dailyTime || '06:30',
   };
 }
 
@@ -54,18 +55,18 @@ export function saveBounds({ hours, budget, haveText, wontText, limitsText }) {
   });
 }
 
-/** 建档完成后顺手跑一次今天的扫描（连上模型才跑），不阻塞进入今日。 */
+/** 建档完成后顺手跑一次今天的扫描（连上模型、且能手动扫描才跑），不阻塞进入今日。 */
 function kickFirstRun() {
-  if (!slices.server.peek().llm?.live) return;
+  if (!slices.server.peek().llm?.live || !canScanManually()) return;
   client.runPipeline().then(applyServerState).catch(() => {});
 }
 
-/** 第 3 步：写入方向、条件、档案和推送时间。 */
-export async function finish(pushTime) {
+/** 第 3 步：写入方向、条件、档案和写卡时间。 */
+export async function finish(dailyTime) {
   if (cur().submitting) return;
   const server = slices.server.peek();
-  const v = onboardingValues(server, { ...cur(), pushTime });
-  set({ submitting: true, pushTime });
+  const v = onboardingValues(server, { ...cur(), dailyTime });
+  set({ submitting: true, dailyTime });
   const note = v.note.trim();
   try {
     for (const dimId of v.dims.length ? v.dims : ['interest']) {
@@ -87,8 +88,8 @@ export async function finish(pushTime) {
       ...(wont.length ? { wont } : {}),
       ...(limits.length ? { limits } : {}),
     });
-    const next = await client.putProfile({ hours: Number(v.hours), budget: Number(v.budget), pushTime, confirmed: true });
-    await client.putSettings({ pushTime }).catch(() => {});
+    let next = await client.putProfile({ hours: Number(v.hours), budget: Number(v.budget), confirmed: true });
+    next = await client.putSettings({ autoDaily: true, dailyTime }).catch(() => next);
     applyServerState(next);
     toast('建档完成，欢迎来到小念');
     kickFirstRun();

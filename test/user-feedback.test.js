@@ -158,3 +158,18 @@ test('反馈列表默认返回 200 条，最多返回 500 条', async t => {
   }
   assert.equal((await app.call('GET', `${adminPath}?limit=0`)).status, 400);
 });
+
+test('交流群二维码：只认 PNG/JPEG，缺文件返回 null', async () => {
+  const { readGroupQr } = await import('../server/user-feedback.js');
+  const fsm = await import('node:fs');
+  const os = await import('node:os');
+  const pathm = await import('node:path');
+  const dir = fsm.mkdtempSync(pathm.join(os.tmpdir(), 'nian-qr-'));
+  const file = pathm.join(dir, 'qr.png');
+  assert.equal(readGroupQr({ groupQr: file }), null);
+  fsm.writeFileSync(file, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]));
+  assert.equal(readGroupQr({ groupQr: file }).type, 'image/png');
+  fsm.writeFileSync(file, '<svg/>');
+  assert.equal(readGroupQr({ groupQr: file }), null);
+  fsm.rmSync(dir, { recursive: true, force: true });
+});

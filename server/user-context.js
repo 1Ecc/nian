@@ -2,7 +2,7 @@ import { createSwitchableLlm } from './llm/index.js';
 import { readPushSettings } from './push.js';
 
 export function userContext({ db, config, llm }, user) {
-  const scoped = { ...config, user, push: readPushSettings(config, user) };
+  const scoped = { ...config, user, push: config.pushEnabled ? readPushSettings(config, user) : {} };
   return { db: db.forUser(user), config: scoped, llm: llm.forUser(user), user };
 }
 

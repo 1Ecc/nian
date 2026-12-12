@@ -9,7 +9,7 @@ import { saveProfile } from '../server/profile.js';
 import { buildMorning, morningPush } from '../server/push.js';
 import { startScheduler } from '../server/scheduler.js';
 import { shiftDay } from '../server/util.js';
-import { createApi, item, seedItems, setup } from './helpers.js';
+import { createApi, item, seedPrivateItems, setup } from './helpers.js';
 
 const DAY = '2026-11-27';
 const webhook = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecom-private-token';
@@ -27,7 +27,7 @@ function fixture(t, options) {
 test('启用的来源全部失败时保留抓取重试，已有条目或投喂仍可继续', async t => {
   const context = fixture(t);
   const { db } = context;
-  db.run("UPDATE sources SET enabled = 1 WHERE id IN ('aihot', 'ph')");
+  db.run("UPDATE sources SET enabled=1,owner_user_id=$user,builtin=0 WHERE id IN ('aihot', 'ph')");
   db.run("INSERT INTO sources (id, kind, name, created_at) VALUES ('x', 'x-account', '尚不可抓取', ?)", DAY);
   const fetchImpl = async () => new Response(null, { status: 503 });
   const ctx = { fetchImpl };
@@ -40,7 +40,7 @@ test('启用的来源全部失败时保留抓取重试，已有条目或投喂�
   assert.equal(getRun(db, DAY).stats.fetched, undefined);
   assert.equal(db.kvGet(`run_lock:${DAY}`), null);
 
-  seedItems(db, DAY, [item(42)]);
+  seedPrivateItems(db, DAY, [item(42)]);
   const retried = await runDaily({ ...context, ctx });
   assert.equal(retried.stage, 'done');
   assert.equal(retried.stats.scanned, 1);
@@ -61,7 +61,7 @@ test('同一 SQLite 文件的独立连接共享日租约，过期租约可接管
   const secondDb = openDb(file);
   try {
     seedSources(firstDb);
-    firstDb.run("UPDATE sources SET enabled = id = 'aihot'");
+    firstDb.run("UPDATE sources SET enabled = id = 'aihot', owner_user_id=CASE WHEN id='aihot' THEN $user END, builtin=id<>'aihot'");
     firstDb.kvSet('profile', { confirmed: true, hours: 4, goals: ['先做小样'] });
     const key = `run_lock:${DAY}`;
     firstDb.kvSet(key, { owner: 'crashed', expiresAt: Date.now() - 1 });
@@ -104,7 +104,7 @@ test('首次确认标记七天回溯，失败保留标记，同日成功后恢�
   const context = fixture(t);
   const { db, config } = context;
   db.kvSet('profile', { ...db.kvGet('profile'), confirmed: false });
-  db.run("UPDATE sources SET enabled = 1 WHERE id IN ('aihot', 'ph')");
+  db.run("UPDATE sources SET enabled=1,owner_user_id=$user,builtin=0 WHERE id IN ('aihot', 'ph')");
   const windows = [];
   let fail = true;
   const ctx = { fetchImpl: async raw => {
@@ -144,7 +144,7 @@ test('等待模型前已抓过当天时，通过「我」首次确认后仍能�
   const context = fixture(t);
   const { db, config, llm } = context;
   db.kvSet('profile', { ...db.kvGet('profile'), confirmed: false });
-  db.run("UPDATE sources SET enabled = 1 WHERE id = 'aihot'");
+  db.run("UPDATE sources SET enabled=1,owner_user_id=$user,builtin=0 WHERE id='aihot'");
   const windows = [];
   const ctx = { fetchImpl: async raw => {
     windows.push(new URL(raw).searchParams.get('window'));
@@ -181,7 +181,7 @@ test('到期提醒独立于未运行、等模型和失败的日批，进行中�
 });
 
 test('晨间通道独立重试，测试推送不占名额，错误和日志没有凭据', async t => {
-  const { db, config, llm } = fixture(t, { push: { serverchanKey: 'SCT_Private_Key_123', wecomWebhook: webhook } });
+  const { db, config, llm } = fixture(t, { pushEnabled: true, push: { serverchanKey: 'SCT_Private_Key_123', wecomWebhook: webhook } });
   dueTrial(db, DAY);
   let allowServerchan = false;
   const calls = [];
@@ -219,15 +219,15 @@ test('晨间通道独立重试，测试推送不占名额，错误和日志没�
 });
 
 test('定时器到点时在启动缺失批次前发出到期提醒，无事项只记一次跳过', async t => {
-  const { db, config, llm } = fixture(t, { tz: 'UTC', push: { serverchanKey: '', wecomWebhook: webhook } });
+  const { db, config, llm } = fixture(t, { tz: 'UTC', pushEnabled: true, push: { serverchanKey: '', wecomWebhook: webhook } });
   dueTrial(db, DAY);
   db.kvSet('settings', { autoDaily: true });
-  db.run("UPDATE sources SET enabled = 1 WHERE id = 'aihot'");
+  db.run("UPDATE sources SET enabled=1,owner_user_id=$user,builtin=0 WHERE id='aihot'");
   const calls = [];
   const finished = Promise.withResolvers();
   const scheduler = startScheduler({
     db, config, llm, now: () => new Date(DAY + 'T08:00:00Z'),
-    log: message => { if (message === DAY + '：done') finished.resolve(); },
+    log: message => { if (message.startsWith(DAY + '：done')) finished.resolve(); },
     ctx: { fetchImpl: async url => {
       calls.push(new URL(url).hostname);
       return url === webhook ? Response.json({ errcode: 0 }) : Response.json({ items: [] });
@@ -246,7 +246,7 @@ test('定时器到点时在启动缺失批次前发出到期提醒，无事项�
 
 test('定时器会补筛当天已完成但仍有失败批的日批', { timeout: 3000 }, async t => {
   const { db, config } = fixture(t, { tz: 'UTC', siftBatchSize: 1 });
-  seedItems(db, DAY, [item(1), item(2)]);
+  seedPrivateItems(db, DAY, [item(1), item(2)]);
   db.kvSet('settings', { autoDaily: true });
   let retrying = false;
   const llm = createFixtureLlm({

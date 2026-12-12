@@ -232,7 +232,7 @@ export const client = {
   putProfile: (payload) => api('PUT', '/api/profile', payload),
   draftProfile: (text) => api('POST', '/api/profile/draft', { text }),
   runPipeline: () => api('POST', '/api/run', {}),
-  testPush: () => api('POST', '/api/push/test', {}),
+  startFirstRound: () => api('POST', '/api/first-round', {}),
 
   getAuthStatus: () => api('GET', '/api/auth/status'),
   getAuthChallenge: (action) => api('POST', '/api/auth/challenge', { action }),

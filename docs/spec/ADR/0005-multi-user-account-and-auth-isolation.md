@@ -19,7 +19,7 @@ Nian（小念）此前仅服务单个本机用户，依赖强绑定 `127.0.0.1` 
    - **私有层全隔离**：所有涉及个人身份、偏好、模型预算、隐私凭据与状态流转的数据严格按 `user_id` 隔离，包括：`user_kv`（档案/设置/条件/已读状态）、`cards`、`decisions`、`trials`、`waits`、`ledger`、`drops`、`pushes`、`card_chats`、`feedback_events`、`me_dimensions`、`me_dimension_events`、`learned_proposals`、`me_dialog_sessions`、`user_runs`、`user_shift_states`、`user_item_rescues`、`user_source_prefs` 及用户自建 `sources`/`items`。
 2. **零依赖账号认证与邀请码准入**
    - 使用 Node.js 内置 `crypto.scrypt`（16 字节随机盐）存储口令哈希，校验使用 `crypto.timingSafeEqual`。
-   - 首名初始化建立的账号为唯一或初始 **`owner`（管理员/宿主主人）**；已有单机数据库（`data/paiban.db`）和 `.secrets/` 在首次建号时**事务性自动认领迁移归属该 `owner`**，零数据丢失。
+   - 首名初始化建立的账号为唯一或初始 **`owner`（管理员/宿主主人）**；已有单机数据库（`data/nian.db`）和 `.secrets/` 在首次建号时**事务性自动认领迁移归属该 `owner`**，零数据丢失。
    - 后续新用户默认关闭公开注册，须持管理员签发的有效**邀请码**（限次数/有效期/可吊销）通过邮箱/用户名 + 密码注册为 **`member`**。
    - 浏览器持有随机高熵 `session_token` Cookie（`HttpOnly; SameSite=Lax; Path=/`，HTTPS / 受信任反代下启用 `Secure`），数据库 `sessions` 表仅存 `SHA-256(token)`，支持 30 天滑动续期、设备列表查看与主动踢出/登出。
 3. **凭据与本机订阅安全红线（延续 `ADR-0003`）**
@@ -27,8 +27,8 @@ Nian（小念）此前仅服务单个本机用户，依赖强绑定 `127.0.0.1` 
    - **宿主 CLI 订阅隔离铁律**：本机订阅适配器（`Claude Code CLI` / `Codex CLI`）会调用宿主机器上的本机登录态，因此**仅 `owner` 角色允许使用本机订阅连接**；所有 `member` 账号仅允许配置各自独立的 BYOK API Key，服务端对非 `owner` 的订阅调用/保存/测试一律返回 `403`。
 4. **网络监听与反代安全开关**
    - 默认行为不变：仅监听本机回环地址（`127.0.0.1` / `::1` / `localhost`）。
-   - 非回环绑定（如 `0.0.0.0` 或局域网 IP 供手机访问）**必须同时满足**：显式设置 `PAIBAN_ALLOW_REMOTE=1` **且** 数据库已存在有效启用的 `owner` 账号；未完成初始化时拒绝监听非回环地址。
-   - 部署于 TLS 反向代理之后时支持 `PAIBAN_TRUST_PROXY=1`，按规范 `Origin` + `X-Forwarded-Proto` 校验同源写入与下发 `Secure` Cookie。
+   - 非回环绑定（如 `0.0.0.0` 或局域网 IP 供手机访问）**必须同时满足**：显式设置 `NIAN_ALLOW_REMOTE=1` **且** 数据库已存在有效启用的 `owner` 账号；未完成初始化时拒绝监听非回环地址。
+   - 部署于 TLS 反向代理之后时支持 `NIAN_TRUST_PROXY=1`，按规范 `Origin` + `X-Forwarded-Proto` 校验同源写入与下发 `Secure` Cookie。
 
 ## 后果
 

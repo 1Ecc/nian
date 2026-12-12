@@ -1360,3 +1360,10 @@ html[data-theme="dark"] .today-card {
   .scan-main { grid-template-columns: 1fr; gap: 22px; }
   .scan-num { font-size: 52px; }
 }
+
+/* 游客示例条（F3） */
+.guest-bar { max-width: var(--today-max, 720px); margin: 0 auto 12px; }
+.guest-bar-tag {
+  display: inline-block; margin-right: 8px; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--ink); font-size: var(--fs-xs, 12px); font-weight: 600;
+}

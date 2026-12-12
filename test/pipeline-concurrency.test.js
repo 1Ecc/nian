@@ -11,7 +11,7 @@ import { startScheduler } from '../server/scheduler.js';
 import { userSecretsRoot, writeSecret } from '../server/secrets.js';
 import { fetchText, shiftDay } from '../server/util.js';
 import { saveItemState } from '../server/visibility.js';
-import { cardDraft, item, seedItems, setup } from './helpers.js';
+import { cardDraft, item, seedItems, seedPrivateItems, setup } from './helpers.js';
 
 const DAY = '2026-11-27';
 const items = count => Array.from({ length: count }, (_, i) => item(i + 1));
@@ -180,7 +180,7 @@ test('释放本进程的租约，保留其他 owner 接管的租约', { timeout:
   const bothStarted = Promise.withResolvers();
   const finish = Promise.withResolvers();
   let started = 0;
-  seedItems(db, DAY, items(1));
+  for (const account of [db, other]) seedPrivateItems(account, DAY, items(1));
   const llm = createFixtureLlm({ sift: async () => {
     if (++started === 2) bothStarted.resolve();
     await finish.promise;
@@ -203,7 +203,7 @@ test('释放本进程的租约，保留其他 owner 接管的租约', { timeout:
 });
 
 test('日批账号并发池默认为 2，其他账号的到期推送不等待日批且不重复', { timeout: 5000 }, async t => {
-  const context = fixture(t);
+  const context = fixture(t, { pushEnabled: true });
   const { db, config } = context;
   db.kvSet('profile', { ...db.kvGet('profile'), pushTime: '09:00' });
   const runner1 = addUser(db, 'member-run1');
@@ -213,7 +213,7 @@ test('日批账号并发池默认为 2，其他账号的到期推送不等待日
   const webhook = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fixture';
   writeSecret(path.join(userSecretsRoot(config, recipient.userId), 'push.json'), { wecomWebhook: webhook });
   recipient.run("INSERT INTO trials (user_id,id,title,steps,total_days,start_day) VALUES ($user,'due','做样机','[]',7,?)", shiftDay(DAY, -6));
-  seedItems(db, DAY, items(1));
+  for (const account of [db, runner1, runner2]) seedPrivateItems(account, DAY, items(1));
 
   const twoRunning = Promise.withResolvers();
   const finishRuns = Promise.withResolvers();

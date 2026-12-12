@@ -5,8 +5,6 @@ import { z } from 'zod';
 import { saveWish, UserError } from './follow.js';
 import { LlmError, LlmPending } from './llm/index.js';
 import { SOURCE_KINDS, resolveWechatSource, sourceFeedUrl, sourceFromText, sourceRunnable, xHandle } from './pipeline/sources.js';
-import { recordSourceFailure, recordSourceSuccess } from './pipeline/source-health.js';
-import { recordXBridge } from './pipeline/run.js';
 import { catalogEntry, listCatalog } from './pipeline/wechat-catalog.js';
 import { PublicFetchError } from './pipeline/drop-page.js';
 import { dropArticle, readFull } from './readers/full.js';
@@ -287,27 +285,21 @@ export function toggleCatalog(db, name, { user, enabled }) {
   });
 }
 
-/** 立刻用一个公共 X 源试抓，更新桥状态。 */
+/** 立刻用一个公共 X 源试抓，只返回当次诊断。 */
 export async function testXBridge(db, sourceCtx) {
   const system = db.systemDb();
   const s = system.get(`SELECT * FROM sources WHERE ${PUBLIC} AND kind='x-account' ORDER BY last_ok_at DESC LIMIT 1`);
   if (!s) throw new UserError('公共池里还没有 X 账号', 404);
-  const bySource = {};
   try {
-    const items = await withTimeout((signal) => SOURCE_KINDS['x-account'](
+    await withTimeout((signal) => SOURCE_KINDS['x-account'](
       { ...s, config: JSON.parse(s.config) },
       { ...sourceCtx, signal, sinceIso: new Date(Date.now() - 86400000).toISOString() },
     ), 20000);
-    recordSourceSuccess(system, s);
-    if (items.stats) system.run('UPDATE sources SET fetch_stats=? WHERE id=?', JSON.stringify(items.stats), s.id);
-    bySource[s.id] = { fetched: items.stats?.got ?? items.length };
+    return { ok: true, since: null, error: '', checkedAt: nowIso() };
   } catch (err) {
-    const msg = clip(err?.message || String(err), 160);
-    recordSourceFailure(system, s, msg);
-    bySource[s.id] = { fetched: 0, error: msg };
+    const checkedAt = nowIso();
+    return { ok: false, since: checkedAt, error: clip(err?.message || String(err), 160), checkedAt };
   }
-  recordXBridge(system, [s], bySource);
-  return system.kvGet('bridge:x');
 }
 
 const requestView = (r, names, poolKeys) => {
