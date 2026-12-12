@@ -15,6 +15,10 @@ services:
       NIAN_AUTH_PROOF: "${NIAN_AUTH_PROOF:-0}"
       NIAN_PUBLIC_URL: "${NIAN_PUBLIC_URL:-http://localhost:4180}"
       NIAN_SCHEDULER: "${NIAN_SCHEDULER:-off}"
+      # 平台额度；留空用 server/config.js 的默认值。
+      NIAN_PUBLIC_LLM_DAILY_TOKENS: "${NIAN_PUBLIC_LLM_DAILY_TOKENS:-}"
+      NIAN_FIRST_ROUND_TOKENS: "${NIAN_FIRST_ROUND_TOKENS:-}"
+      NIAN_FIRST_ROUND_DAILY: "${NIAN_FIRST_ROUND_DAILY:-}"
       NIAN_TZ: Asia/Shanghai
     ports:
       - "127.0.0.1:${NIAN_PORT_ON_HOST:-4180}:4180"
