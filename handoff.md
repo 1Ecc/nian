@@ -1,6 +1,6 @@
 # 小念 Nian 交接
 
-更新于 **2026-12-12**。本轮完成上线前评估、P0 修复与开源：代码仓库已改为公开的 [1Ecc/nian](https://github.com/1Ecc/nian)（AGPL-3.0），`main` 包含反馈与账号菜单、上线前安全加固、首轮代付、推送下线、按版本缓存。**这些都还没发到公网预发**，预发仍是 12-11 的 `e3a408c`。
+更新于 **2026-12-12**。本轮完成上线前评估、P0 修复与开源：代码仓库已改为公开的 [1Ecc/nian](https://github.com/1Ecc/nian)（AGPL-3.0），`main` 包含反馈与账号菜单、上线前安全加固、首轮代付、推送下线、按版本缓存。12-12 已全部发到公网预发（`152c7cf`），平台 Key 已换新，旧仓库 `1Ecc/paiban` 已归档。
 
 接手先看 [Spec 索引](docs/spec/INDEX.md)。本轮的来龙去脉看 [上线前评估](docs/global/delivery/上线前评估-2026-12-12.md) 和 [上线前任务清单](docs/global/delivery/上线前任务清单.md)；运行与发版以 [部署方案](docs/global/delivery/部署方案.md) 为准。
 
@@ -26,9 +26,9 @@
 
 | 项目 | 状态 |
 | --- | --- |
-| 代码仓库 | 公开 [1Ecc/nian](https://github.com/1Ecc/nian)，本地 `origin` 指向它。旧私有仓库 `1Ecc/paiban` 在本地是远端 `paiban-old`，带未清理的历史，**不要把它的分支或 `refs/t3/*` 推到 `origin`**。旧仓库尚未归档或删除 |
+| 代码仓库 | 公开 [1Ecc/nian](https://github.com/1Ecc/nian)，本地 `origin` 指向它。旧私有仓库 `1Ecc/paiban` 在本地是远端 `paiban-old`，带未清理的历史，**不要把它的分支或 `refs/t3/*` 推到 `origin`**。旧仓库 12-12 已在 GitHub 归档（只读），是否删除由 ecc 决定 |
 | 本机 | launchd 服务 `com.nian.server`；改了后端要 `scripts/service.sh restart` 才生效 |
-| 公网预发 | RackNerd 洛杉矶 VPS，Docker Compose 项目 `nian-preview`，容器 `nian-preview-nian-1`，Caddy 反代。镜像 `nian-preview-nian:e3a408c`（12-11），PR #5 之后的改动都未发布 |
+| 公网预发 | RackNerd 洛杉矶 VPS，Docker Compose 项目 `nian-preview`，容器 `nian-preview-nian-1`，Caddy 反代。镜像 `nian-preview-nian:152c7cf`（12-12），回滚标签 `before-152c7cf`；`.env` 设了 `NIAN_FIRST_ROUND_DAILY=100`；交流群二维码（站长个人微信）在数据卷 `/app/data/public/wechat-qr.png` |
 | 平台公共模型 | 凭据卷里的 `public-llm.json`（DeepSeek）。每天 06:00 全站筛一次，也用于首轮代付 |
 
 ## SSH 登录服务器
@@ -37,14 +37,14 @@
 - 别名按**服务器**起名，不按项目：这台 VPS 目前只放小念预发，以后可能放别的项目。
 - 和小念的关系：别名里的登录账号 `nianops`（有 sudo）和密钥 `~/.ssh/nian_deploy_macmini` 是当初为部署小念建的；服务器本身不属于小念。以后放别的项目，可以继续用这个账号，也可以另建账号和密钥，再加一个别名。
 - root 与口令登录已禁用。换电脑时，用服务商后台的网页控制台登录，把新电脑公钥追加到 `nianops` 的 `authorized_keys`。连续失败会被 UFW 限速一两分钟。
-- 服务器台账在私有仓库 `servers/racknerd/README.md`，那边还写着「暂未承接业务」，待补。
+- 服务器台账在私有仓库 `servers/racknerd/README.md`（主机、负载、端口、登录），小念预发的运维细节在 `servers/racknerd/nian-preview.md`，12-12 已补全；套餐与续费待 ecc 从 RackNerd 控制台补。
 
 ## 待办（按顺序）
 
-1. **ecc：写入新的平台 Key**。在站长 Mac 终端运行 [部署方案 · 更换平台公共模型 Key](docs/global/delivery/部署方案.md) 里那条命令：粘贴时不回显，先校验，再经 `racknerd-la` 写进容器，不用重启。这把 Key 在对话里出现过全文，写入后建议再轮换一次；在 DeepSeek 后台设硬额度或用量告警。
-2. **发布到预发**（等 ecc 点头）：按部署方案从 `main` 打包发版，回滚镜像打好标签；同时把交流群二维码放进数据卷 `/app/data/public/wechat-qr.png`（目前不存在，线上卡片会只显示文字）；可选在服务器 `.env` 设 `NIAN_FIRST_ROUND_TOKENS`、`NIAN_FIRST_ROUND_DAILY`。
-3. **发布后验收**：新成员注册 → 建档 → 今日出现「生成今天的卡」→ 首轮写卡成功且只能用一次；成员没有「立即扫描今天」；设置只剩写卡时间；分享链接到微信或 X 能出卡片。
-4. **旧仓库**：确认新仓库无误后，建议先在 GitHub 归档 `1Ecc/paiban`，过一阵再由 ecc 决定是否删除（删除不可恢复）。
+1. **ecc：浏览器验收**（登录要过 ALTCHA，需本人操作）：新成员注册 → 建档 → 今日出现「生成今天的卡」→ 首轮写卡成功且只能用一次；成员没有「立即扫描今天」；设置只剩写卡时间；反馈弹窗显示二维码；分享链接到微信或 X 能出卡片。接口层的验收 12-12 已过，见 [部署方案](docs/global/delivery/部署方案.md) 末节。
+2. **ecc：DeepSeek 后台**设硬额度或用量告警（任务清单 A3），吊销旧 Key。
+3. **ecc：RackNerd 控制台**补套餐、续费日期、月流量额度到 servers 台账；顺手退出 tty1 上遗留的 root 控制台会话。
+4. 异机备份：原来由 Windows 电脑拉取加密备份，迁到 Mac 后是否还在跑待确认，没有就在 Mac 上补一条。
 5. 之后：B2 解析器放 worker、B3 出站隔离、B13 投递跨日重试、F4 月费预估、演示模式补首轮与成员态，见任务清单「之后」一节。
 
 ## 注意
