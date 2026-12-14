@@ -8,13 +8,21 @@
     "studio": "remotion studio src/index.jsx",
     "audio:v1": "node audio/v1/build.mjs && node audio/v1/check.mjs && cp audio/v1/out/nian-promo.wav public/v1.wav",
     "render:v1": "remotion render src/index.jsx V1 out/v1.mp4 --codec=h264 --crf=16 --x264-preset=slow --color-space=bt709 --audio-bitrate=320k --concurrency=8",
-    "covers:v1": "node scripts/covers.mjs v1"
+    "covers:v1": "node scripts/covers.mjs v1",
+    "audio:v2": "node audio/v2/build.mjs && node audio/v2/check.mjs && cp audio/v2/out/nian-v2.wav public/v2.wav",
+    "render:v2": "remotion render src/index.jsx V2 out/v2.mp4 --gl=angle --codec=h264 --crf=16 --x264-preset=slow --color-space=bt709 --audio-bitrate=320k --concurrency=6",
+    "covers:v2": "node scripts/covers.mjs v2"
   },
   "dependencies": {
+    "@react-three/fiber": "9.8.2",
+    "@react-three/postprocessing": "3.2.2",
     "@remotion/cli": "4.0.548",
     "@remotion/google-fonts": "4.0.548",
+    "@remotion/three": "4.0.548",
+    "postprocessing": "6.39.6",
     "react": "19.1.1",
     "react-dom": "19.1.1",
-    "remotion": "4.0.548"
+    "remotion": "4.0.548",
+    "three": "0.187.0"
   }
 }

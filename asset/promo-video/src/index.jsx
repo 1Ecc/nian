@@ -2,6 +2,8 @@ import React from 'react';
 import { Composition, registerRoot } from 'remotion';
 import { Promo } from './v1/Promo.jsx';
 import { Cover } from './v1/Cover.jsx';
+import { Promo2 } from './v2/Promo2.jsx';
+import { Cover2 } from './v2/Cover2.jsx';
 import { Sheet, sheetSize } from './Sheet.jsx';
 
 const FPS = 60;
@@ -14,6 +16,12 @@ const Root = () => (
     <Composition id="V1-Cover-9x16" component={Cover} durationInFrames={1} fps={FPS} width={1080} height={1920} defaultProps={{ w: 1080, h: 1920 }} />
     <Composition id="V1-Cover-3x4" component={Cover} durationInFrames={1} fps={FPS} width={1080} height={1440} defaultProps={{ w: 1080, h: 1440 }} />
     <Composition id="V1-Cover-16x9" component={Cover} durationInFrames={1} fps={FPS} width={1920} height={1080} defaultProps={{ w: 1920, h: 1080 }} />
+
+    {/* 第二支：《接住》。封面冻结片中第 384 帧的 3D 画面，所以时长要覆盖到那一帧 */}
+    <Composition id="V2" component={Promo2} durationInFrames={FRAMES} fps={FPS} width={1080} height={1920} />
+    <Composition id="V2-Cover-9x16" component={Cover2} durationInFrames={FRAMES} fps={FPS} width={1080} height={1920} defaultProps={{ w: 1080, h: 1920 }} />
+    <Composition id="V2-Cover-3x4" component={Cover2} durationInFrames={FRAMES} fps={FPS} width={1080} height={1440} defaultProps={{ w: 1080, h: 1440 }} />
+    <Composition id="V2-Cover-16x9" component={Cover2} durationInFrames={FRAMES} fps={FPS} width={1920} height={1080} defaultProps={{ w: 1920, h: 1080 }} />
 
     {/* 复核用联系表 */}
     <Composition

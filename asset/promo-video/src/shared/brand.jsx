@@ -32,7 +32,7 @@ export const NianMark = ({ size = 480, draw = 1, fill = 1, dot = 1, color = C.in
   </svg>
 );
 
-const WORD_PATHS = [
+export const WORD_PATHS = [
   { d: 'M0 108 V12 Q0 8 4 8 H15 Q18 8 20 11 L68 79 V12 Q68 8 72 8 H84 Q88 8 88 12 V104 Q88 108 84 108 H73 Q70 108 68 105 L20 37 V104 Q20 108 16 108 H4 Q0 108 0 104 Z', t: 'translate(128 0)' },
   { d: 'M0 17 H18 V104 Q18 108 14 108 H4 Q0 108 0 104 Z', t: 'translate(236 0)' },
   { d: 'M0 58 C0 29 19 8 46 8 C65 8 80 18 88 34 V108 H70 V98 C62 104 52 108 39 108 C16 108 0 89 0 64 Z M18 59 C18 40 29 26 46 26 C63 26 70 39 70 56 V68 C70 83 60 92 45 92 C28 92 18 80 18 63 Z', t: 'matrix(1 0 0 0.91 280 9.72)', evenodd: true },

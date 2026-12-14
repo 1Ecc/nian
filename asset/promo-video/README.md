@@ -5,6 +5,7 @@
 | 片子 | 成片与发布物 | 一句话 |
 |---|---|---|
 | 第一支《别刷了》 | [release/v1/](release/v1/)：成片、三平台封面、[分镜](release/v1/分镜.md)、[发布文案](release/v1/发布文案.md) | 信息流洪流 → 只留 3 张卡 → 盖章 → 叫醒 → 蓝图 → 交给 AI 开工 |
+| 第二支《接住》 | [release/v2/](release/v2/)：成片、三平台封面、[分镜](release/v2/分镜.md)、[发布文案](release/v2/发布文案.md) | 3D 粒子世界一镜到底：一个念头被信息流冲没 → 这一次被接住 → 养着 → 叫醒 → 蓝图 → 做出来 → 137 个念头重新亮起 |
 
 ## 怎么跑
 
@@ -15,9 +16,15 @@ npm run studio              # 在浏览器里逐帧预览、拖时间轴
 npm run render:v1           # 渲染高码率母版 → out/v1.mp4
 npm run covers:v1           # 三个平台的封面 → release/v1/cover-*.png
 node scripts/sheet.mjs v1 名字 0,120,240,480 4 0.36   # 指定帧拼成联系表 → out/名字.png，复核画面用
+
+npm run audio:v2            # 第二支同理：audio:v2 / render:v2 / covers:v2
+node scripts/frames.mjs V2 名字 0,384,1640 3 0.3       # 第二支是 WebGL，逐帧出静帧再拼表
+node scripts/sheet-from-video.mjs out/v2.mp4 名字 0,600,1200 3 270   # 或从渲好的成片里抽帧拼表
 ```
 
-`release/` 里的成片是母版再用 CRF 20 压过一遍的版本（体积约为母版的 40%，平台还会再转码，肉眼无差别）。
+第二支用 three.js 在无头 Chrome 里实时渲染（`--gl=angle`），M 系列 Mac 上 1800 帧整片约 20 秒；粒子位置都是「帧号 → 位置」的纯函数，所以并行乱序渲染也逐帧一致。
+
+`release/` 里的成片是母版再压一遍的版本（第一支 CRF 20、第二支粒子多用 CRF 23，体积约为母版的 30–40%，平台还会再转码，逐像素裁切对比肉眼无差别）。
 
 Remotion 对个人和 3 人以内的公司免费；团队变大后商用需要买它的公司授权。
 
@@ -27,15 +34,21 @@ Remotion 对个人和 3 人以内的公司免费；团队变大后商用需要�
 |---|---|---|
 | `src/shared/` | 品牌色与字体、拱门标志与 Nian 字标（路径取自 `web/brand/`）、动画与胶片颗粒等效果、信息流卡片、纸墨活页卡与朱文印 | Claude |
 | `src/v1/` | 第一支：节拍表、文案、12 个镜头、封面 | Claude |
-| `src/Sheet.jsx`、`scripts/` | 联系表与封面渲染脚本 | Claude |
+| `src/v2/world/` | 第二支的 3D 世界：一条连续机位（`camera.js`）、粒子系统（`systems.js`，风暴、星河、拱门、彗星、星系）、景深散景与 Bloom 着色器 | Claude |
+| `src/v2/overlay/` | 第二支的文字与玻璃界面叠层，用同一个相机投影和 3D 对齐 | Claude |
+| `audio/v2/` | 第二支配乐：音乐盒、人声切片、半速律动，36 拍 DROP（派单见 `audio/v2/TASK-codex.md`） | Codex（gpt-6.3-astra · high） |
+| `src/Sheet.jsx`、`scripts/` | 联系表与封面渲染脚本（`scripts/lib/png.mjs` 是零依赖的 PNG 读写拼图） | Claude |
 | `audio/v1/` | 第一支的配乐合成器、分轨、校验脚本（派单见 `audio/v1/TASK-codex.md`） | Codex（gpt-6.3-astra · high） |
 | `data/feed.json`、`terminal.json` | 96 条虚构信息流标题、终端开工输出（派单见 `data/TASK-codex.md`） | Codex（gpt-6.3-astra · high） |
 
-`audio/v1/out/stems/` 生成后有鼓、贝斯、音乐、音效四条分轨，想在剪映里重新调平衡可以直接用。
+`audio/vN/out/stems/` 生成后有四条分轨，想在剪映里重新调平衡可以直接用（第二支的分轨直接相加前先把总线降 4 dB，见 `audio/v2/README.md`）。
+
+第二支的画面评审也派给了 Codex（带联系表图片，从用户、产品负责人、动态设计师三个角度挑毛病），派单在 `src/v2/REVIEW-codex.md`（第一轮）和 `src/v2/REVIEW-codex-r2.md`（改完后复核）。
 
 ## 改片子
 
 - 改字：`src/vN/copy.js`。
+- 改第二支的机位：`src/v2/world/camera.js` 的关键帧表 `K`（按拍写）；文字会跟着相机投影自动对位。
 - 改节奏：`src/vN/timeline.js` 的 `SECTIONS` / `CUES`，然后重新跑 `npm run audio:vN`；画面按段落自动对齐。
 - 改音色：`audio/vN/voices.mjs`（音色、包络）、`audio/vN/mix.mjs`（空间、侧链、母带）。
 - 要做 16:9 横版：在 `src/index.jsx` 另注册一个 1920×1080 的合成，各镜头坐标需要重新排版（目前按 1080×1920 写死）。
