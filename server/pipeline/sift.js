@@ -2,6 +2,7 @@
 // 每一条都会在当前账号留下去向和理由，信号页据此展示筛选过程。
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { DailyTokenLimit } from '../llm/budget.js';
 import { LlmError, LlmPending } from '../llm/index.js';
 import { publicEvidence, publicItem, visibleItems, visibleShifts, saveItemState } from '../visibility.js';
 import { canonicalUrl, clip, daysBetween, normTitle, shiftDay, evidenceUrl, nowIso, mapConcurrent } from '../util.js';
@@ -225,6 +226,7 @@ async function siftBatch({ llm, day, scope, model, batch, previews, priorById, p
       scope,
       model,
       effort: 'medium',
+      ...(scope === 'private' && !platform && { maxTokens: 6500 }),
       system: PROMPT,
       user,
       schema: SiftWireOutput,
@@ -408,7 +410,7 @@ export async function siftDay({ db, llm, config, day, scope = 'public', platform
         llm, day, scope, model: config.llm.siftModel, batch, previews, priorById, platform,
       });
     } catch (err) {
-      if (err instanceof LlmPending || !(err instanceof LlmError)) throw err;
+      if (err instanceof LlmPending || (!(err instanceof LlmError) && !(err instanceof DailyTokenLimit))) throw err;
       batchErrors[i] = err;
       batchResults[i] = { failed: true, error: err.message };
     }

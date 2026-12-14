@@ -5,6 +5,7 @@ import { cardDraft, createApi, createServer, item, requestInProcess, seedItems, 
 import { modelUsage } from '../server/llm/usage.js';
 import { startScheduler } from '../server/scheduler.js';
 import { createFixtureLlm } from '../server/llm/index.js';
+import { firstRoundStatus } from '../server/first-round.js';
 
 const day = '2026-12-12';
 const now = () => new Date(day + 'T10:00:00Z');
@@ -36,8 +37,11 @@ test('首轮只用今天现成快照，等待时不占位，两个请求只结�
   const key = 'public_sift:' + day;
   system.kvDelete(key);
   assert.deepEqual(await call('GET', route), {
-    eligible: true, used: false, waitingPublic: true, reason: '今天的公共信号还在整理，6 点后再来',
+    eligible: true, used: false, waitingPublic: true, reason: 'waiting_public', attemptsLeft: 2,
+    message: '今天的公共信号还在整理，6 点后再来',
   });
+  assert.deepEqual((await call('GET', '/api/state')).firstRound,
+    { eligible: true, used: false, waitingPublic: true, reason: 'waiting_public', attemptsLeft: 2 });
   await assert.rejects(call('POST', route), { status: 409, message: /还在整理/ });
   assert.equal(db.kvGet('first_round'), null);
   system.kvSet(key, { ready: true });
@@ -45,10 +49,11 @@ test('首轮只用今天现成快照，等待时不占位，两个请求只结�
   const results = await Promise.allSettled([call('POST', route, {}, { day: '2022-01-01' }), call('POST', route)]);
   assert.equal(results[1].reason.status, 409);
   assert.equal(results[0].value.cards, 1);
+  assert.equal(results[0].value.emptyNote, '');
   assert.equal(results[0].value.day, day);
   assert.equal(db.kvGet('needs_backfill'), true);
   assert.equal(db.kvGet('first_round').used, true);
-  assert.deepEqual((await call('GET', '/api/state')).firstRound, { eligible: false, used: true });
+  assert.deepEqual((await call('GET', '/api/state')).firstRound, { eligible: false, used: true, reason: 'used', attemptsLeft: 0 });
   await assert.rejects(call('POST', route), { status: 409 });
   assert.deepEqual(publicLlm.calls.map(c => [c.scope, c.step]), [['first-round', 'translate']]);
   assert.equal(db.get("SELECT count(*) n FROM llm_calls WHERE scope='first-round' AND user_id=$user").n, 1);
@@ -63,9 +68,93 @@ test('平台失败可重试一次，连续两次失败后关闭入口', async t 
   assert.equal((await call('GET', route)).eligible, true);
   const second = api(member);
   for (let i = 0; i < 2; i++) await assert.rejects(second('POST', route), { status: 502 });
-  await assert.rejects(second('POST', route), { status: 409 });
+  assert.equal(member.kvGet('first_round').used, true);
+  await assert.rejects(second('POST', route), { status: 409, message: '首次写卡已重试过，请连接自己的模型' });
   ctx.publicLlm = publicLlm;
   assert.equal((await call('POST', route)).cards, 1);
+});
+
+test('首轮空卡带说明并留下重试机会，同一天重新挑选已落选的变化并绕过原结果缓存', async t => {
+  const { db, config, ctx, api } = fixture(t);
+  const emptyNote = '还缺一条国内验证的证据。';
+  let attempt = 0;
+  const waiting = Promise.withResolvers();
+  const adapter = createFixtureLlm({
+    async translate() {
+      if (++attempt === 1) await waiting.promise;
+      return { cards: attempt === 1 ? [] : [cardDraft('S1')], skipped: [], waitChecks: [], emptyNote };
+    },
+  });
+  ctx.publicLlm = { ...adapter, identity: () => ({ provider: 'fixture', baseUrl: 'fixture', model: 'fixture' }) };
+  const call = api();
+  assert.equal((await call('GET', route)).reason, 'ok');
+  const pending = call('POST', route);
+  try {
+    assert.equal((await call('GET', route)).reason, 'running');
+  } finally {
+    waiting.resolve();
+  }
+  const first = await pending;
+  assert.deepEqual({ used: first.used, cards: first.cards, emptyNote: first.emptyNote, attempts: first.attempts },
+    { used: false, cards: 0, emptyNote, attempts: 1 });
+  assert.equal(db.kvGet(`empty:${day}`), emptyNote);
+  assert.deepEqual((await call('GET', '/api/state')).firstRound, { eligible: true, used: false, reason: 'ok', attemptsLeft: 1 });
+  const second = await call('POST', route);
+  assert.deepEqual({ used: second.used, cards: second.cards, emptyNote: second.emptyNote, attempts: second.attempts },
+    { used: true, cards: 1, emptyNote: '', attempts: 2 });
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM cards WHERE day=? AND user_id=$user', day).n, 1);
+  assert.equal(db.systemDb().kvGet(`first_round:attempts:${day}`), 1);
+  assert.equal(adapter.calls.length, 2);
+  assert.equal((await call('GET', route)).attemptsLeft, 0);
+});
+
+test('空卡和失败共用两次尝试额度，第二次空卡同样结清', async t => {
+  const { db, member, ctx, api } = fixture(t);
+  const empty = createFixtureLlm({ translate: { cards: [], skipped: [], waitChecks: [], emptyNote: '今天没有合适的变化。' } });
+  ctx.publicLlm = empty;
+  assert.equal((await api()('POST', route)).used, false);
+  const second = await api()('POST', route);
+  assert.deepEqual([second.used, second.cards, second.emptyNote, second.attempts], [true, 0, '今天没有合适的变化。', 2]);
+  assert.equal(db.kvGet('first_round').used, true);
+  assert.equal((await api()('GET', route)).reason, 'used');
+  assert.equal(empty.calls.length, 2);
+
+  ctx.publicLlm = { async json() { throw new Error('platform failed'); } };
+  const call = api(member);
+  await assert.rejects(call('POST', route), { status: 502, message: '平台写卡失败，可以再试一次' });
+  ctx.publicLlm = empty;
+  const last = await call('POST', route);
+  assert.deepEqual([last.used, last.cards, last.attempts], [true, 0, 2]);
+  assert.equal((await call('GET', route)).reason, 'used');
+});
+
+test('降级快照禁止首轮代付，也不扣次数或调用模型', async t => {
+  const { db, api, publicLlm } = fixture(t);
+  db.systemDb().kvSet('public_sift:' + day, { ready: true, degraded: true });
+  const call = api();
+  assert.deepEqual((await call('GET', '/api/state')).firstRound,
+    { eligible: false, used: false, reason: 'degraded_public', attemptsLeft: 2 });
+  await assert.rejects(call('POST', route), { status: 409, message: /没有整理完整/ });
+  assert.equal(db.kvGet('first_round'), null);
+  assert.equal(db.systemDb().kvGet(`first_round:attempts:${day}`), null);
+  assert.equal(publicLlm.calls.length, 0);
+});
+
+test('首轮原因区分游客、缺档案、缺平台 Key、当天已跑和全站名额', async t => {
+  const { db, config, api, ctx } = fixture(t);
+  const noModel = { live: false };
+  assert.equal(firstRoundStatus({ db: db.systemDb(), config, llm: noModel, day }).reason, 'guest');
+  const profile = db.kvGet('profile');
+  db.kvSet('profile', { ...profile, confirmed: false });
+  const call = api();
+  assert.equal((await call('GET', route)).reason, 'profile_missing');
+  await assert.rejects(call('POST', route), { status: 409, message: '请先完善并确认「我」里的方向和时间' });
+  db.kvSet('profile', profile);
+  assert.equal(firstRoundStatus({ db, config, llm: noModel, day }).reason, 'no_platform_key');
+  db.run("INSERT INTO user_runs(user_id,day,stage,started_at) VALUES ($user,?,'done',?)", day, now().toISOString());
+  assert.equal((await call('GET', route)).reason, 'already_ran_today');
+  db.systemDb().kvSet(`first_round:attempts:${day}`, config.firstRoundDaily);
+  assert.equal(firstRoundStatus({ db, config, llm: noModel, day, ctx }).reason, 'daily_cap');
 });
 
 test('首轮私人筛选耗尽预算后不再调用写卡模型，全站同时占最后一个名额', async t => {
@@ -82,6 +171,7 @@ test('首轮私人筛选耗尽预算后不再调用写卡模型，全站同时�
   assert.equal(result.limited, true);
   assert.equal(result.tokens, 10);
   assert.equal(result.used, true);
+  assert.deepEqual([result.cards, result.emptyNote], [0, '']);
   assert.equal(member.kvGet('first_round'), null);
 });
 
@@ -167,6 +257,7 @@ test('平台适配器使用平台模型和凭据，限制纠错轮并从个人�
   delete ctx.publicLlm;
   const call = api();
   assert.equal((await call('GET', route)).eligible, false);
+  assert.equal((await call('GET', route)).reason, 'no_platform_key');
   process.env.NIAN_PUBLIC_LLM_KEY = 'platform-fixture';
   const profile = db.kvGet('profile');
   db.kvSet('profile', { ...profile, confirmed: false });
@@ -197,6 +288,7 @@ test('已有个人写卡模型时拒绝代付，名额不受影响', async t => 
   const { db, config, ctx } = fixture(t);
   const call = createApi({ db, config, ctx, now, llm: createFixtureLlm({}) });
   assert.equal((await call('GET', route)).eligible, false);
+  assert.equal((await call('GET', route)).reason, 'has_model');
   await assert.rejects(call('POST', route), { status: 409 });
   assert.equal(db.kvGet('first_round'), null);
 });

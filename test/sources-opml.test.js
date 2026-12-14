@@ -4,6 +4,7 @@ import { createApi as createRawApi, RAW_RESPONSE } from '../server/api.js';
 import { buildOpml, parseOpml } from '../server/opml.js';
 import { createFixtureLlm } from '../server/llm/index.js';
 import { recordSourceFailure, recordSourceSuccess } from '../server/pipeline/source-health.js';
+import { runPublicDay } from '../server/pipeline/public-sift.js';
 import { fetchSharedSources } from '../server/pipeline/run.js';
 import { parseRsshubRoute, rsshubUrl, sourceFeedUrl, sourceFromText } from '../server/pipeline/sources.js';
 import { createServer, requestInProcess, setup } from './helpers.js';
@@ -28,11 +29,11 @@ const fakeFetch = async () => {
   return new Response('<rss><channel><item><title>t</title><guid>1</guid><link>https://x.example/1</link></item></channel></rss>', { status: 200, headers: { 'content-type': 'application/xml' } });
 };
 
-function twoUsers() {
-  const { db, config } = setup();
+function twoUsers(fetchImpl = fakeFetch, overrides) {
+  const { db, config } = setup(overrides);
   const now = new Date().toISOString();
   db.run(`INSERT INTO users (id,username,display_name,role,password_hash,created_at) VALUES ('u2','u2','u2','member','x',?)`, now);
-  const raw = createRawApi({ db, config, llm: createFixtureLlm({}), ctx: { fetchImpl: fakeFetch } });
+  const raw = createRawApi({ db, config, llm: createFixtureLlm({}), ctx: { fetchImpl } });
   const as = (user) => (method, url, body = {}) => raw(method, url, {}, body, { user });
   return { db, config, owner: as({ id: 'test-owner', role: 'owner' }), member: as({ id: 'u2', role: 'member' }) };
 }
@@ -217,4 +218,76 @@ test('源健康：手动试抓无论成功失败都不改公共健康和当天�
   assert.equal(healed.consecutiveFailures, 0);
   assert.equal(healed.error, null);
   net.ok = false;
+});
+
+test('成员无法试抓公共源或他人的私有源，仍可试抓自己的私有源', async t => {
+  const urls = [];
+  const fetchImpl = async url => {
+    urls.push(String(url));
+    return new Response('<rss><channel></channel></rss>');
+  };
+  const { db, owner, member } = twoUsers(fetchImpl);
+  t.after(() => db.close());
+  const target = 'https://health.example/feed';
+  const state = await owner('POST', '/api/sources', { text: target });
+  const shared = state.sources.find(s => s.origin === 'admin');
+  for (const [id, user] of [['mine', 'u2'], ['theirs', 'test-owner']]) {
+    db.run(`INSERT INTO sources (id,kind,name,config,owner_user_id,created_at)
+      VALUES (?,'rss',?,?,?,?)`, id, id, JSON.stringify({ url: `https://${id}.example/feed` }), user, new Date().toISOString());
+  }
+  await assert.rejects(member('POST', `/api/sources/${shared.id}/test`),
+    { status: 403, message: '公共信号源由站点每天自动检查' });
+  await assert.rejects(member('POST', '/api/sources/theirs/test'), { status: 404 });
+  await assert.rejects(member('POST', '/api/admin/bridges/x/test'), { status: 403 });
+  assert.equal((await member('POST', '/api/sources/preview', { text: target })).dup.id, shared.id);
+  await assert.rejects(member('POST', '/api/sources', { text: target }), { status: 409 });
+  await member('POST', `/api/sources/${shared.id}/toggle`);
+  const articleUrl = 'https://mp.weixin.qq.com/s/an-article';
+  const feedUrl = 'https://wechat.example/feeds/an-account.atom';
+  db.run(`INSERT INTO sources (id,kind,name,config,builtin,created_at)
+    VALUES ('public-wx','wechat-mp','公共公众号',?,1,?)`, JSON.stringify({ name: '公共公众号', articleUrl, feedUrl }), new Date().toISOString());
+  for (const text of [articleUrl, feedUrl]) {
+    assert.equal((await member('POST', '/api/sources/preview', { text })).dup.id, 'public-wx');
+    await assert.rejects(member('POST', '/api/sources', { text }), { status: 409 });
+  }
+  assert.deepEqual(urls, []);
+  assert.equal((await member('POST', '/api/sources/mine/test')).ok, true);
+  assert.deepEqual(urls, ['https://mine.example/feed']);
+});
+
+test('正式公共采集持久化健康状态，成员读取不探测，超过 36 小时才过期', async t => {
+  const day = '2026-12-08';
+  const at = Date.parse(day + 'T08:00Z');
+  t.mock.timers.enable({ apis: ['Date'], now: at });
+  let requests = 0;
+  let failing = true;
+  const fetchImpl = async () => {
+    requests++;
+    if (failing) throw new Error('试验超时');
+    return new Response('<rss><channel></channel></rss>');
+  };
+  const { db, config, member } = twoUsers(fetchImpl, { tz: 'UTC' });
+  t.after(() => db.close());
+  db.run("UPDATE sources SET enabled=1 WHERE id='ph'");
+  const health = async () => (await member('GET', '/api/state')).sources.find(s => s.id === 'ph').health;
+  const opts = { db, config, day, ctx: { fetchImpl, publicLlm: createFixtureLlm({}) } };
+  assert.deepEqual(await health(), { lastOkAt: null, consecutiveFailures: 0, lastError: null, stale: true });
+  await runPublicDay({ ...opts, scheduleAt: at });
+  const failed = await health();
+  assert.deepEqual({ ...failed, lastError: undefined }, { lastOkAt: null, consecutiveFailures: 1, lastError: undefined, stale: true });
+  assert.ok(failed.lastError);
+  assert.equal(requests, 1);
+
+  failing = false;
+  // 第二天正式采集同一源，成功应清除上一次的失败记录。
+  const next = '2026-12-09';
+  t.mock.timers.tick(24 * 3600 * 1000);
+  await runPublicDay({ ...opts, day: next, scheduleAt: Date.now() });
+  const lastOkAt = new Date().toISOString();
+  assert.deepEqual(await health(), { lastOkAt, consecutiveFailures: 0, lastError: null, stale: false });
+  t.mock.timers.tick(36 * 3600 * 1000);
+  assert.equal((await health()).stale, false);
+  t.mock.timers.tick(1);
+  assert.equal((await health()).stale, true);
+  assert.equal(requests, 2);
 });

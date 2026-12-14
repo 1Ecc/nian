@@ -1,3 +1,5 @@
+import { DAILY_LIMIT_NOTE, DailyTokenLimit } from '../llm/budget.js';
+import { ensureMe } from '../me.js';
 // 日批：刷 → 筛 → 译。每天跑一次，可以从中断的地方接着跑。
 import { visibleItems, visibleShifts, saveRescue } from '../visibility.js';
 import { userModels } from '../user-context.js';
@@ -7,6 +9,8 @@ import { withCallLog } from '../llm/calls.js';
 import { randomUUID } from 'node:crypto';
 import { clip, isPublicHttpUrl, nowIso } from '../util.js';
 import { profileReady, getProfile } from '../profile.js';
+import { refreshPortraitAfterWriting } from '../me-portrait.js';
+import { learnAfterWriting } from '../discoveries.js';
 import { DEFAULT_SOURCES, SOURCE_KINDS, sourceContext } from './sources.js';
 import { dropArticle, readFull } from '../readers/full.js';
 import { recordSourceFailure, recordSourceSuccess } from './source-health.js';
@@ -211,11 +215,12 @@ export function runDaily(options) {
     return current.promise.then(() => runDaily(options));
   }
   const key = `run_lock:${day}`;
+  const member = (db.user?.role ?? db.get('SELECT role FROM users WHERE id=$user')?.role) === 'member';
   const promise = withLease(db, key, () => {
     options.onAcquired?.();
-    return executeDaily(options);
+    return executeDaily({ ...options, member });
   }).then(result => result ?? {
-    ...(getRun(db, day) ?? { day, stage: 'fetching', stats: {}, note: '当天日批正在运行' }),
+    ...(getRun(db, day) ?? { day, stage: member ? 'reading' : 'fetching', stats: {}, note: '当天日批正在运行' }),
     locked: true,
   }).finally(() => users.delete(db.userId));
   users.set(db.userId, { day, promise });
@@ -293,6 +298,7 @@ function resetDay(db, day) {
     (item_id IN (SELECT id FROM items WHERE day=?) OR shift_id IN (SELECT id FROM shifts WHERE owner_user_id=$user AND day=?))`, day, day);
   db.run('DELETE FROM shifts WHERE owner_user_id=$user AND day=?', day);
   db.kvDelete(`empty:${day}`);
+  db.kvDelete(`near:${day}`);
 }
 
 export const PUBLIC_PENDING_NOTE = '今天的公共信号还没准备好，这次先处理你的私人信号';
@@ -375,7 +381,7 @@ async function retrySift({ db, llm, config, day, run }) {
   return run;
 }
 
-async function executeDaily({ db, config, llm, day, ctx = {}, force = false, backfill = false, shared, publicSnapshot }) {
+async function executeDaily({ db, config, llm, day, ctx = {}, force = false, backfill = false, shared, publicSnapshot, retryEmpty, member, log }) {
   if (!publicSnapshot) seedSources(db);
   const needsBackfill = !publicSnapshot && db.kvGet('needs_backfill') === true;
   let run = getRun(db, day);
@@ -383,16 +389,17 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
   const publicReady = Boolean(snapshot?.ready && !snapshot.degraded);
   const refreshPublic = publicReady && run?.stats.sift?.publicPending === true;
   const backfillRequested = backfill || needsBackfill;
-  const retryingSift = (run?.stage === 'done' || (run?.stage === 'awaiting-public' && run.stats.translate))
+  const retryingSift = !retryEmpty && (run?.stage === 'done' || (run?.stage === 'awaiting-public' && run.stats.translate))
     && !force && !backfillRequested;
   if (retryingSift && !refreshPublic && !run.stats.partial) return run;
   // 首轮代付的模型适配器自己记账（scope=first-round），这里不再重复记一次。
-  if (!publicSnapshot) llm = withCallLog(llm, db);
+  if (!publicSnapshot) llm = withCallLog(llm, db, config);
+  const initialStage = member ? 'reading' : 'fetching';
   if (!run || force) {
     const last = db.get(`SELECT started_at FROM user_runs WHERE user_id = $user AND day < ? AND stage != 'failed' ORDER BY day DESC LIMIT 1`, day);
     const floor = Date.now() - 48 * 3600 * 1000;
     const since = last ? Math.max(Date.parse(last.started_at), floor) : Date.now() - 24 * 3600 * 1000;
-    const next = { day, stage: 'fetching', started_at: nowIso(), stats: { since: new Date(since).toISOString() }, note: '', error: null };
+    const next = { day, stage: initialStage, started_at: nowIso(), stats: { since: new Date(since).toISOString() }, note: '', error: null };
     if (run && force) db.tx(() => {
       resetDay(db, day);
       saveRun(db, next);
@@ -403,25 +410,39 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
   if (!retryingSift) run.note = '';
 
   const effectiveCtx = sourceContext(config, ctx);
+  const setStage = stage => {
+    run.stage = stage;
+    run.finished_at = null;
+    saveRun(db, run);
+  };
+  let wroteWithOwnModel = false;
+  let finishedPrivateWriting = false;
   try {
     if (!retryingSift && backfillRequested && (!run.stats.backfill || (run.stage === 'done' && run.stats.fetched))) {
       run.stats = { since: new Date(Date.now() - 7 * 86400000).toISOString(), backfill: true };
       run.finished_at = null;
     }
+    if (retryEmpty) {
+      delete run.stats.translate;
+      run.finished_at = null;
+    }
+    if (member && (!retryingSift || refreshPublic)) setStage('reading');
     run.stats.sift = { ...(snapshot?.ready ? snapshot.stats : {}), shared: true, usage: null,
       ...(!publicReady && { publicPending: true, reason: snapshot?.degraded ? snapshot.reason : PUBLIC_PENDING_NOTE }),
       ...(publicReady && snapshot.reason && { reason: snapshot.reason }) };
     delete run.stats.siftProgress?.public;
     const publicResults = snapshot?.ready ? snapshot.bySource ?? {} : shared ?? {};
     if (retryingSift) {
-      run.stage = 'done';
-      if (!refreshPublic) return await retrySift({ db, llm, config, day, run });
+      if (!refreshPublic) {
+        run.stage = 'done';
+        return await retrySift({ db, llm, config, day, run });
+      }
+      if (!member) run.stage = 'done';
       if (run.stats.partial) await retrySift({ db, llm, config, day, run });
       delete run.stats.translate;
     }
     if (!run.stats.fetched) {
-      run.stage = 'fetching';
-      saveRun(db, run);
+      if (!member) setStage('fetching');
       const custom = supported(db.all('SELECT * FROM sources WHERE owner_user_id=$user AND enabled=1'));
       const privateResults = await fetchSources({
         db, day, sinceIso: run.stats.since, ctx: { ...effectiveCtx, backfill: run.stats.backfill === true }, sources: custom,
@@ -437,14 +458,13 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
       if (allFailed && !run.stats.drops && !run.stats.scanned) throw new Error('所有信号源抓取失败');
       db.tx(() => {
         run.stats.fetched = true;
-        run.stage = 'sifting';
+        run.stage = member ? 'reading' : 'sifting';
         saveRun(db, run);
         if (needsBackfill && run.stats.backfill && !allFailed) db.kvDelete('needs_backfill');
       });
     }
     if (!run.stats.siftPrivate) {
-      run.stage = 'sifting';
-      saveRun(db, run);
+      if (!member) setStage('sifting');
       const failed = await siftPrivate({ db, llm, config, day, run });
       if (failed) {
         if (!publicReady || !(snapshot.stats?.shifts > 0)) throw failed.error;
@@ -453,12 +473,16 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
     }
     if (llm.name === 'none') throw new LlmPending(MODEL_REQUIRED, { missing: 'provider' });
     if (!run.stats.translate) {
-      run.stage = 'translating';
-      saveRun(db, run);
-      if (!profileReady(getProfile(db, config))) {
+      if (!member) setStage('translating');
+      delete run.stats.emptyReason;
+      ensureMe(db, config, day);
+      if (!profileReady(getProfile(db, config, day))) {
         throw new LlmPending('档案还没建好，先不写卡', { missing: 'profile' });
       }
-      run.stats.translate = await translateDay({ db, llm, config, day, includePublic: publicReady });
+      run.stats.translate = await translateDay({ db, llm, config, day, includePublic: publicReady, retryEmpty,
+        onStage: member ? setStage : undefined });
+      wroteWithOwnModel = !publicSnapshot && llm.live && Boolean(run.stats.translate.model);
+      finishedPrivateWriting = !publicSnapshot && llm.live;
     }
     settleDrops(db);
     delete run.stats.pending;
@@ -467,13 +491,21 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
     updateSiftNote(run);
     run.finished_at = nowIso();
   } catch (err) {
-    if (publicSnapshot && llm.limited) {
+    if (err instanceof DailyTokenLimit) {
+      db.kvSet(`empty:${day}`, DAILY_LIMIT_NOTE);
+      run.stage = 'done';
+      run.note = DAILY_LIMIT_NOTE;
+      run.stats.emptyReason = 'daily_token_limit';
+      run.finished_at = nowIso();
+      delete run.stats.pending;
+    } else if (publicSnapshot && llm.limited) {
       run.stage = 'done';
       run.note = err.message;
+      run.stats.emptyReason = 'daily_token_limit';
       run.finished_at = nowIso();
       delete run.stats.pending;
     } else if (err instanceof LlmPending) {
-      run.stage = llm.name === 'none' ? 'wait_model' : 'awaiting-llm';
+      run.stage = member || llm.name === 'none' ? 'wait_model' : 'awaiting-llm';
       run.note = err.message;
       run.stats.pending = err.detail;
     } else {
@@ -482,6 +514,8 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
     }
   }
   saveRun(db, run);
+  if (run.stage === 'done' && finishedPrivateWriting) await learnAfterWriting({ db, config, llm, day, log });
+  if (run.stage === 'done' && wroteWithOwnModel) await refreshPortraitAfterWriting({ db, config, llm, day, log });
   return run;
 }
 

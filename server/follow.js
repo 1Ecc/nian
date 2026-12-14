@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { numberWorks } from './db.js';
 import { feedback } from './feedback.js';
 import { cardSnapshot, followWaitView, ledgerView, trialView } from './follow-views.js';
+import { decideMemoryWait, invalidateMemory, lowerLensWeight, memoryKey, memoryRow, projectMemory, saveIntent } from './memory.js';
 import { clip, nowIso } from './util.js';
 
 export class UserError extends Error {
@@ -44,6 +45,7 @@ function weeklyHours(card) {
 
 // 一张卡拍板后产生的记录都用卡的 id 关联，改主意时据此清掉。
 function clearOutcome(db, cardId, keepTrial = false) {
+  restoreLensFeedback(db, cardId);
   if (!keepTrial) db.run('DELETE FROM trials WHERE user_id = $user AND id = ? AND result IS NULL', `t-${cardId}`);
   db.run('DELETE FROM waits WHERE user_id = $user AND card_id = ? AND closed_at IS NULL', cardId);
   db.run(`DELETE FROM ledger WHERE user_id = $user AND id = ? AND tag = '待对账' AND reopened_at IS NULL`, `l-${cardId}`);
@@ -67,7 +69,8 @@ export function decide(db, cardId, verdict, today) {
   if (!VERDICTS.has(verdict)) throw new UserError('拍板只有三个选项：试一下、再等等、不做');
   db.tx(() => {
     const { body: b } = cardOf(db, cardId);
-    const waitId = b.slot === 'awaken' ? b.waitId : null;
+    const memoryWait = b.slot === 'awaken' && b.waitId && db.get("SELECT * FROM waits WHERE user_id=$user AND id=? AND origin='memory'", b.waitId);
+    const waitId = b.slot === 'awaken' && !memoryWait ? b.waitId : null;
     const trialId = `t-${cardId}`;
     const trial = db.get('SELECT result FROM trials WHERE user_id = $user AND id = ?', trialId);
     if (trial && trial.result !== null) throw new UserError('该试做已结算，不能重新打开', 409);
@@ -85,7 +88,7 @@ export function decide(db, cardId, verdict, today) {
     } else if (verdict === 'wait') {
       if (waitId) {
         db.run("UPDATE waits SET closed_at = NULL, hit = 0, status = '又等一阵', status_day = ? WHERE user_id = $user AND (id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL))", today, waitId, cardId);
-      } else {
+      } else if (!memoryWait) {
         const waitFor = b.waitFor || '出现更强的证据';
         db.run(
           `INSERT OR REPLACE INTO waits (user_id, id, card_id, title, wait_for, start_day, status, status_day, missing_items_json)
@@ -100,27 +103,68 @@ export function decide(db, cardId, verdict, today) {
       );
       if (waitId) db.run("UPDATE waits SET closed_at = ?, status = '这次不做了', status_day = ? WHERE user_id = $user AND (id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL))", nowIso(), today, waitId, cardId);
     }
+    if (memoryWait) decideMemoryWait(db, memoryWait, cardId, verdict, today);
     feedback(db, 'decide', 'card', cardId, { verdict });
   });
 }
 
-export function undo(db, cardId) {
+export function undo(db, cardId, today) {
   const card = cardOf(db, cardId);
   db.tx(() => {
     clearOutcome(db, cardId);
     const removed = db.run('DELETE FROM decisions WHERE user_id = $user AND card_id = ?', cardId);
     if (removed.changes && card.body.slot === 'awaken' && card.body.waitId) {
-      db.run("UPDATE waits SET closed_at = NULL, hit = 1, status = '等的条件有动静了', status_day = ? WHERE user_id = $user AND (id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL))", card.day, card.body.waitId, cardId);
+      const memoryWait = db.get("SELECT * FROM waits WHERE user_id=$user AND id=? AND origin='memory'", card.body.waitId);
+      if (memoryWait) decideMemoryWait(db, memoryWait, cardId, 'undo', today ?? card.day);
+      else db.run("UPDATE waits SET closed_at = NULL, hit = 1, status = '等的条件有动静了', status_day = ? WHERE user_id = $user AND (id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL))", card.day, card.body.waitId, cardId);
     }
   });
 }
 
-export function setReason(db, cardId, reason) {
+export const wrongDirection = reason => /^方向不对(?:路)?[。！!]?$/u.test(reason);
+
+// 改拍或换理由时，只抵消原卡带来的那次降权。不能撤销整条修订，
+// 因为用户可能已改过目标，或对同一角度给过其他反馈。
+function restoreLensFeedback(db, cardId) {
+  const prior = db.get(`SELECT d.reason,c.refs_json FROM decisions d JOIN cards c ON c.id=d.card_id AND c.user_id=d.user_id
+    WHERE d.user_id=$user AND d.card_id=? AND d.verdict='pass'`, cardId);
+  if (!prior?.refs_json || !wrongDirection(prior.reason)) return;
+  const { intentId, lens } = JSON.parse(prior.refs_json);
+  if (!intentId || !lens) return;
+  const evidence = JSON.stringify([{ cardId }]);
+  const adjustment = db.get(`SELECT id,before_json,after_json FROM me_revisions
+    WHERE user_id=$user AND object_type='intent' AND object_id=? AND source_type='inferred'
+      AND undone_by IS NULL AND evidence_json IN (?,?) ORDER BY rowid DESC LIMIT 1`,
+    intentId, evidence, JSON.stringify(evidence));
+  const current = memoryRow(db, 'intent', intentId);
+  if (!adjustment?.before_json || !current) return;
+  const lenses = JSON.parse(current.lenses_json);
+  const matches = item => memoryKey(item.text) === memoryKey(lens);
+  const index = lenses.findIndex(matches);
+  const snapshot = raw => JSON.parse(JSON.parse(raw).lenses_json).find(matches);
+  const before = snapshot(adjustment.before_json);
+  const after = snapshot(adjustment.after_json);
+  if (index < 0 || !before || !after || lenses[index].removed) return;
+  if (lenses[index].weight === after.weight) lenses[index] = before;
+  else lenses[index].weight = Math.min(1, lenses[index].weight * 2);
+  saveIntent(db, intentId, { lenses }, { by: 'system', evidence: [{ restored: adjustment.id }] });
+  db.run(`UPDATE me_revisions SET undone_by=(SELECT id FROM me_revisions WHERE user_id=$user
+    AND object_type='intent' AND object_id=? ORDER BY rowid DESC LIMIT 1) WHERE user_id=$user AND id=?`,
+    intentId, adjustment.id);
+  invalidateMemory(db);
+}
+
+export function setReason(db, cardId, reason, day = nowIso().slice(0, 10)) {
   db.tx(() => {
     const text = clip(reason, 120);
+    if (!wrongDirection(text)) restoreLensFeedback(db, cardId);
     const changed = db.run('UPDATE decisions SET reason = ? WHERE user_id = $user AND card_id = ?', text, cardId);
     if (!changed.changes) throw new UserError('这张卡还没拍板', 409);
     feedback(db, 'reason', 'card', cardId, { reason: text });
+    if (wrongDirection(text) && db.get('SELECT verdict FROM decisions WHERE user_id=$user AND card_id=?', cardId)?.verdict === 'pass') {
+      const { refs_json } = cardOf(db, cardId);
+      if (refs_json) lowerLensWeight(db, cardId, JSON.parse(refs_json), day);
+    }
   });
 }
 
@@ -174,6 +218,11 @@ export function dropWait(db, waitId, today) {
     const w = db.get('SELECT * FROM waits WHERE user_id = $user AND id = ? AND closed_at IS NULL', waitId);
     if (!w) throw new UserError('没有这件在等的事', 404);
     db.run('UPDATE waits SET closed_at = ? WHERE user_id = $user AND id = ?', nowIso(), waitId);
+    if (w.origin === 'memory') {
+      saveIntent(db, w.intent_id, { stage: null });
+      projectMemory(db, today);
+      invalidateMemory(db);
+    }
     db.run(
       `INSERT OR REPLACE INTO ledger (user_id, id, card_id, verdict, title, day, outcome, tag) VALUES ($user,?, ?, 'pass', ?, ?, ?, '待对账')`,
       `l-${waitId}`, w.card_id, w.title, today, `等“${w.wait_for}”没等到，放掉了。一个月后告诉你后来怎样了。`,
@@ -289,9 +338,17 @@ export function editWait(db, id, body, today) {
   const { waitFor, readyItems, missingItems } = waitConditions(body);
   if (waitFor === undefined && readyItems === undefined && missingItems === undefined) throw new UserError('请提供要更新的条件');
   return db.tx(() => {
-    const wait = db.get('SELECT * FROM waits WHERE user_id = $user AND id = ?', id);
+    let wait = db.get('SELECT * FROM waits WHERE user_id = $user AND id = ?', id);
     if (!wait) throw new UserError('没有这件在等的事', 404);
     if (wait.closed_at !== null) throw new UserError('这件事已经结束守候', 409);
+    if (wait.origin === 'memory' && waitFor !== undefined && waitFor !== wait.wait_for) {
+      saveIntent(db, wait.intent_id, { waitingFor: waitFor });
+      projectMemory(db, today);
+      invalidateMemory(db);
+      wait = db.get(`SELECT w.* FROM waits w JOIN me_intents i ON i.wait_id=w.id AND i.user_id=w.user_id
+        WHERE i.user_id=$user AND i.id=?`, wait.intent_id);
+      id = wait.id;
+    }
     wait.wait_for = waitFor ?? wait.wait_for;
     if (readyItems !== undefined) wait.ready_items_json = JSON.stringify(readyItems);
     if (missingItems !== undefined) wait.missing_items_json = JSON.stringify(missingItems);

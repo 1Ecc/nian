@@ -12,6 +12,9 @@ import {
 import { afterDecisionText, cardMetaLabel, effectiveCard } from './model.js';
 import { useHeightMorph } from './useSlideDeck.js';
 import { CapacityNote } from './CapacityNote.js';
+import { Button } from '../../ui/Button.js';
+import { markFromToday, pauseGoal, retireItem, saveFact, saveIntent } from '../memory/actions.js';
+import { memoryOf, whyRefItems } from '../memory/model.js';
 
 const VERDICTS = ['try', 'wait', 'pass'];
 const FACES = [
@@ -214,6 +217,7 @@ function WhyFace({ card }) {
           <section class="today-debate-col is-pro">
             <h4 class="today-debate-head"><${Label} en="FIT">为什么是你</${Label}></h4>
             <ul class="today-debate-list">${card.fit.map((f) => html`<li key=${f}>${f}</li>`)}</ul>
+            <${WhyRefs} why=${card.why} cardId=${card.id} />
           </section>
         ` : null}
         ${card.against?.length ? html`
@@ -224,6 +228,70 @@ function WhyFace({ card }) {
         ` : null}
       </div>
     ` : null}
+    ${!card.fit?.length ? html`<${WhyRefs} why=${card.why} cardId=${card.id} standalone />` : null}
+  `;
+}
+
+const RELATION = { direct: '直接推进', unblock: '解开卡点', leverage: '用上你手里的', lens: '换个角度找到的', awaken: '等的事有动静了', cross: '跨界借鉴' };
+
+/**
+ * 这张卡依据的记忆（ADR-0018）：对上哪件事、用到哪几条关于你的事。
+ * 点一条就在卡上直接改；改完留在今日，不用来回跳。要看全部再去「我」，那边顶上有一键回来的路。
+ */
+function WhyRefs({ why, cardId, standalone = false }) {
+  const memory = memoryOf(slices.server.value);
+  const items = whyRefItems(why, memory);
+  const [open, setOpen] = useState(null);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!items.length) return null;
+  const item = open != null ? items[open] : null;
+  const editable = (it) => Boolean(memory && it.id && it.live && !it.gone);
+  const boxId = `why-edit-${cardId}`;
+  const toggle = (i) => {
+    if (open === i) { setOpen(null); return; }
+    setOpen(i);
+    setText(items[i].text);
+  };
+  const close = () => setOpen(null);
+  const save = async (e) => {
+    e.preventDefault();
+    const next = text.trim();
+    if (!item || !next) return;
+    if (next === item.text) { close(); return; }
+    setBusy(true);
+    const ok = item.type === 'intents' ? await saveIntent(item.id, { text: next }) : await saveFact(item.id, { text: next });
+    setBusy(false);
+    if (ok) close();
+  };
+  const drop = async () => {
+    if (!item) return;
+    const ok = item.type === 'intents' ? await pauseGoal(item.id) : await retireItem('facts', item.id);
+    if (ok) close();
+  };
+  const relation = why?.relation && RELATION[why.relation] ? `${RELATION[why.relation]}${why.lens ? `：${why.lens}` : ''}` : '';
+  return html`
+    <div class=${cx('mem-why', standalone && 'today-detail-sec')}>
+      <p class="mem-why-k">${standalone ? '小念按你的这些记忆挑的' : '依据你的这些记忆'}${memory ? '，不对点一下直接改' : ''}</p>
+      <div class="mem-why-refs" aria-label="这张卡依据的记忆">
+        ${relation ? html`<span class="mem-why-ref is-plain">${relation}</span>` : null}
+        ${items.map((it, i) => (editable(it)
+          ? html`<button key=${`${it.type}-${it.id}`} type="button" class="mem-why-ref" aria-expanded=${open === i ? 'true' : 'false'} aria-controls=${boxId}
+              onClick=${() => toggle(i)}>${it.label}：${it.text}</button>`
+          : html`<span key=${`${it.type}-${it.id || i}`} class=${cx('mem-why-ref', it.gone && 'is-gone')} title=${it.gone ? '这条已经不用了' : ''}>${it.label}：${it.text}</span>`))}
+      </div>
+      ${item ? html`
+        <form class="mem-why-edit" id=${boxId} onSubmit=${save} aria-label=${`改「${item.text}」`}>
+          <input value=${text} maxlength="120" autoFocus aria-label=${`改「${item.text}」`} onInput=${(e) => setText(e.currentTarget.value)}
+            onKeyDown=${(e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }} />
+          <div class="mem-why-edit-acts">
+            <${Button} type="submit" size="sm" variant="primary" busy=${busy}>改好</${Button}>
+            <${Button} size="sm" variant="ghost" onClick=${close}>算了</${Button}>
+            <button type="button" class="me-link is-danger" onClick=${drop}>${item.type === 'intents' ? '这件先放一放' : '不再适用'}</button>
+            <a class="me-link" href="#/me" onClick=${markFromToday}>在「我」里看全部</a>
+          </div>
+        </form>` : null}
+    </div>
   `;
 }
 

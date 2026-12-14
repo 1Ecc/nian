@@ -35,6 +35,7 @@ function Bar({ bar, filter }) {
 }
 
 function Energy({ used, budget }) {
+  if (budget == null) return html`<span class="fl-energy">已排 <b class="tabular">${used}h</b> · <a href="#/me">补充每周时间</a></span>`;
   const full = used >= budget;
   return html`
     <span class=${cx('fl-energy', full && 'is-full')}>

@@ -27,10 +27,15 @@ import { buildState } from './state.js';
 import { exportData, getSettings, saveSettings as saveAppSettings } from './settings.js';
 import { forgeCard, refineCard } from './card-refine.js';
 import { signalRange, listItems, listShifts, listCards, getShift, prioritize, rescue, promote } from './signals.js';
-import { dimension, ensureMe, getMe, storeDimension, storeConditions, updateMe, revokeEvent, resetDimension } from './me.js';
-import { dialog, commitDialog } from './me-dialog.js';
+import { dimension, ensureMe, getMe, storeDimension, storeConditions, revokeEvent, resetDimension } from './me.js';
+import { editIntent, editFact, editLens, mutateMemory, removeMemory, reverseMemory } from './memory-api.js';
+import { lensInputs, refreshChangedLenses } from './memory-lenses.js';
+import { dialog, commitDialog, finishDialog, cancelDialog, importDialog, openDialog } from './me-dialog.js';
+import { calibrationItems, saveCalibration } from './calibration.js';
+import { numericValue } from './me-dialog-draft.js';
 import { resolveDiscovery, summarize } from './discoveries.js';
 import { writePortrait } from './me-portrait.js';
+import { memoryMetrics } from './memory-metrics.js';
 import { createFeedbackSubmitter, listUserFeedback, markUserFeedbackSeen } from './user-feedback.js';
 import { clip, dayOf, isPublicHttpUrl, nowIso } from './util.js';
 
@@ -58,7 +63,7 @@ export function createApi({ db, config, llm, ctx = {}, now = () => new Date() })
 
 function userApi({ db, config, llm, ctx, now, user, limitPreview }) {
   const today = () => dayOf(now(), config.tz);
-  const state = () => buildState({ db, config, llm, day: today(), ctx });
+  const state = () => buildState({ db, config, llm, day: today(), ctx, now });
   const firstRound = () => ({ db, config, llm, ctx, user, day: today() });
   const sourceCtx = { ...sourceContext(config, ctx), allowFakeIp: !config.allowRemote, preview: true, maxPages: 1 };
 
@@ -70,15 +75,15 @@ function userApi({ db, config, llm, ctx, now, user, limitPreview }) {
   const admin = () => { if (!isAdmin(user)) throw new UserError('仅管理员可执行此操作', 403); };
   const preview = (text, work) => limitPreview(user, () => previewTarget(text), work);
 
-  const logged = withCallLog(llm, db);
-  const meContext = () => ({ db, config, llm: logged, day: today() });
+  const logged = withCallLog(llm, db, config);
+  const meContext = () => ({ db, config, llm: logged, day: today(), ctx, now });
   const meResult = (extra = {}) => {
     const snapshot = state();
     return { ...extra, me: snapshot.me, state: snapshot };
   };
   const editDimension = (id, edit) => {
-    updateMe(db, config, edit);
-    return meResult({ dimension: dimension(db, id) });
+    mutateMemory(meContext(), edit);
+    return meResult({ dimension: dimension(db, id, today()) });
   };
 
   const changed = () => {
@@ -100,6 +105,7 @@ function userApi({ db, config, llm, ctx, now, user, limitPreview }) {
     ['GET', /^\/api\/settings\/export$/, () => exportData(db, config)],
 
     ['GET', /^\/api\/admin\/feedback$/, (_m, _b, q) => { admin(); return listUserFeedback(db, q); }],
+    ['GET', /^\/api\/admin\/metrics\/memory$/, (_m, _b, q) => { admin(); return memoryMetrics(db, q, today(), config.tz); }],
     ['POST', /^\/api\/admin\/feedback\/seen$/, () => { admin(); return markUserFeedbackSeen(db, now); }],
 
     // 用户第一次看到当天的卡，用来算“今天用了多久”
@@ -110,8 +116,8 @@ function userApi({ db, config, llm, ctx, now, user, limitPreview }) {
     }],
 
     ['POST', /^\/api\/cards\/([\w-]+)\/decide$/, ([id], body) => { follow.decide(db, id, body.v, today()); return state(); }],
-    ['POST', /^\/api\/cards\/([\w-]+)\/undo$/, ([id]) => { follow.undo(db, id); return state(); }],
-    ['POST', /^\/api\/cards\/([\w-]+)\/reason$/, ([id], body) => { follow.setReason(db, id, String(body.reason || '')); return state(); }],
+    ['POST', /^\/api\/cards\/([\w-]+)\/undo$/, ([id]) => { follow.undo(db, id, today()); return state(); }],
+    ['POST', /^\/api\/cards\/([\w-]+)\/reason$/, ([id], body) => { follow.setReason(db, id, String(body.reason || ''), today()); return state(); }],
     ['POST', /^\/api\/cards\/([^/]+)\/refine$/, ([id], body) => refineCard(meContext(), pathParam(id), body)],
     ['POST', /^\/api\/cards\/([^/]+)\/forge$/, ([id], body) => {
       const card = forgeCard(db, pathParam(id), body);
@@ -149,19 +155,34 @@ function userApi({ db, config, llm, ctx, now, user, limitPreview }) {
     ['POST', /^\/api\/signals\/emerging\/([\w-]+)\/promote$/, ([id]) => ({ ...promote(db, id, today()), state: state() })],
     ['POST', /^\/api\/signals\/items\/(.+)\/rescue$/, ([id], b) => { rescue(db, id, b); return state(); }],
 
-    ['GET', /^\/api\/me$/, () => getMe(db, config, today())],
-    ['GET', /^\/api\/me\/dimensions\/([\w-]+)$/, ([id]) => { ensureMe(db, config); return { dimension: dimension(db, id) }; }],
+    ['GET', /^\/api\/me$/, () => ({ ...getMe(db, config, today()), openDialog: openDialog(db, now()) })],
+    ['POST', /^\/api\/me\/intents$/, (_m, b) => { editIntent(meContext(), null, b); return meResult(); }],
+    ['PATCH', /^\/api\/me\/intents\/([^/]+)$/, ([id], b) => { editIntent(meContext(), pathParam(id), b); return meResult(); }],
+    ['POST', /^\/api\/me\/intents\/([^/]+)\/lenses\/remove$/, ([id], b) => { editLens(meContext(), pathParam(id), b); return meResult(); }],
+    ['POST', /^\/api\/me\/facts$/, (_m, b) => { editFact(meContext(), null, b); return meResult(); }],
+    ['PATCH', /^\/api\/me\/facts\/([^/]+)$/, ([id], b) => { editFact(meContext(), pathParam(id), b); return meResult(); }],
+    ['POST', /^\/api\/me\/(intents|facts)\/([^/]+)\/(retire|forget)$/, ([type, id, op]) => {
+      removeMemory(meContext(), type === 'intents' ? 'intent' : 'fact', pathParam(id), op);
+      return meResult();
+    }],
+    ['POST', /^\/api\/me\/revisions\/([^/]+)\/undo$/, ([id]) => { reverseMemory(meContext(), pathParam(id)); return meResult(); }],
+    ['GET', /^\/api\/me\/dimensions\/([\w-]+)$/, ([id]) => { ensureMe(db, config, today()); return { dimension: dimension(db, id, today()) }; }],
     ['PUT', /^\/api\/me\/dimensions\/([\w-]+)$/, ([id], b) => editDimension(id, () =>
       storeDimension(db, id, b, { day: today(), kind: 'manual', title: '手动微调了内容' }))],
-    ['POST', /^\/api\/me\/dimensions\/([\w-]+)\/reset$/, ([id]) => editDimension(id, () => resetDimension(db, id))],
+    ['POST', /^\/api\/me\/dimensions\/([\w-]+)\/reset$/, ([id]) => editDimension(id, () => resetDimension(db, id, today()))],
     ['POST', /^\/api\/me\/dimensions\/([\w-]+)\/timeline\/([\w-]+)\/revoke$/, ([id, event]) =>
-      editDimension(id, () => revokeEvent(db, id, event))],
+      editDimension(id, () => revokeEvent(db, id, event, today()))],
     ['PUT', /^\/api\/me\/conditions$/, (_m, b) => {
-      updateMe(db, config, () => storeConditions(db, b));
+      mutateMemory(meContext(), () => storeConditions(db, b));
       return meResult({ conditions: db.kvGet('me_conditions') });
     }],
-    ['POST', /^\/api\/me\/dialog$/, async (_m, b) => ({ session: await dialog(meContext(), b), me: getMe(db, config, today()) })],
-    ['POST', /^\/api\/me\/dialog\/commit$/, (_m, b) => meResult({ session: commitDialog(meContext(), b) })],
+    ['POST', /^\/api\/me\/dialog$/, async (_m, b) => meResult({ session: await dialog(meContext(), b) })],
+    ['POST', /^\/api\/me\/dialog\/finish$/, async (_m, b) => meResult({ session: await finishDialog(meContext(), b) })],
+    ['POST', /^\/api\/me\/dialog\/commit$/, async (_m, b) => meResult({ session: await commitDialog(meContext(), b) })],
+    ['POST', /^\/api\/me\/dialog\/cancel$/, (_m, b) => meResult({ session: cancelDialog(meContext(), b) })],
+    ['GET', /^\/api\/me\/calibration$/, () => ({ items: calibrationItems(meContext()) })],
+    ['POST', /^\/api\/me\/calibration$/, (_m, b) => { saveCalibration(meContext(), b); return meResult(); }],
+    ['POST', /^\/api\/me\/import$/, async (_m, b) => meResult({ session: await importDialog(meContext(), b) })],
     ['POST', /^\/api\/me\/portrait$/, async () => meResult({ portrait: await writePortrait(meContext()) })],
     ['POST', /^\/api\/(?:me\/discoveries|learn)\/summarize$/, async () => meResult({ proposals: await summarize(meContext()) })],
     ['POST', /^\/api\/(?:me\/discoveries|learn)\/([\w-]+)\/(confirm|dismiss)$/, ([id, action]) => {
@@ -252,6 +273,7 @@ function userApi({ db, config, llm, ctx, now, user, limitPreview }) {
     ['POST', /^\/api\/sources\/([\w-]+)\/test$/, async ([id]) => {
       const s = db.get(`SELECT * FROM ${visibleSources} WHERE id = ?`, id);
       if (!s) throw new UserError('没有这个信号源', 404);
+      if (!isAdmin(user) && s.owner_user_id !== user.id) throw new UserError('公共信号源由站点每天自动检查', 403);
       const source = { ...s, config: JSON.parse(s.config) };
       if (!sourceRunnable(source, config)) {
         throw new UserError('这个信号源暂不支持在线抓取测试', 409);
@@ -287,14 +309,28 @@ function userApi({ db, config, llm, ctx, now, user, limitPreview }) {
     ['POST', /^\/api\/drops\/glance$/, async (_m, body) => glanceDrop(body.url, { db, user, llm: logged, day: today(), profile: getProfile(db, config) })],
     ['POST', /^\/api\/drops$/, async (_m, body) => { await submitDrop(body, poolCtx()); return state(); }],
 
-    ['PUT', /^\/api\/profile$/, (_m, body) => { saveProfile(db, config, body); return state(); }],
+    ['PUT', /^\/api\/profile$/, (_m, body) => {
+      ensureMe(db, config, today());
+      const before = lensInputs(db);
+      saveProfile(db, config, body, today());
+      refreshChangedLenses(meContext(), before);
+      return state();
+    }],
     // 丢一段话，让模型起草档案。只返回草稿，不落库，由用户逐项确认。
     ['POST', /^\/api\/profile\/draft$/, async (_m, body) => {
       const text = clip(String(body.text || ''), 6000);
       if (text.length < 10) throw new UserError('多写几句，它才整理得出来');
       try {
-        const out = await logged.json({ day: today(), step: 'profile-draft', model: config.llm.translateModel, effort: 'low', system: DRAFT_PROMPT, user: text, schema: ProfileDraft });
-        return { draft: cleanProfile(out.data, getProfile(db, config)), questions: out.data.questions.slice(0, 3) };
+        const out = await logged.json({ day: today(), step: 'profile-draft', maxTokens: 1800, model: config.llm.translateModel, effort: 'low', system: DRAFT_PROMPT, user: text, schema: ProfileDraft });
+        const draft = cleanProfile(out.data, getProfile(db, config));
+        const clauses = text.split(/[。；！；!?！？\n]/u);
+        for (const [key, field] of [['hours', '每周小时'], ['budget', '每月元']]) {
+          const value = out.data[key];
+          draft[key] = value != null && clauses.some(quote => {
+            try { return numericValue(field, String(value), quote) === String(value); } catch { return false; }
+          }) ? value : null;
+        }
+        return { draft, questions: out.data.questions.slice(0, 3) };
       } catch (err) {
         if (err instanceof LlmPending) throw new UserError('还没接模型，这一步先手动填', 503);
         throw err;

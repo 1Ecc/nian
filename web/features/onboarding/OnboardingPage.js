@@ -5,6 +5,8 @@ import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { Field } from '../../ui/Field.js';
 import { Svg } from '../../ui/Svg.js';
+import { FirstMeet } from '../memory/FirstMeet.js';
+import { memoryOf } from '../memory/model.js';
 import {
   finish, goStep, onboardingValues, resumesAtHours, saveBounds, setNote, submitHoursOnly, toggleDim,
 } from './actions.js';
@@ -137,6 +139,8 @@ function HoursOnly({ server, values, busy }) {
 /** 首次建档：没建档时代替今日页显示。 */
 export function OnboardingPage() {
   const server = slices.server.value;
+  // 记忆已就绪（ADR-0018）：走新的首次认识；旧数据退回三步表单。
+  if (memoryOf(server)) return html`<${FirstMeet} />`;
   const ob = slices.onboarding.value;
   const values = onboardingValues(server, ob);
   if (!ob.touched && resumesAtHours(server)) return html`<${HoursOnly} server=${server} values=${values} busy=${ob.submitting} />`;

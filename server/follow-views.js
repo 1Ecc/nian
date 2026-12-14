@@ -15,7 +15,8 @@ export function trialView(t, today) {
 
 export function waitView(w) {
   return {
-    id: w.id, title: w.title, waitFor: w.wait_for, origin: w.origin, readyItems: JSON.parse(w.ready_items_json),
+    id: w.id, title: w.title, waitFor: w.wait_for, origin: w.origin, ...(w.origin === 'memory' && { intentId: w.intent_id }),
+    readyItems: JSON.parse(w.ready_items_json),
     missingItems: JSON.parse(w.missing_items_json), lastCheckedAt: w.last_checked_at, status: w.status, hit: Boolean(w.hit),
   };
 }

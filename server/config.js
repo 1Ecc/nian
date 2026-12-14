@@ -92,6 +92,7 @@ export function loadConfig(overrides = {}) {
       // 模型因安全策略拒答时，由服务端换模型重跑。设为 off 关闭。
       fallbacks: env.NIAN_LLM_FALLBACKS || 'default',
     },
+    userDailyTokens: quota(env.NIAN_USER_DAILY_TOKENS, 45000),
     firstRoundTokens: quota(env.NIAN_FIRST_ROUND_TOKENS, 60000),
     firstRoundDaily: quota(env.NIAN_FIRST_ROUND_DAILY, 50),
     signalCacheSize: quota(env.NIAN_SIGNAL_CACHE_SIZE, 500),

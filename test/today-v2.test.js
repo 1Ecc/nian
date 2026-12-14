@@ -5,7 +5,8 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
 import { saveItemState, saveShiftState } from '../server/visibility.js';
 import { decide, undo } from '../server/follow.js';
-import { createFixtureLlm, LlmError } from '../server/llm/index.js';
+import { createFixtureLlm, LlmError, LlmPending } from '../server/llm/index.js';
+import { seedDimensions } from '../server/db.js';
 import { runDaily } from '../server/pipeline/run.js';
 import { RankOutput, RankedTranslateOutput, TranslateOutput } from '../server/pipeline/schemas.js';
 import { translateDay } from '../server/pipeline/translate.js';
@@ -131,7 +132,7 @@ test('挑卡按当前不做的逐条记录，每个候选最多记一次且同�
   const rank = { waitChecks: [], skipped: [], emptyNote: '' };
   const llm = createFixtureLlm({
     rank: ({ user }) => {
-      assert.match(user, /不做的：\["露脸","重运营、重销售"\]/);
+      assert.match(user, /必须满足（硬限制）[\s\S]*f\d+ 重运营、重销售\nf\d+ 露脸/);
       return {
         ...rank, picks: [rankPick('S1')], wontHits: [
           { shiftKey: 'S1', wont: '露脸' },
@@ -150,7 +151,8 @@ test('挑卡按当前不做的逐条记录，每个候选最多记一次且同�
     translate: { cards: [cardDraft('S1')], emptyNote: '' },
   });
   await translateDay({ ...context, llm });
-  assert.deepEqual(db.kvGet(key), { 露脸: 2, '重运营、重销售': 1 });
+  assert.deepEqual(db.kvGet(key), { 露脸: 3, '重运营、重销售': 1 });
+  assert.equal(storedCards(db).length, 0, '违反底线的候选即使被误选也必须排除');
   assert.equal(db.systemDb().kvGet(key), null);
 
   const rerun = async (result) => {
@@ -163,7 +165,7 @@ test('挑卡按当前不做的逐条记录，每个候选最多记一次且同�
   assert.deepEqual(db.kvGet(key), {});
 
   db.kvDelete(key);
-  db.kvSet('me_conditions', { wont: [] });
+  db.run("UPDATE me_facts SET state='retired' WHERE user_id=$user AND kind='bottom_line'");
   await rerun({ wontHits: [{ shiftKey: 'S2', wont: '露脸' }] });
   assert.equal(db.kvGet(key), null);
 });
@@ -171,6 +173,14 @@ test('挑卡按当前不做的逐条记录，每个候选最多记一次且同�
 test('9 个变化先挑卡再写卡，过滤未知、重复和超限变化，保留挑选槽位与在等检查', async (t) => {
   const context = fixture(t);
   const { db } = context;
+  seedDimensions(db);
+  db.kvSet('me_conditions', { wont: [{ text: '露脸' }, { text: 'NONE。' }], limits: [{ text: '只能周末' }, { text: '无限制。' }] });
+  db.kvSet('profile', { ...db.kvGet('profile'), have: ['会写代码', ' N/A. '],
+    learned: [{ t: '已否认的推断', off: true }, ...Array.from({ length: 9 }, (_, i) => ({ t: `推断-${i + 1}` }))] });
+  db.run("UPDATE me_dimensions SET lit=1, about=?, goals_json=? WHERE id='career' AND user_id=$user",
+    '熟悉医疗产品' + '背'.repeat(230) + '超出范围', JSON.stringify(['暂无。', '验证诊所需求']));
+  db.run("UPDATE me_dimensions SET lit=1, about=?, goals_json=? WHERE id='health' AND user_id=$user",
+    '没有。', JSON.stringify(['没！']));
   seedShifts(db, 9);
   db.run('UPDATE shifts SET kind=?, item_count=1', '工具');
   db.run('UPDATE shifts SET shift=?, who=?, item_count=7 WHERE id=?', '变'.repeat(140), '人'.repeat(60), shiftId(2));
@@ -195,10 +205,11 @@ test('9 个变化先挑卡再写卡，过滤未知、重复和超限变化，保
       assert.equal(shiftKeys(shared).length, 9);
       assert.match(shared, /S1 〔工具〕变化 2 \| 变化：变{119}… \| 对谁有用：人{39}… \| 依据：7 条 \| 用户优先：是/);
       assert.doesNotMatch(shared, /完整依据/);
-      for (const fact of ['副业：做内容', '6 小时', '¥300', '不做的', '在试占用', 'waitId=w1', '出现可用的开源工具', '《做一件事 S1》不做']) {
+      for (const fact of ['副业：做内容', '6 小时', '¥300', '会写代码', '只能周末', '熟悉医疗产品',
+        '验证诊所需求', '推断-8', '必须满足（硬限制）', '在试占用', 'waitId=w1', '出现可用的开源工具', '《做一件事 S1》不做']) {
         assert.ok(user.includes(fact), fact);
       }
-      assert.doesNotMatch(user, /会写代码|已具备|拍板原理由|做一件事 S2/);
+      assert.doesNotMatch(user, /已否认的推断|暂无|无限制|health：|NONE|N\/A|已具备|拍板原理由|做一件事 S2/);
       return {
         picks: [
           rankPick('S99'), rankPick('S4', 'unknown'), rankPick('S1'), rankPick('S2'), rankPick('S1', 'wild'), rankPick('S3'), rankPick('S4'),
@@ -238,6 +249,27 @@ test('9 个变化先挑卡再写卡，过滤未知、重复和超限变化，保
   assert.equal(db.get("SELECT status FROM waits WHERE id='w1'").status, '开源工具已出现');
   assert.deepEqual(db.all("SELECT fate_reason FROM user_shift_states WHERE fate='skipped' ORDER BY shift_id").map(r => r.fate_reason),
     ['超'.repeat(24) + '…', '今天没排进前 6', '今天没排进前 6']);
+});
+
+test('挑卡上下文控制长背景体积并保留硬限制和投入', async t => {
+  const context = fixture(t);
+  const { db } = context;
+  seedDimensions(db);
+  seedShifts(db, 9);
+  const profile = db.kvGet('profile');
+  db.kvSet('profile', { ...profile, have: Array(20).fill('资源'.repeat(20)),
+    learned: Array.from({ length: 12 }, () => ({ t: '推断'.repeat(40) })) });
+  db.kvSet('me_conditions', { limits: Array.from({ length: 40 }, () => ({ text: '限制'.repeat(100) })) });
+  db.run('UPDATE me_dimensions SET lit=1,about=?,goals_json=? WHERE user_id=$user', '背景'.repeat(1500),
+    JSON.stringify(Array(20).fill('目标'.repeat(100))));
+  const llm = createFixtureLlm({ rank: { picks: [], skipped: [], waitChecks: [], emptyNote: '' } });
+  await translateDay({ ...context, llm });
+  const user = llm.calls[0].user;
+  const contextText = user.split('在试占用：')[0];
+  assert.match(contextText, /念头 i\d+：目标/);
+  assert.match(contextText, /必须满足（硬限制）/);
+  assert.match(contextText, /每周能投入 6 小时/);
+  assert.ok(contextText.length <= 1200);
 });
 
 test('多卡截断后逐张写，单张失败仍保留其余卡和每次可取得的用量', async (t) => {
@@ -290,7 +322,7 @@ test('挑选为空跳过写作，保存 emptyNote、在等检查和前 10 条落
   seedWait(db, 'w1');
   const llm = createFixtureLlm({ rank: {
     picks: [], waitChecks: [{ waitId: 'w1', hit: false, note: '还缺一份实测' }], emptyNote: '今天还没有值得试的事。',
-    skipped: Array.from({ length: 12 }, (_, i) => ({ shiftKey: `S${i + 1}`, reason: '验证成本仍高' })),
+    skipped: [4, 1, 3, 2, 5, 6, 7, 8, 9, 10, 11, 12].map(i => ({ shiftKey: `S${i}`, reason: '验证成本仍高' })),
   } });
   const stats = await translateDay({ ...context, llm });
   assert.deepEqual(llm.calls.map(req => req.step), ['rank']);
@@ -298,6 +330,59 @@ test('挑选为空跳过写作，保存 emptyNote、在等检查和前 10 条落
   assert.equal(db.kvGet(`empty:${DAY}`), '今天还没有值得试的事。');
   assert.equal(db.get("SELECT status FROM waits WHERE id='w1'").status, '还缺一份实测');
   assert.deepEqual(db.all('SELECT fate_reason, COUNT(*) AS n FROM user_shift_states GROUP BY fate_reason ORDER BY n').map(r => r.n), [2, 10]);
+  // 候选按字符串 ID 排序，S1/S2/S3/S4 分别是变化 1/10/11/12。
+  const near = [12, 1, 11].map(i => ({ shiftId: shiftId(i), title: `变化 ${i}`, reason: '验证成本仍高' }));
+  assert.deepEqual(db.kvGet(`near:${DAY}`), near);
+  const today = () => buildState(context).today;
+  assert.deepEqual(today().nearMisses, near);
+  seedCard(db, 10, 'wild');
+  assert.deepEqual(today().nearMisses, near);
+  seedCard(db, 11, 'main');
+  assert.deepEqual(today().nearMisses, []);
+});
+
+test('成员的私人运行按读取、挑选、写卡推进，状态端点如实返回阶段', async t => {
+  const context = fixture(t);
+  const { db, config } = context;
+  const user = { id: 'member', role: 'member' };
+  db.run("INSERT INTO users(id,username,role,password_hash,created_at) VALUES ('member','member','member','x',?)", DAY);
+  const member = db.forUser(user);
+  member.kvSet('profile', db.kvGet('profile'));
+  seedShifts(member, 9);
+  db.systemDb().kvSet(`public_sift:${DAY}`, { ready: true });
+  db.run(`INSERT INTO sources (id,kind,name,config,enabled,created_at,owner_user_id)
+    VALUES ('own-feed','rss','自己的源',?,1,?,?)`, JSON.stringify({ url: 'https://own.example/feed' }), DAY, user.id);
+  const stages = [];
+  const stage = () => buildState({ db: member, config, day: DAY, llm }).run.stage;
+  let outcome = 'failed';
+  const llm = createFixtureLlm({
+    rank: () => {
+      stages.push(stage());
+      if (outcome === 'failed') throw new LlmError('暂时无法挑卡');
+      if (outcome === 'pending') throw new LlmPending('模型还在等');
+      return { picks: [rankPick('S1')], skipped: [], waitChecks: [], emptyNote: '' };
+    },
+    translate: () => {
+      stages.push(stage());
+      return { cards: [cardDraft('S1')], emptyNote: '' };
+    },
+    portrait: { headline: '周末动手做内容', tags: [], lines: [{ text: '你想做自己的内容', ref: 'other' }] },
+  });
+  const fetchImpl = async () => {
+    stages.push(stage());
+    return new Response('<rss><channel></channel></rss>');
+  };
+  const options = { db: member, config, day: DAY, llm, ctx: { fetchImpl } };
+  assert.equal((await runDaily(options)).stage, 'failed');
+  assert.equal(stage(), 'failed');
+  outcome = 'pending';
+  assert.equal((await runDaily(options)).stage, 'wait_model');
+  assert.equal(stage(), 'wait_model');
+  outcome = 'success';
+  const run = await runDaily(options);
+  assert.equal(run.stage, 'done', run.error);
+  assert.equal(stage(), 'done');
+  assert.deepEqual(stages, ['reading', 'ranking', 'ranking', 'ranking', 'writing']);
 });
 
 test('第 4 张主卡截掉，保留模型前 3 张和略过理由', async (t) => {
@@ -451,7 +536,7 @@ test('today 投影按槽位与 rank 排序，完成时间按叫醒卡和主卡�
   seedTrial(db, 'later', 8);
   const s = buildState(context);
   assert.deepEqual(s.today, {
-    day: DAY, scannedCount: 1284, qualifiedCount: 2, status: 'done', statusReason: '日批说明', emptyNote: '',
+    day: DAY, learned: [], scannedCount: 1284, qualifiedCount: 2, nearMisses: [], status: 'done', statusReason: '日批说明', emptyNote: '', emptyReason: null,
     seenAt: SEEN, finishedAt: null,
     cards: [3, 5, 2, 4, 1].map((rank) => {
       const c = s.cards[rank - 1];

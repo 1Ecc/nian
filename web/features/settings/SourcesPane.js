@@ -37,10 +37,13 @@ export function Spark({ values = [] }) {
   `;
 }
 
-/** 行尾 ⋯ 里的操作：测试、打开网站、移出公共池 / 删除自己的订阅。抓取出错时「重试」直接摆在外面，不进菜单。 */
-export function rowMenu(src, { failing = false, testing = false, website = '#' } = {}) {
+/**
+ * 行尾 ⋯ 里的操作：测试、打开网站、移出公共池 / 删除自己的订阅。抓取出错时「重试」直接摆在外面，不进菜单。
+ * 公共信号源由站点每天自动检查，只有站长能手动测试；成员只能测试自己添加的源（canTest）。
+ */
+export function rowMenu(src, { failing = false, testing = false, website = '#', canTest = true } = {}) {
   return [
-    ...(src.runnable !== false && !failing ? [{ id: 'test', label: testing ? '测试中…' : '测试一下', disabled: testing, onSelect: () => testSource(src.id) }] : []),
+    ...(canTest && src.runnable !== false && !failing ? [{ id: 'test', label: testing ? '测试中…' : '测试一下', disabled: testing, onSelect: () => testSource(src.id) }] : []),
     ...(website !== '#' ? [{ id: 'site', label: '打开它的网站', onSelect: () => globalThis.open?.(website, '_blank', 'noopener') }] : []),
     ...(src.removable ? [{ id: 'remove', label: src.public ? '移出公共池' : '删除这个订阅', danger: true, onSelect: () => deleteSource(src.id) }] : []),
   ];
@@ -52,7 +55,8 @@ function SourceRow({ src, testing, readOnly = false, canManage = false, xDown = 
   const health = paused ? { tone: 'warn', text: '今天暂停：X 订阅桥不可用', failing: false } : sourceHealth(src);
   const website = safeUrl(src.websiteUrl);
   const f = src.funnel;
-  const menu = readOnly ? [] : rowMenu(src, { failing: health.failing, testing, website });
+  const canTest = canManage || !src.public;
+  const menu = readOnly ? [] : rowMenu(src, { failing: health.failing, testing, website, canTest });
   return html`
     <li class=${cx('row-item source-row', !src.on && 'is-off')}>
       <div class="source-row-main">
@@ -74,7 +78,7 @@ function SourceRow({ src, testing, readOnly = false, canManage = false, xDown = 
       ${!readOnly ? html`
         <div class="source-row-actions">
           ${f ? html`<button type="button" class=${cx('sp-more', open && 'is-open')} aria-expanded=${open} title="这一轮抓了什么" onClick=${() => setOpen(!open)}><${Icon} name="chev" /></button>` : null}
-          ${health.failing && src.runnable !== false ? html`
+          ${health.failing && canTest && src.runnable !== false ? html`
             <${Button} size="sm" variant="primary" busy=${testing} busyLabel="重试中…" onClick=${() => testSource(src.id)}>重试</${Button}>
           ` : testing ? html`<span class="sp-testing"><${Spinner} />测试中…</span>` : null}
           <button type="button" role="switch" aria-checked=${src.on} aria-label=${`${src.on ? '关掉' : '打开'}「${src.name}」`}

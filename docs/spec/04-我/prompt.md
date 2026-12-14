@@ -1,5 +1,9 @@
 # 我 · 对话与发现
 
+> 本页保留旧版说明。当前结构化记忆使用 [目标、记忆、规则与验收](issues/记忆重设计/10-记忆目标规则与验收.md)，首次认识及模型额度见 [ADR-0018](../ADR/0018-memory-and-platform-first-meet.md)。
+>
+> 2026-12-14（[ADR-0019](../ADR/0019-me-three-blocks-on-memory.md)）：「目标」按五个方向的格子显示，因此主 Prompt `me-dialog.md` 要求每个新念头给一个最贴近的方向标签。从某个方向聊起、说的也是这件事时，用开场方向；聊到别处时按内容另选；实在归不进就不给，由用户在页面上点一个方向。模型没给标签时，后端用开场方向补上。
+
 ## 引导式对话
 
 `server/pipeline/prompts/me-dialog.md` 配合 `server/pipeline/schemas.js` 的 MeDialogOutput。首轮采用 PRD 的本地预置选项。之后输入 mode、dimId、当前维度或条件、round、上一份 draft 和近期 messages。用户可选一项或自由输入，每轮回应一个问题，始终给三个选项。

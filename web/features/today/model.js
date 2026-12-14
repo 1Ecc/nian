@@ -2,11 +2,12 @@
 import { COPY } from '../../copy.js';
 import { cardDecision, getDueTrials, toEpochMs } from '../../core/cards.js';
 
-export const RUNNING_STAGES = ['fetching', 'sifting', 'translating'];
+export const RUNNING_STAGES = ['fetching', 'sifting', 'translating', 'reading', 'ranking', 'writing'];
 
 /**
  * 卡组：叫醒卡在前、主卡居中、野卡最后。
  * 野卡在核心卡都拍完（或从信号页跳过来，wildForceOpen）后才进卡组；都拍完再加一页收尾。
+ * 当天没有主卡也没有叫醒卡时，「全部拍板」视为已成立，野卡直接露出（ADR-0002，ecc 2026-12-12 确认）。
  */
 export function getTodayDeck(server, { wildForceOpen = false } = {}) {
   const rawCards = Array.isArray(server.today?.cards) ? server.today.cards : [];
@@ -21,13 +22,14 @@ export function getTodayDeck(server, { wildForceOpen = false } = {}) {
   const wildCards = ordered.filter((c) => c.slot === 'wild');
   const coreCards = [...awakenCards, ...mainCards];
   const coreAllDecided = coreCards.length > 0 && coreCards.every((c) => Boolean(cardDecision(c)));
-  const wildUnlocked = wildCards.length > 0 && (coreAllDecided || wildForceOpen);
+  const wildOnly = coreCards.length === 0 && wildCards.length > 0;
+  const wildUnlocked = wildCards.length > 0 && (coreAllDecided || wildOnly || wildForceOpen);
 
   const slides = coreCards.map((card) => ({ type: 'card', card }));
   if (wildUnlocked) wildCards.forEach((card) => slides.push({ type: 'card', card }));
   if (coreAllDecided) slides.push({ type: 'closing' });
 
-  return { ordered, awakenCards, mainCards, wildCards, coreCards, coreAllDecided, wildUnlocked, slides };
+  return { ordered, awakenCards, mainCards, wildCards, coreCards, coreAllDecided, wildOnly, wildUnlocked, slides };
 }
 
 /** 导航「今日」角标：还没拍板的卡数（野卡在核心卡拍完后才算）。 */
@@ -35,7 +37,7 @@ export function pendingTodayCount(server) {
   if (!server.profileReady) return 0;
   const deck = getTodayDeck(server);
   const undecided = (cards) => cards.filter((c) => !cardDecision(c)).length;
-  return undecided(deck.coreCards) + (deck.coreAllDecided ? undecided(deck.wildCards) : 0);
+  return undecided(deck.coreCards) + (deck.coreAllDecided || deck.wildOnly ? undecided(deck.wildCards) : 0);
 }
 
 /** 拍板后自动翻到哪一张：先往后找没拍的，再往前找，最后去收尾页。找不到返回 -1。 */
@@ -100,10 +102,13 @@ export function describeTodayHead(server, { runningNow = false, canScan = true }
   // 平台代付一次今日写卡（ADR-0015）：没连自己的模型、且这个账号还没用过时才提供。
   const firstRound = !hasModel && fr?.eligible && !fr.used ? fr : null;
   const dailyTime = server.settings?.dailyTime || '06:30';
-  const base = { isBusyRun, runError, hasModel, canScan, firstRound, dailyTime, compact: false, lead: '', accent: null, sub: '', followLink: false };
+  const base = { isBusyRun, runError, hasModel, canScan, firstRound, firstRoundNote: hasModel ? '' : firstRoundNote(fr), dailyTime, compact: false, lead: '', accent: null, sub: '', followLink: false };
 
   if (isBusyRun && !deck.ordered.length) {
-    return { ...base, lead: '正在替你翻今天的信源…', sub: '抓完、归并后再挑最值得你拍板的几件，稍候几十秒。' };
+    if (['fetching', 'sifting', 'translating'].includes(run?.stage)) {
+      return { ...base, lead: '正在替你翻今天的信源…', sub: '抓完、归并后再挑最值得你拍板的几件，稍候几十秒。' };
+    }
+    return { ...base, lead: '正在按你的情况写今天的卡…', sub: '公共信号早上已经整理好，小念正对照「我」挑出值得你拍板的几件，稍候几十秒。' };
   }
   if (!deck.ordered.length) {
     if (runError) {
@@ -113,10 +118,19 @@ export function describeTodayHead(server, { runningNow = false, canScan = true }
         sub: '抓下来的原始条目还在，可以再试一次或先去信号页看看。',
       };
     }
-    if (firstRound) return { ...base, lead: '今天的第一轮卡，小念请客。', sub: '新账号送一次：用平台的模型写今天的卡。先把「我」写完整，卡会写得更准。' };
-    if (!hasModel) return { ...base, lead: '先连上大模型，才能替你写卡。', sub: '小念会把信源归并成最多 3 件值得拍板的事交给你。之后每天到点自动写卡。' };
+    if (firstRound) {
+      return { ...base, lead: '新账号送你一次：今天的卡，小念请客。',
+        sub: '用平台的模型按「我」写一次今天的卡，只送这一次。想每天到点都有卡，接上你自己的模型。' };
+    }
+    if (!hasModel) {
+      return { ...base, lead: '接上你自己的模型，小念每天替你写卡。',
+        sub: base.firstRoundNote || '小念会从今天的公共变化里挑出最多 3 件值得你拍板的事。之后每天到点自动写好。' };
+    }
     if (!canScan && !run) return { ...base, lead: `今天的卡会在 ${dailyTime} 写好。`, sub: '公共信号每天统一整理，到点小念再按你的情况写卡。' };
-    return { ...base, lead: `今天替你看了 ${t.scannedCount || 0} 条，没有够格打扰你的事。`, sub: '宁缺毋滥，没有真能动起来的变化就不硬凑卡。' };
+    return { ...base, ...emptyReasonLead(t.emptyReason, t.scannedCount || 0) };
+  }
+  if (deck.wildOnly) {
+    return { ...base, lead: '你盯的方向今天没有直接新进展，这张离你最近。', sub: '野卡不算今天的正式名额，看看就好；拍「不做」也会让小念更懂你。' };
   }
   if (deck.coreAllDecided) {
     const elapsed = elapsedText(server);
@@ -135,6 +149,20 @@ export function describeTodayHead(server, { runningNow = false, canScan = true }
     accent: mainCount > 0 ? mainCount : null,
     lead: mainCount > 0 ? '' : `今天没有新卡，${deck.awakenCards.length} 件旧事要再看看`,
   };
+}
+
+/** 首轮代付不可用时，给没接模型的人一句为什么（state.firstRound.reason）。 */
+export function firstRoundNote(fr) {
+  if (!fr || fr.eligible) return '';
+  const notes = {
+    used: '新账号那一次小念请客已经用过了。接上你自己的模型，之后每天到点自动写卡。',
+    profile_missing: '先在「我」里说说你最近在琢磨什么，小念请客的那一次才写得准。',
+    waiting_public: '今天的公共信号还在整理，整理好就能用新账号那一次免费写卡。',
+    degraded_public: '今天的公共信号没有整理完整，为了不浪费你唯一的一次免费写卡，明天再来，或者接上你自己的模型。',
+    daily_cap: '今天平台请客的名额用完了，明天再来，或者接上你自己的模型。',
+    already_ran_today: '今天的卡已经写过了，明天到点再来。',
+  };
+  return notes[fr.reason] || '';
 }
 
 export function cardMetaLabel(card) {
@@ -168,3 +196,15 @@ export function effectiveCard(card, session) {
 
 /** 今天有没有要看的东西（卡或到期验收）。 */
 export const hasTodayActivity = (server) => (server.today?.cards?.length || 0) > 0 || getDueTrials(server).length > 0;
+
+/** 空卡日按后端给的原因说清楚为什么没卡（ADR-0018，state.today.emptyReason）。 */
+export function emptyReasonLead(reason, scanned = 0) {
+  const map = {
+    no_shifts: { lead: '今天 AI 圈没有成形的新变化。', sub: '小念不硬凑卡。明天到点再看。' },
+    blocked_by_bottom_line: { lead: '今天有几条变化，但都碰了你的底线。', sub: '按你说过不做的事，小念替你挡掉了。底线变了，去「我」里改。' },
+    over_budget_time: { lead: '今天有几条变化，但都超出你每周能投的时间。', sub: '想多看到一些，可以在「我」里调一下每周时间。' },
+    daily_token_limit: { lead: '今天的模型用量到上限了，小念先停在这里。', sub: '已经写好的会保留。明天额度恢复，或在「设置 → 模型」里调高每日上限。' },
+    run_failed: { lead: '今天写卡出错了。', sub: '抓下来的原始条目还在，可以再试一次或先去信号页看看。' },
+  };
+  return map[reason] || { lead: `今天替你看了 ${scanned} 条，没有直接打中你的事。`, sub: '小念不硬凑卡。下面是离你最近的几条，以及一个能让明天挑得更准的问题。' };
+}

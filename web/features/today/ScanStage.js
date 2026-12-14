@@ -4,12 +4,21 @@ import { cx, html } from '../../core/html.js';
 import { refreshState } from '../shared/run.js';
 
 /*
- * 正在扫描、还没有卡时的今日页：一张安静的进度纸（三步进度 + 已看条数 + 信源清单），
- * 纸后面铺一层缓缓流动的信号标题：抓取时一条条闪过，筛选时被划掉，写卡时有几条亮成金色。
- * 进度取自后端的 run.stage（fetching / sifting / translating）；背景流只是氛围，不代表具体哪条入选。
+ * 正在写卡、还没有卡时的今日页：一张安静的进度纸（三步进度 + 一个数 + 一列清单），
+ * 纸后面铺一层缓缓流动的信号标题：第一步一条条闪过，第二步被划掉，写卡时有几条亮成金色。
+ * 进度取自后端的 run.stage。成员的私人写卡是 reading / ranking / writing：抓取和归并是早上的公共步骤，
+ * 这里只读今天整理好的变化、对照「我」挑、写成卡，清单列的是对照用的念头。
+ * 管理员或单用户模式真的在抓取时，仍是 fetching / sifting / translating，清单列信源。
+ * 背景流只是氛围，不代表具体哪条入选。
  */
 
-const STEPS = [
+const PRIVATE_STEPS = [
+  { id: 'reading', label: '读取变化', note: (n) => (n ? `公共信号早上已整理好，今天归并出 ${n} 个变化` : '公共信号早上已整理好，正在读取') },
+  { id: 'ranking', label: '对照你挑', note: () => '按「我」里在琢磨的事、手里的牌和底线，挑出跟你有关的' },
+  { id: 'writing', label: '写成卡', note: () => '把最值得拍板的写成卡，马上就好' },
+];
+
+const FETCH_STEPS = [
   { id: 'fetching', label: '抓取', note: (n) => `从 ${n} 个信源抓今天的新东西` },
   { id: 'sifting', label: '筛选', note: () => '同一件事的多条报道合成一件，再按你的方向和本周精力挑' },
   { id: 'translating', label: '写卡', note: () => '把最值得拍板的写成卡，马上就好' },
@@ -18,8 +27,10 @@ const MAX_ROWS = 8;
 const LANES = 8;
 const FLIP_MS = 160;
 
-function phaseOf(run) {
-  const i = STEPS.findIndex((s) => s.id === run?.stage);
+const isFetchRun = (run) => FETCH_STEPS.some((s) => s.id === run?.stage);
+
+function phaseOf(steps, run) {
+  const i = steps.findIndex((s) => s.id === run?.stage);
   return i < 0 ? 0 : i;
 }
 
@@ -105,17 +116,26 @@ function Stream({ titles, phase }) {
   `;
 }
 
+/** 私人写卡对照的念头：「我」里的目标，最多 4 条。 */
+function intentRows(server) {
+  return (server.profile?.goals || []).filter(Boolean).slice(0, 4);
+}
+
 export function ScanStage({ server }) {
   const run = server.run || {};
-  const phase = phaseOf(run);
+  const fetchRun = isFetchRun(run);
+  const STEPS = fetchRun ? FETCH_STEPS : PRIVATE_STEPS;
+  const phase = phaseOf(STEPS, run);
   const sources = useMemo(() => (server.sources || []).filter((s) => s.on && s.runnable !== false), [server.sources]);
   const titles = useMemo(() => streamTitles(server, sources), [server.signals, server.backlog, sources]);
-  const scanned = useTween(Number(run.scanned || server.today?.scannedCount || 0));
-  const rows = sources.slice(0, MAX_ROWS);
-  const more = sources.length - rows.length;
+  const shiftCount = Number(server.signals?.shifts || server.funnel?.today?.formed || 0);
+  const scanned = useTween(fetchRun ? Number(run.scanned || server.today?.scannedCount || 0) : shiftCount);
+  const rows = fetchRun ? sources.slice(0, MAX_ROWS) : [];
+  const more = fetchRun ? sources.length - rows.length : 0;
+  const intents = fetchRun ? [] : intentRows(server);
 
   return html`
-    <section class="scan-stage" role="status" aria-live="polite" aria-label="正在扫描今天的信源">
+    <section class="scan-stage" role="status" aria-live="polite" aria-label=${fetchRun ? '正在扫描今天的信源' : '正在按你的情况写今天的卡'}>
       ${titles.length ? html`<${Stream} titles=${titles} phase=${phase} />` : null}
       <div class="scan-sheet">
         <ol class="scan-steps" data-phase=${phase}>
@@ -129,8 +149,8 @@ export function ScanStage({ server }) {
         <div class="scan-main">
           <div class="scan-counter">
             <span class="scan-num">${scanned.toLocaleString('zh-CN')}</span>
-            <span class="scan-num-k">条信号已经过眼</span>
-            <p class="scan-note">${STEPS[phase].note(sources.length || '各')}</p>
+            <span class="scan-num-k">${fetchRun ? '条信号已经过眼' : '个今天的变化'}</span>
+            <p class="scan-note">${STEPS[phase].note(fetchRun ? sources.length || '各' : shiftCount)}</p>
           </div>
           ${rows.length ? html`
             <ul class="scan-ledger" aria-label="信源">
@@ -147,9 +167,20 @@ export function ScanStage({ server }) {
               ${more > 0 ? html`<li class="scan-src is-more">还有 ${more} 个信源</li>` : null}
             </ul>
           ` : null}
+          ${intents.length ? html`
+            <ul class="scan-ledger" aria-label="对照你在琢磨的事">
+              ${intents.map((g, i) => html`
+                <li key=${i} class=${cx('scan-src', phase > 0 ? 'is-done' : 'is-run')}>
+                  <span class="scan-src-n">${g}</span>
+                  <span class="scan-src-s">${phase > 0 ? '对照中' : '等候'}</span>
+                  <span class="scan-src-i" aria-hidden="true"></span>
+                </li>
+              `)}
+            </ul>
+          ` : null}
         </div>
         <div class="scan-foot">
-          <span>不用守着，扫完会把卡放在这里。</span>
+          <span>${fetchRun ? '不用守着，扫完会把卡放在这里。' : '不用守着，写好会把卡放在这里。'}</span>
           <span class="scan-foot-links">
             <button type="button" class="today-link-btn" onClick=${refreshState}>刷新状态</button>
             <a class="today-link-btn" href="#/signals">先去看原始信号 →</a>

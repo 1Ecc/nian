@@ -1,3 +1,4 @@
+import { NoteForm } from './NoteForm.js';
 import { useRef, useState } from 'preact/hooks';
 import { COPY } from '../../copy.js';
 import { normalizeSignals } from '../../core/cards.js';
@@ -6,7 +7,7 @@ import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import {
-  addTrialNote, copyTrialLaunch, downloadTrialLaunch, openDue, setFace, settleTrial, shareTrialLaunch,
+  copyTrialLaunch, downloadTrialLaunch, openDue, setFace, settleTrial, shareTrialLaunch,
   toggleStep, trialLaunchContent,
 } from './actions.js';
 import { useBump, useSlidingInk } from './hooks.js';
@@ -62,19 +63,9 @@ function Rules({ trial }) {
 function NoteLog({ trial }) {
   const notes = trial.notes || [];
   const first = useRef(notes.length);
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
   const [all, setAll] = useState(false);
   const fresh = Math.max(0, notes.length - first.current);
   const shown = all ? notes : notes.slice(0, Math.max(3, fresh));
-  const submit = async (e) => {
-    e.preventDefault();
-    const value = text.trim();
-    if (!value || busy) return;
-    setBusy(true);
-    if (await addTrialNote(trial.id, value)) setText('');
-    setBusy(false);
-  };
   return html`
     <section class="fl-sec" aria-label="随手记">
       <div class="fl-sec-h"><span><${Label} en="LOG">随手记</${Label}></span><span>${notes.length ? `${notes.length} 笔` : ''}</span></div>
@@ -89,10 +80,7 @@ function NoteLog({ trial }) {
         </ol>
         ${notes.length > shown.length ? html`<button type="button" class="fl-more" onClick=${() => setAll(true)}>展开更早 ${notes.length - shown.length} 笔</button>` : null}
       ` : null}
-      <form class="fl-note-form" onSubmit=${submit}>
-        <input class="fl-note-in" aria-label="随手记一句" placeholder="记一句进展或卡点，回车记下" value=${text}
-          onInput=${(e) => setText(e.currentTarget.value)} disabled=${busy} />
-      </form>
+      <${NoteForm} trialId=${trial.id} />
     </section>
   `;
 }

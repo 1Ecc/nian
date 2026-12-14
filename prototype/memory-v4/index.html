@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>记忆重设计 · 示意</title>
+<style>
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
+  --bg: #F7F7F5; --surface: #FFFFFF; --surface-2: #F1F0EC; --surface-hover: #ECEAE4;
+  --ink: #161618; --ink-2: #4A4C52; --ink-3: #6E7179; --ink-4: #A2A5AC;
+  --line: rgba(22,22,24,.085); --line-strong: rgba(22,22,24,.16);
+  --live: #16A34A; --live-soft: rgba(22,163,74,.12);
+  --warn: #B45309; --warn-soft: rgba(180,83,9,.10);
+  --danger: #B91C1C; --danger-soft: rgba(185,28,28,.08);
+  --accent: #B8862D; --accent-soft: rgba(184,134,45,.10); --accent-line: rgba(184,134,45,.45);
+  --paper: linear-gradient(180deg, #FFFEFB 0%, #FBF8F1 100%);
+  --shadow-card: 0 1px 2px rgba(0,0,0,.04), 0 6px 20px -12px rgba(0,0,0,.10);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: var(--font-sans); font-size: 14px; line-height: 1.55; color: var(--ink); background: var(--bg); }
+button { font: inherit; cursor: pointer; }
+.top { position: sticky; top: 0; z-index: 5; background: rgba(247,247,245,.92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.top-in { max-width: 860px; margin: 0 auto; padding: 12px 20px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.top h1 { font-family: var(--font-serif); font-size: 17px; margin: 0 auto 0 0; }
+.tabs { display: flex; gap: 4px; background: var(--surface-2); padding: 3px; border-radius: 999px; }
+.tabs button { border: 0; background: transparent; padding: 6px 14px; border-radius: 999px; color: var(--ink-2); }
+.tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-card); }
+main { max-width: 860px; margin: 0 auto; padding: 24px 20px 80px; }
+section[hidden] { display: none; }
+.note { font-size: 12px; color: var(--ink-3); background: var(--surface-2); border-radius: 8px; padding: 8px 12px; margin: 0 0 18px; }
+.note b { color: var(--ink-2); }
+.anno { display: inline-block; font-size: 11px; color: var(--accent); border: 1px dashed var(--accent-line); border-radius: 6px; padding: 1px 6px; margin-left: 6px; vertical-align: middle; font-weight: 400; }
+
+/* 页头：我知道 / 还不知道 */
+.head { display: grid; grid-template-columns: 1fr minmax(260px, 340px); gap: 24px; align-items: end; margin-bottom: 20px; }
+.eyebrow { font-size: 12px; color: var(--ink-3); letter-spacing: .08em; }
+.lead { font-family: var(--font-serif); font-size: 30px; margin: 2px 0 4px; }
+.sub { color: var(--ink-3); margin: 0; }
+.know { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow-card); }
+.know p { margin: 0; font-size: 13px; color: var(--ink-2); }
+.know p + p { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line-strong); }
+.know .k { font-size: 11px; color: var(--ink-3); display: block; margin-bottom: 2px; letter-spacing: .04em; }
+.know .gap { color: var(--ink); }
+.say { border: 0; background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 2px 10px; font-size: 12px; margin-left: 6px; }
+
+/* 人设卡 */
+.persona { background: var(--paper); border: 1px solid var(--accent-line); border-radius: 20px; padding: 20px 22px; margin-bottom: 26px; position: relative; }
+.persona .tag { font-size: 12px; color: var(--accent); }
+.persona h2 { font-family: var(--font-serif); font-size: 21px; margin: 4px 0 10px; }
+.persona p { margin: 0; font-family: var(--font-serif); font-size: 15.5px; line-height: 1.9; color: var(--ink-2); }
+.u { border-bottom: 1.5px solid var(--accent-line); cursor: pointer; }
+.u:hover, .u.on { background: var(--accent-soft); }
+.src { margin-top: 12px; font-size: 12.5px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; color: var(--ink-2); display: none; }
+.src.on { display: flex; gap: 10px; align-items: center; }
+.src .grow { flex: 1; }
+.meta { margin-top: 10px; font-size: 12px; color: var(--ink-3); }
+.mini { border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); border-radius: 999px; padding: 2px 10px; font-size: 12px; }
+.mini.bad { color: var(--danger); border-color: rgba(185,28,28,.25); }
+
+h3.sec { font-size: 15px; margin: 0 0 4px; display: flex; align-items: baseline; gap: 8px; }
+h3.sec small { font-weight: 400; color: var(--ink-3); font-size: 12px; }
+.sec-sub { color: var(--ink-3); font-size: 12.5px; margin: 0 0 12px; }
+
+/* 念头 */
+.intents { display: grid; gap: 12px; margin-bottom: 28px; }
+.intent { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; box-shadow: var(--shadow-card); }
+.intent-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.intent-t { font-weight: 600; font-size: 15px; margin-right: auto; }
+.stage { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--live-soft); color: var(--live); }
+.stage.wait { background: var(--warn-soft); color: var(--warn); }
+.dimtag { font-size: 11.5px; color: var(--ink-3); border: 1px solid var(--line-strong); border-radius: 999px; padding: 1px 8px; }
+.rows { display: grid; grid-template-columns: 64px 1fr; gap: 6px 10px; margin-top: 10px; font-size: 13px; }
+.rows dt { color: var(--ink-3); }
+.rows dd { margin: 0; color: var(--ink-2); }
+.unknown { color: var(--ink-4); font-style: italic; }
+.lenses { display: flex; flex-wrap: wrap; gap: 6px; }
+.lens { font-size: 12px; background: var(--surface-2); border-radius: 999px; padding: 2px 6px 2px 10px; display: inline-flex; align-items: center; gap: 4px; }
+.lens button { border: 0; background: transparent; color: var(--ink-4); padding: 0 4px; }
+.lens button:hover { color: var(--danger); }
+.lens.gone { text-decoration: line-through; opacity: .45; }
+
+/* 事实 */
+.facts { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; margin-bottom: 28px; overflow: hidden; }
+.fact { display: grid; grid-template-columns: 76px 1fr auto auto; gap: 10px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 13.5px; }
+.fact:first-child { border-top: 0; }
+.fact .kind { color: var(--ink-3); font-size: 12px; }
+.fact .from { color: var(--ink-4); font-size: 11.5px; }
+.str { font-size: 11px; border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
+.str.hard { background: var(--danger-soft); color: var(--danger); }
+.str.soft { background: var(--accent-soft); color: var(--accent); }
+.str.desc { background: var(--surface-2); color: var(--ink-3); }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--ink-3); margin: -4px 0 10px; flex-wrap: wrap; }
+
+/* 方向 */
+.dirs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.dir { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px; font-size: 13px; text-align: left; color: var(--ink); }
+.dir b { display: block; font-size: 14px; margin-bottom: 4px; }
+.dir span { color: var(--ink-3); font-size: 12px; }
+.dir.lit { border-color: var(--accent-line); background: var(--paper); }
+.dir small { display: block; margin-top: 8px; color: var(--accent); font-size: 11.5px; }
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; font-size: 12.5px; }
+.compare div { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; color: var(--ink-2); }
+
+/* 首次认识 */
+.steps { display: flex; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
+.steps button { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; color: var(--ink-2); }
+.steps button[aria-current="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.pay { font-size: 12px; color: var(--live); background: var(--live-soft); border-radius: 999px; padding: 3px 10px; display: inline-block; margin-bottom: 14px; }
+.chat { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; display: grid; gap: 12px; max-width: 620px; }
+.msg { max-width: 86%; padding: 10px 14px; border-radius: 14px; font-size: 14px; }
+.msg.n { background: var(--surface-2); border-top-left-radius: 4px; }
+.msg.u { background: var(--ink); color: var(--bg); justify-self: end; border-top-right-radius: 4px; }
+.msg .why { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 6px; }
+.inputrow { display: flex; gap: 8px; }
+.inputrow div { flex: 1; border: 1px solid var(--line-strong); border-radius: 12px; padding: 9px 12px; color: var(--ink-4); }
+.btn { border: 0; background: var(--ink); color: var(--bg); border-radius: 12px; padding: 9px 16px; }
+.btn.ghost { background: var(--surface-2); color: var(--ink-2); }
+.draft { display: grid; gap: 8px; max-width: 620px; }
+.draft-row { display: flex; gap: 10px; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; font-size: 13.5px; }
+.draft-row .kind { color: var(--ink-3); font-size: 12px; width: 56px; flex: none; }
+.draft-row .grow { flex: 1; }
+.draft-row.off { opacity: .4; text-decoration: line-through; }
+.swipe { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.sig { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; display: grid; gap: 8px; }
+.sig .src2 { font-size: 11.5px; color: var(--ink-3); }
+.sig .acts { display: flex; gap: 6px; }
+.sig .acts button { flex: 1; border: 1px solid var(--line-strong); background: var(--surface); border-radius: 10px; padding: 5px; font-size: 12.5px; }
+.sig .acts button.on-y { background: var(--live-soft); color: var(--live); border-color: transparent; }
+.sig .acts button.on-n { background: var(--surface-2); color: var(--ink-3); border-color: transparent; }
+
+/* 今日 */
+.card { background: var(--paper); border: 1px solid var(--accent-line); border-radius: 18px; padding: 16px 18px; margin-bottom: 14px; max-width: 640px; }
+.card .ey { font-size: 12px; color: var(--accent); }
+.card h4 { font-family: var(--font-serif); font-size: 18px; margin: 4px 0 8px; }
+.card .why { font-size: 13px; color: var(--ink-2); background: var(--surface); border-radius: 10px; padding: 8px 10px; }
+.card .why b { color: var(--ink); }
+.rel { font-size: 11.5px; background: var(--accent-soft); color: var(--accent); border-radius: 6px; padding: 1px 6px; margin-right: 4px; }
+.todayhead { font-family: var(--font-serif); font-size: 22px; margin: 0 0 4px; }
+.near { max-width: 640px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 4px 0; margin-bottom: 14px; }
+.near div { padding: 9px 14px; border-top: 1px solid var(--line); font-size: 13px; display: flex; gap: 10px; }
+.near div:first-child { border-top: 0; }
+.near .t { flex: 1; }
+.near .r { color: var(--ink-3); font-size: 12px; }
+.ask { max-width: 640px; background: var(--surface); border: 1px dashed var(--accent-line); border-radius: 14px; padding: 12px 14px; font-size: 13.5px; }
+.wrap { max-width: 640px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; }
+.wrap h4 { margin: 0 0 10px; font-family: var(--font-serif); font-size: 18px; }
+.learn { display: flex; gap: 10px; align-items: center; font-size: 13.5px; padding: 9px 12px; background: var(--surface-2); border-radius: 10px; margin-top: 8px; }
+.learn .grow { flex: 1; }
+.learn.undone { opacity: .5; }
+.learn.undone .grow { text-decoration: line-through; }
+.tier { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 18px; max-width: 640px; }
+.tier > div { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; font-size: 13px; color: var(--ink-2); }
+.tier h5 { margin: 0 0 6px; font-size: 13.5px; color: var(--ink); }
+.disc { background: var(--paper); border: 1px solid var(--accent-line); border-radius: 12px; padding: 10px 12px; margin-top: 8px; font-size: 13px; }
+.disc .acts { display: flex; gap: 6px; margin-top: 8px; }
+.sep { height: 1px; background: var(--line); margin: 30px 0; }
+@media (max-width: 720px) {
+  .head { grid-template-columns: 1fr; }
+  .dirs { grid-template-columns: repeat(2, 1fr); }
+  .fact { grid-template-columns: 60px 1fr auto; }
+  .fact .from { display: none; }
+  .compare, .tier { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<div class="top"><div class="top-in">
+  <h1>记忆重设计 · 示意</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="me" aria-selected="true">「我」页</button>
+    <button role="tab" data-tab="onb" aria-selected="false">首次认识</button>
+    <button role="tab" data-tab="today" aria-selected="false">今日 · 空卡日与收尾</button>
+  </div>
+</div></div>
+
+<main>
+<!-- ============ 「我」页 ============ -->
+<section id="me">
+  <p class="note">示意用 ecc 的测试账号（想做医疗产品）。虚线小框是给 ecc 看的批注，正式页面里没有。<b>全部内容只是一份记忆的不同显示方式。</b></p>
+
+  <header class="head">
+    <div>
+      <div class="eyebrow">我</div>
+      <div class="lead">关于你</div>
+      <p class="sub">小念记下的你。每一句都能改、能删。</p>
+    </div>
+    <div class="know" aria-label="小念对你的了解">
+      <p><span class="k">我知道<span class="anno">替代「懂你 37%」</span></span>你想做个医疗产品，会用 Claude Code，每周有 8 小时。</p>
+      <p class="gap"><span class="k">还不知道</span><span id="gapText">你最方便接触哪类使用者：医生、护士，还是小诊所老板？</span><button class="say" id="gapBtn">说一句</button></p>
+    </div>
+  </header>
+
+  <div class="persona">
+    <div class="tag">小念眼里的你 · 12 月 12 日更新<span class="anno">记忆变了且隔 48 小时，自动重写</span></div>
+    <h2>一个想把产品手感带进医疗的人</h2>
+    <p>
+      你在做<span class="u" data-src="念头 · 想做个医疗产品 · 首次认识时亲口说">一个医疗方向的小产品</span>，还在找切口；
+      手里的牌是<span class="u" data-src="事实 · 会用 Claude Code 写小工具 · 首次认识时亲口说">自己能用 Claude Code 把想法做出来</span>，
+      还<span class="u" data-src="事实 · 认识两位护士朋友 · 12 月 12 日小念对话">认识两位护士</span>，可以先去问问她们的麻烦。
+      你更想做<span class="u" data-src="事实 · 偏好纯软件、不露脸（软） · 从 3 次拍板看出来，已生效">纯软件、不用露脸的东西</span>，
+      也清楚<span class="u" data-src="事实 · 不碰需要医疗器械资质的东西（硬） · 首次认识时亲口说">不碰要器械资质的路子</span>。
+    </p>
+    <div class="src" id="src"><span class="grow" id="srcText"></span><button class="mini">改</button><button class="mini bad" id="srcBad">不对</button></div>
+    <div class="meta">点画线的句子，看它来自哪条记忆。</div>
+  </div>
+
+  <h3 class="sec">在琢磨的事 <small>念头 · 小念按它们挑卡</small></h3>
+  <p class="sec-sub">镜头是小念把念头拆成的「能借力的方向」，用来接住字面上不相关、其实有用的变化。点 × 删掉不准的。</p>
+  <div class="intents">
+    <div class="intent">
+      <div class="intent-top">
+        <span class="intent-t">想做个医疗产品</span>
+        <span class="stage">找切口</span>
+        <span class="dimtag">作品与副业</span><span class="dimtag">本职破局</span>
+      </div>
+      <dl class="rows">
+        <dt>给谁</dt><dd class="unknown">还不知道</dd>
+        <dt>卡在</dt><dd>不知道从哪个场景切入；医疗合规不熟</dd>
+        <dt>镜头</dt><dd class="lenses">
+          <span class="lens">语音转写成病历<button aria-label="删掉">×</button></span>
+          <span class="lens">医疗合规小工具<button aria-label="删掉">×</button></span>
+          <span class="lens">小诊所获客<button aria-label="删掉">×</button></span>
+          <span class="lens">一人做垂直 SaaS 的先例<button aria-label="删掉">×</button></span>
+          <span class="lens">低幻觉专业问答<button aria-label="删掉">×</button></span>
+        </dd>
+        <dt>在等</dt><dd>能在本地跑的医疗级语音模型 <span class="anno">打穿时出叫醒卡</span></dd>
+      </dl>
+    </div>
+    <div class="intent">
+      <div class="intent-top">
+        <span class="intent-t">让 AI 自动写周报和会议纪要</span>
+        <span class="stage wait">在等</span>
+        <span class="dimtag">效率与工具</span>
+      </div>
+      <dl class="rows">
+        <dt>卡在</dt><dd>公司不让把会议录音传到外部服务</dd>
+        <dt>镜头</dt><dd class="lenses"><span class="lens">本地语音模型<button aria-label="删掉">×</button></span><span class="lens">私有部署的纪要工具<button aria-label="删掉">×</button></span></dd>
+      </dl>
+    </div>
+  </div>
+
+  <h3 class="sec">关于你 <small>事实 · 每条一句，单独改</small></h3>
+  <div class="legend"><span><span class="str hard">硬</span> 直接排除</span><span><span class="str soft">软</span> 只降分</span><span><span class="str desc">描述</span> 用来写「为什么是你」</span></div>
+  <div class="facts">
+    <div class="fact"><span class="kind">背景</span><span>产品经理，做过 To B</span><span class="str desc">描述</span><span class="from">亲口说</span></div>
+    <div class="fact"><span class="kind">手里的牌</span><span>会用 Claude Code 写小工具</span><span class="str desc">描述</span><span class="from">亲口说</span></div>
+    <div class="fact"><span class="kind">资源</span><span>认识两位护士朋友</span><span class="str desc">描述</span><span class="from">小念对话</span></div>
+    <div class="fact"><span class="kind">投入</span><span>每周约 8 小时，预算 500 元 / 月</span><span class="str hard">硬</span><span class="from">点选</span></div>
+    <div class="fact"><span class="kind">偏好</span><span>更喜欢纯软件、不露脸的项目</span><span class="str soft">软</span><span class="from">拍板看出来</span></div>
+    <div class="fact"><span class="kind">底线</span><span>不碰需要医疗器械资质的东西</span><span class="str hard">硬</span><span class="from">亲口说</span></div>
+    <div class="fact"><span class="kind">阶段限制</span><span>年底前工作忙，只有周末 · 到 1 月 15 日</span><span class="str hard">硬</span><span class="from">亲口说</span></div>
+  </div>
+
+  <h3 class="sec">换个角度聊聊 <small>方向只做标签和开场白，不再存数据</small></h3>
+  <p class="sec-sub">点任何一格，打开的都是同一个小念，只是开场白不同。</p>
+  <div class="dirs">
+    <button class="dir lit"><b>作品与副业</b><span>想自己做出点东西</span><small>1 个念头</small></button>
+    <button class="dir lit"><b>本职破局</b><span>用 AI 让工作上台阶</span><small>1 个念头</small></button>
+    <button class="dir lit"><b>效率与工具</b><span>省出时间和精力</span><small>1 个念头</small></button>
+    <button class="dir"><b>学新本事</b><span>想补上的能力</span></button>
+    <button class="dir"><b>远一点的念头</b><span>现在做不到，先挂着</span></button>
+  </div>
+  <div class="compare">
+    <div><b>旧 7 个（借自 Muse）</b><br>职业 · 兴趣 · 效率 · 金融 · 健康 · 成长 · 其他<br>「金融」「健康」在小念的信源里几乎没有对应变化。</div>
+    <div><b>新 5 个（并入关系）</b><br>兴趣 + 金融 → 作品与副业 · 职业 → 本职破局 · 效率 + 健康 → 效率与工具 · 成长 → 学新本事 · 其他 → 远一点的念头</div>
+  </div>
+</section>
+
+<!-- ============ 首次认识 ============ -->
+<section id="onb" hidden>
+  <p class="note">新账号只走一次。<b>这一段由平台付费</b>（ecc 已决定），之后的对话、归纳、刷新都用用户自己的模型。没有平台额度也没有模型时，退回点选，不调用模型。</p>
+  <div class="steps" id="steps">
+    <button data-s="0" aria-current="true">① 一句话</button>
+    <button data-s="1">② 至多追问两句</button>
+    <button data-s="2">③ 记忆草稿</button>
+    <button data-s="3">④ 用今天的变化校准</button>
+    <button data-s="4">⑤ 第一张人设卡</button>
+  </div>
+  <span class="pay">本次由小念代付 · 约 3 分钟</span>
+
+  <div class="step" data-s="0">
+    <div class="chat">
+      <div class="msg n">你好，我是小念。每天我会从 AI 圈的变化里挑几张跟你有关的卡。<br>先说一句：<b>最近在琢磨什么？</b>想到什么说什么就行。</div>
+      <div class="msg u">我是产品经理，最近想做个医疗产品，会用 Claude Code</div>
+      <div class="inputrow"><div>说点什么…</div><button class="btn">发送</button></div>
+    </div>
+  </div>
+
+  <div class="step" data-s="1" hidden>
+    <div class="chat">
+      <div class="msg u">我是产品经理，最近想做个医疗产品，会用 Claude Code</div>
+      <div class="msg n">记下了。问一句：<b>你想帮谁？</b>医生、护士、小诊所老板，还是病人自己？
+        <span class="why">只问会改变明天推荐的问题：答案不同，挑的变化完全不同。</span></div>
+      <div class="msg u">不太确定，我认识两个护士朋友，可能先问问她们</div>
+      <div class="msg n">好，那先记「还不知道，可以先问护士」。最后一句：<b>有没有你不想碰的？</b>比如要资质、要露脸、要融资。</div>
+      <div class="msg u">不碰要器械资质的，也不想露脸</div>
+      <div class="msg n">够了，我整理一下给你看。</div>
+    </div>
+  </div>
+
+  <div class="step" data-s="2" hidden>
+    <p class="sec-sub">小念从对话里拆出的记忆。逐条留、改、删，点「就这样」才写进去。</p>
+    <div class="draft" id="draft">
+      <div class="draft-row"><span class="kind">念头</span><span class="grow">想做个医疗产品 · 找切口</span><button class="mini">改</button><button class="mini bad">删</button></div>
+      <div class="draft-row"><span class="kind">镜头</span><span class="grow">语音转写成病历 · 医疗合规小工具 · 小诊所获客 · 一人做垂直 SaaS 的先例</span><button class="mini">改</button><button class="mini bad">删</button></div>
+      <div class="draft-row"><span class="kind">背景</span><span class="grow">产品经理</span><button class="mini">改</button><button class="mini bad">删</button></div>
+      <div class="draft-row"><span class="kind">手里的牌</span><span class="grow">会用 Claude Code</span><button class="mini">改</button><button class="mini bad">删</button></div>
+      <div class="draft-row"><span class="kind">资源</span><span class="grow">认识两位护士朋友</span><button class="mini">改</button><button class="mini bad">删</button></div>
+      <div class="draft-row"><span class="kind">底线</span><span class="grow">不碰需要医疗器械资质的东西 <span class="str hard">硬</span></span><button class="mini">改</button><button class="mini bad">删</button></div>
+      <div class="draft-row"><span class="kind">偏好</span><span class="grow">不露脸 <span class="str soft">软</span></span><button class="mini">改</button><button class="mini bad">删</button></div>
+      <div class="draft-row"><span class="kind">投入</span><span class="grow">每周 <b>8</b> 小时 · 预算 <b>500</b> 元 / 月（点选）</span><button class="mini">改</button></div>
+    </div>
+    <p style="margin-top:14px"><button class="btn">就这样</button> <span class="sec-sub">「给谁」暂时空着，会显示在「还不知道」里。</span></p>
+  </div>
+
+  <div class="step" data-s="3" hidden>
+    <p class="sec-sub">5 条今天真实的变化，凭直觉点。<b>不花 token</b>：结果直接调镜头的权重。</p>
+    <div class="swipe" id="swipe">
+      <div class="sig"><span class="src2">GitHub · 开源</span><b>一个开源语音转写模型，支持中文医疗术语</b><div class="acts"><button>想看</button><button>不想看</button></div></div>
+      <div class="sig"><span class="src2">Product Hunt</span><b>一人做的诊所预约小工具，月收入过万</b><div class="acts"><button>想看</button><button>不想看</button></div></div>
+      <div class="sig"><span class="src2">Hacker News</span><b>新一代 AI 硬件可穿戴设备发布</b><div class="acts"><button>想看</button><button>不想看</button></div></div>
+      <div class="sig"><span class="src2">AIHOT</span><b>Claude Code 支持一键部署小应用</b><div class="acts"><button>想看</button><button>不想看</button></div></div>
+      <div class="sig"><span class="src2">AIHOT</span><b>某视频平台推出 AI 数字人带货</b><div class="acts"><button>想看</button><button>不想看</button></div></div>
+    </div>
+  </div>
+
+  <div class="step" data-s="4" hidden>
+    <div class="persona" style="max-width:640px">
+      <div class="tag">小念眼里的你 · 第一张</div>
+      <h2>一个想把产品手感带进医疗的人</h2>
+      <p>你想做一个医疗方向的小产品，还在找切口。你自己能用 Claude Code 把想法做出来，还认识两位护士，可以先去问问她们的麻烦。你不碰要资质的路子，也不想露脸。</p>
+      <div class="meta">明天起，小念按这份记忆挑卡。之后的对话和刷新用你自己的模型；<a href="#" style="color:var(--accent)">去接模型</a></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 今日 ============ -->
+<section id="today" hidden>
+  <p class="note">上半是<b>空卡日的阶梯</b>（ecc 已同意 0 主卡时直接露野卡），下半是<b>推断怎么生效</b>。</p>
+
+  <h3 class="sec">空卡日 · 第 1 级：有野卡就直接露出</h3>
+  <p class="todayhead">你盯的方向今天没有直接新进展，这张离你最近。</p>
+  <div class="card">
+    <div class="ey">野卡</div>
+    <h4>开源语音转写模型能在笔记本上跑了</h4>
+    <div class="why"><span class="rel">命中镜头</span><b>为什么是你：</b>你的念头「做个医疗产品」有一个镜头是「语音转写成病历」这个切口；你会用 Claude Code，周末就能拼一个给护士朋友试的录音转病历小工具。</div>
+  </div>
+
+  <h3 class="sec" style="margin-top:26px">第 2 级：连野卡都没有，列出最接近的几条 <small>挑卡时已经算过，零额外 token</small></h3>
+  <div class="near">
+    <div><span class="t">某大厂发布医疗大模型</span><span class="r">要机构资质，碰了你的底线</span></div>
+    <div><span class="t">AI 数字人带货工具</span><span class="r">要露脸，和你的偏好相反</span></div>
+    <div><span class="t">新的代码审查 Agent</span><span class="r">和你的念头关系太远</span></div>
+  </div>
+
+  <h3 class="sec">第 3 级：附一个问题</h3>
+  <div class="ask">今天没挑到，可能是我还不知道<b>你最想帮谁</b>。说一句？ <button class="say">医生</button><button class="say">护士</button><button class="say">诊所老板</button><button class="say">病人</button><button class="say">自己说</button>
+    <div class="sec-sub" style="margin:8px 0 0">答案直接写进记忆，明天就用上，「还不知道」也会换下一个。</div>
+  </div>
+
+  <div class="sep"></div>
+
+  <h3 class="sec">今日收尾 · 推断怎么生效</h3>
+  <div class="wrap">
+    <h4>今天拍完了</h4>
+    <div class="sec-sub" style="margin:0">做 1 · 放一放 1 · 不做 1</div>
+    <div class="learn" id="learn"><span>✎</span><span class="grow">小念刚记下：你偏好<b>不用露脸</b>的项目（从你最近 3 次拍板看出来）</span><button class="mini bad" id="undo">不对</button></div>
+    <div class="sec-sub" id="learnTip" style="margin:6px 0 0">已经生效，明天起参与挑卡；7 天没点「不对」就算确认。</div>
+  </div>
+
+  <div class="tier">
+    <div>
+      <h5>轻：口味、镜头权重 → 先生效</h5>
+      例：「不露脸」「少推硬件」、某个镜头被拍了两次「方向不对」。<br>错了代价是一两天卡不准，收尾页一点就撤回，撤回后不再推同样的结论。
+    </div>
+    <div>
+      <h5>重：念头、硬底线、投入时间 → 先确认</h5>
+      进现有的「这周的新认识」，点「记下」才生效：
+      <div class="disc">从你的拍板里看出来：你可能不再琢磨「自动写周报」了（连续 4 次跳过相关卡）。
+        <div class="acts"><button class="mini">收起这个念头</button><button class="mini">还在想</button></div></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+$$('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  $$('.tabs button').forEach((x) => x.setAttribute('aria-selected', x === b));
+  $$('main > section').forEach((s) => (s.hidden = s.id !== b.dataset.tab));
+  scrollTo(0, 0);
+}));
+// 人设卡出处
+$$('.u').forEach((u) => u.addEventListener('click', () => {
+  const on = !u.classList.contains('on');
+  $$('.u').forEach((x) => x.classList.remove('on'));
+  $('#src').classList.toggle('on', on);
+  if (on) { u.classList.add('on'); $('#srcText').textContent = '出处：' + u.dataset.src; }
+}));
+$('#srcBad').addEventListener('click', () => { $('#srcText').textContent = '已记一条修订：这句不对。下次重写时不会再这么说。'; });
+// 还不知道 → 换下一个缺口
+const gaps = ['你最方便接触哪类使用者：医生、护士，还是小诊所老板？', '做出来以后，你打算怎么让第一批人用上？', '最近挺清楚的。有新念头随时说。'];
+let gi = 0;
+$('#gapBtn').addEventListener('click', () => { gi = Math.min(gi + 1, gaps.length - 1); $('#gapText').textContent = gaps[gi]; if (gi === gaps.length - 1) $('#gapBtn').hidden = true; });
+// 镜头删除
+$$('.lens button').forEach((b) => b.addEventListener('click', () => b.parentElement.classList.toggle('gone')));
+// 首次认识步骤
+$$('#steps button').forEach((b) => b.addEventListener('click', () => {
+  $$('#steps button').forEach((x) => x.setAttribute('aria-current', x === b));
+  $$('#onb .step').forEach((s) => (s.hidden = s.dataset.s !== b.dataset.s));
+}));
+$$('#draft .mini.bad').forEach((b) => b.addEventListener('click', () => b.closest('.draft-row').classList.toggle('off')));
+$$('#swipe .sig').forEach((c) => { const [y, n] = $$('button', c); y.onclick = () => { y.classList.add('on-y'); n.classList.remove('on-n'); }; n.onclick = () => { n.classList.add('on-n'); y.classList.remove('on-y'); }; });
+// 收尾撤回
+$('#undo').addEventListener('click', () => { $('#learn').classList.add('undone'); $('#undo').hidden = true; $('#learnTip').textContent = '已撤回，小念不会再这么推断。'; });
+</script>
+</body>
+</html>

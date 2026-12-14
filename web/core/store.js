@@ -130,15 +130,19 @@ export function createInitialState() {
       emergingDialogId: null,
       cardPreviewId: null,
     },
-    /** 我。drawer 是右侧抽屉（某个方向的详情 / 对话，或更新牌面的对话）；meChat 是抽屉里的对话会话。 */
+    /**
+     * 我（ADR-0019）。drawer 是右侧面板：{ mode: 'dir', dirId, focusId, field, adding }（某个方向里的事）、{ mode: 'history' }、{ mode: 'import' }。
+     * 和小念的对话在 memory.chat，同一个位置打开。
+     */
     me: {
       justLitDimId: null,
       drawer: null,
-      meChat: null,
-      busyMeChat: false,
       busySummarize: false,
-      /** 人设卡上点「去改」时，牌面上要闪一下的那块：invest / have / wont / limits */
+      /** 人设卡上点「去改」时，牌面上要闪一下的那块：invest / have / wont / limits；handEdit 是要直接改字的那一条 { key, id }（id 为 'new' 是加一条）。 */
       handFocus: null,
+      handEdit: null,
+      /** 「小念记下的你」里要直接改字的那一条（'new' 是加一条）。 */
+      aboutEdit: null,
       /** 「这周的新认识」：auto（新用户展开、其余默认收起）/ open / collapsed / hidden（hidden 记在本机）；handled 是这次打开后处理过的卡 id。 */
       deckMode: readDeckMode(),
       deckHandled: [],
@@ -149,6 +153,20 @@ export function createInitialState() {
       refOpen: null,
       fresh: null,
       busyPortrait: false,
+    },
+    /**
+     * 记忆（ADR-0018）。chat 是和小念的对话会话（后端 session 原样存）；ctx 是这次从哪进来；first 是首次认识走到第几步。
+     * 「我」页上的就地改各自在组件里，面板状态在 me.drawer。
+     */
+    memory: {
+      chatOpen: false,
+      chat: null,
+      ctx: null,
+      busy: false,
+      /** 从今日卡「为什么」点过来改记忆时为 'today'，「我」页顶上给一条回去的路。 */
+      returnTo: null,
+      /** first.manual：首次认识里改成自己写一句；budget 为 undefined 表示还没选（null 是「还没想好」）。 */
+      first: { step: 'chat', calib: null, answers: {}, hours: null, budget: undefined, dailyTime: null, submitting: false, manual: false },
     },
     /** 设置弹窗。 */
     settings: {

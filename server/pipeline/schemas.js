@@ -1,10 +1,11 @@
+import { directionIds, legacyDirectionIds } from '../memory-directions.js';
 // 模型输出的结构。既用来约束模型（结构化输出），也用来在入库前校验。
 // 结构化输出不支持数值范围等约束，所以数量上限（例如最多 3 张卡）在代码里另行截断。
 import { z } from 'zod';
 import { LlmError } from '../llm/index.js';
 
 export const ShiftKind = z.enum(['作品', '能力', '工具', '渠道', '规则']);
-export const DimensionId = z.enum(['career', 'interest', 'efficiency', 'finance', 'health', 'growth', 'other']);
+export const DimensionId = z.enum([...new Set([...legacyDirectionIds, ...directionIds])]);
 const Recipe = z.object({
   tools: z.array(z.object({ name: z.string(), role: z.string() })),
   effort: z.string(), cost: z.string(),
@@ -81,7 +82,15 @@ export const SiftOutput = z.object({
   ignored: z.array(IgnoredGroup),
 });
 
+export const Relation = z.enum(['direct','unblock','leverage','lens','awaken','cross']);
+const cardRefs = {
+  intentId: z.string().optional(), factIds: z.array(z.string()).optional(),
+  relation: Relation.optional(), lens: z.string().optional(),
+};
 export const CardDraft = z.object({
+  ...cardRefs,
+  verification: z.object({ hours: z.number().nullable(), yuan: z.number().nullable(), prerequisites: z.array(z.string()) }).optional(),
+  waitEvidence: z.array(z.object({ signal: z.number().int(), quote: z.string() })).optional(),
   shiftKey: z.string(),
   slot: z.enum(['main', 'awaken', 'wild']),
   waitId: z.string(),
@@ -111,20 +120,22 @@ export const CardDraft = z.object({
   signals: z.array(z.number().int()),
 });
 
+const wontHit = z.object({ shiftKey: z.string(), wont: z.string().optional(), factId: z.string().optional(), intentId: z.string().optional() });
 export const TranslateOutput = z.object({
   cards: z.array(CardDraft),
-  skipped: z.array(z.object({ shiftKey: z.string(), reason: z.string() })),
-  waitChecks: z.array(z.object({ waitId: z.string(), hit: z.boolean(), note: z.string() })),
+  skipped: z.array(z.object({ shiftKey: z.string(), reason: z.string(), reasonCode: z.enum(['over_budget_time', 'no_match']).optional() })),
+  waitChecks: z.array(z.object({ waitId: z.string(), hit: z.boolean(), note: z.string(), shiftKey: z.string().optional() })),
   emptyNote: z.string(),
+  wontHits: z.array(wontHit).optional(),
 });
 
-export const RankedTranslateOutput = TranslateOutput.pick({ cards: true, emptyNote: true });
+export const RankedTranslateOutput = TranslateOutput.pick({ cards: true, emptyNote: true, wontHits: true });
 
 export const RankOutput = TranslateOutput.omit({ cards: true }).extend({
   picks: z.array(z.object({
-    shiftKey: z.string(), slot: CardDraft.shape.slot, waitId: z.string(), why: z.string(),
+    shiftKey: z.string(), slot: CardDraft.shape.slot, waitId: z.string(), why: z.string(), ...cardRefs,
   })),
-  wontHits: z.array(z.object({ shiftKey: z.string(), wont: z.string() })),
+  wontHits: z.array(wontHit),
 });
 
 export function parseRankLenient(raw) {
@@ -132,6 +143,12 @@ export function parseRankLenient(raw) {
     throw new LlmError('模型没给出可用的写卡候选，请稍后再试', { code: 'invalid' });
   }
   const entries = (key) => (Array.isArray(raw[key]) ? raw[key] : []).flatMap(entry => {
+    if (key === 'picks' && isObject(entry)) {
+      // 只清理辅助引用。不能把填坏的念头 ID 改成缺省值。
+      entry = { ...entry, lens: string(entry.lens),
+        factIds: Array.isArray(entry.factIds) ? entry.factIds.filter(id => typeof id === 'string') : [],
+        relation: Relation.safeParse(entry.relation).data };
+    }
     const parsed = RankOutput.shape[key].element.safeParse(entry);
     return parsed.success ? [parsed.data] : [];
   });
@@ -159,8 +176,8 @@ export const RefineOutput = z.object({
 
 export const ProfileDraft = z.object({
   goals: z.array(z.string()),
-  hours: z.number(),
-  budget: z.number(),
+  hours: z.number().nullable().optional(),
+  budget: z.number().nullable().optional(),
   have: z.array(z.string()),
   wont: z.array(z.string()),
   questions: z.array(z.string()),
@@ -183,7 +200,17 @@ export const MeDialogOutput = z.object({
   draft: z.union([DimensionDraft, ConditionsDraft]).optional(),
 });
 
-export const PortraitRef = z.enum([...DimensionId.options, 'have', 'wont', 'limits', 'invest']);
+export const MeDialogOutputV2 = z.strictObject({
+  reply: z.string(),
+  ask: z.string(),
+  options: z.array(z.string()),
+  draft: z.array(z.strictObject({
+    id: z.string(), field: z.string(), value: z.string(), source: z.string(), quote: z.string(), scope: z.string().optional(),
+  })),
+  lenses: z.array(z.strictObject({ id: z.string(), items: z.array(z.string()) })),
+});
+
+export const PortraitRef = z.string().trim().min(1).max(40);
 export const PortraitOutput = z.object({
   headline: z.string().trim().min(4).max(60), tags: z.array(z.string().trim().min(1).max(12)).max(4),
   lines: z.array(z.object({ text: fact, ref: PortraitRef })).min(1).max(8),
@@ -191,6 +218,20 @@ export const PortraitOutput = z.object({
 
 const citation = { text: fact, evidenceIds: z.array(z.string()).min(1).max(5) };
 export const LearnOutput = z.object({
+  discoveries: z.array(z.discriminatedUnion('tier', [
+    z.strictObject({ ...citation, tier: z.literal('light'), preference: fact.optional(),
+      lens: z.strictObject({ intentId: z.string(), text: fact, factor: z.union([z.literal(0.8), z.literal(1.2)]) }).optional() }),
+    z.strictObject({ ...citation, tier: z.literal('heavy'), change: z.discriminatedUnion('op', [
+      z.strictObject({ op: z.literal('add_intent'), text: fact, direction: z.enum(['works', 'career', 'tools', 'learn', 'far']).optional() }),
+      z.strictObject({ op: z.literal('retire_intent'), id: z.string() }),
+      z.strictObject({ op: z.literal('update_blocker'), id: z.string(), text: fact }),
+      z.strictObject({ op: z.literal('bottom_line'), text: fact }),
+      z.strictObject({ op: z.literal('investment'), key: z.enum(['hoursPerWeek', 'budgetPerMonth']), value: z.number() }),
+    ]) }),
+  ])).max(3),
+});
+
+export const LegacyLearnOutput = z.object({
   discoveries: z.array(z.discriminatedUnion('targetType', [
     z.object({ ...citation, targetType: z.literal('dimension'), dimId: DimensionId,
       appendAbout: fact.optional(), addGoal: fact.optional(), timelineTitle: fact.optional() }),

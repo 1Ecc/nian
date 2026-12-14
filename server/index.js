@@ -133,7 +133,7 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
       }
       return send(200, out);
     } catch (err) {
-      if (err instanceof UserError) return send(err.status, { error: err.message });
+      if (err instanceof UserError) return send(err.status, { error: err.message, ...(err.reason && { reason: err.reason }) });
       log(`接口出错 ${req.method} ${url.pathname}：${err.stack || err.message}`);
       return send(500, { error: '服务出错了，稍后再试' });
     }

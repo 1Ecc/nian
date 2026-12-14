@@ -14,6 +14,7 @@ const day = '2026-11-12';
 const yesterday = '2026-11-11';
 const change = { title: '能力变化', shift: '现在可以做到了', who: '个人', kind: '能力', items: [1] };
 const noCards = { cards: [], skipped: [], waitChecks: [], emptyNote: '' };
+const portrait = { headline: '一个习惯动手的人。', tags: [], lines: [{ text: '你在尝试做样机或内容', ref: 'other' }] };
 
 test('公共归并只见内建信源，私人投递、未知信源和混合旧预告留在私人归并', async t => {
   const { db: fixtureDb, config } = setup();
@@ -53,13 +54,13 @@ test('公共归并只见内建信源，私人投递、未知信源和混合旧�
       const drop = Number(req.user.match(/^\[(\d+)\].*私人投递附言/m)[1]);
       return { shifts: [{ ...change, items: [drop], continues: 'old-mixed' }], ignored: [] };
     },
-    translate: noCards,
+    translate: noCards, portrait,
   });
 
   await runPublicDay({ db, config, day, scheduleAt: Date.parse(day + 'T08:00Z'), ctx: { publicLlm: llm } });
   const run = await runDaily({ db, config, llm, day });
   assert.equal(run.stage, 'done', run.error || run.note);
-  assert.deepEqual(llm.calls.map(req => req.scope ?? req.step), ['public', 'private', 'translate']);
+  assert.deepEqual(llm.calls.map(req => req.scope ?? req.step), ['public', 'private', 'translate', 'portrait']);
   const state = id => db.get(`SELECT fate,shift_id FROM ${visibleItems} WHERE id=?`, id);
   assert.equal(state('aihot:e1').shift_id, db.get("SELECT public_shift_id AS id FROM items WHERE id='aihot:e1'").id);
   assert.equal(state('aihot:e4').fate, 'weak');
@@ -84,7 +85,7 @@ test('私人归并等待模型时保留公共结果，续跑只调用未完成�
       assert.equal(req.user, privatePrompt);
       return { shifts: [], ignored: [] };
     },
-    translate: noCards,
+    translate: noCards, portrait,
   });
 
   const options = { db, config, llm, day };
@@ -101,7 +102,7 @@ test('私人归并等待模型时保留公共结果，续跑只调用未完成�
   assert.equal(done.stats.sift.shifts, 1);
   assert.equal(done.stats.siftPrivate.dup, 1);
   assert.equal(db.get(`SELECT fate FROM ${visibleItems} WHERE id='custom:e9'`).fate, 'dup');
-  assert.deepEqual(llm.calls.map(req => req.scope ?? req.step), ['public', 'private', 'private', 'translate']);
+  assert.deepEqual(llm.calls.map(req => req.scope ?? req.step), ['public', 'private', 'private', 'translate', 'portrait']);
 });
 
 test('一人的捞回、投递和自建信源只进入自己的私人归并', async t => {
@@ -134,7 +135,7 @@ test('一人的捞回、投递和自建信源只进入自己的私人归并', as
       const number = Number(req.user.match(/^\[(\d+)\].*低分捞回材料/m)[1]);
       return { shifts: [{ ...change, title: '主人私人预告', stage: 'emerging', items: [number], missingEvidence: '缺实测' }], ignored: [] };
     },
-    translate: noCards,
+    translate: noCards, portrait,
   });
   const memberLlm = createFixtureLlm({
     sift: req => {
@@ -146,6 +147,7 @@ test('一人的捞回、投递和自建信源只进入自己的私人归并', as
       assert.doesNotMatch(req.shared + req.user, privateContent);
       return noCards;
     },
+    portrait,
   });
   const fetchImpl = async () => new Response('<rss><channel></channel></rss>');
   const options = { config, day, ctx: { fetchImpl } };
@@ -154,8 +156,8 @@ test('一人的捞回、投递和自建信源只进入自己的私人归并', as
   assert.equal(a.stage, 'done', a.error || a.note);
   const b = await runDaily({ ...options, db: member, llm: memberLlm });
   assert.equal(b.stage, 'done', b.error || b.note);
-  assert.deepEqual(ownerLlm.calls.map(req => req.scope ?? req.step), ['public', 'private', 'translate']);
-  assert.deepEqual(memberLlm.calls.map(req => req.scope ?? req.step), ['translate']);
+  assert.deepEqual(ownerLlm.calls.map(req => req.scope ?? req.step), ['public', 'private', 'translate', 'portrait']);
+  assert.deepEqual(memberLlm.calls.map(req => req.scope ?? req.step), ['translate', 'portrait']);
   assert.equal(b.stats.siftPrivate.candidates, 0);
   const state = db => db.get(`SELECT fate,rescued FROM ${visibleItems} WHERE id='aihot:e4'`);
   assert.deepEqual({ ...state(owner) }, { fate: 'shift', rescued: 1 });
@@ -374,7 +376,7 @@ test('失败批保留待筛，补筛仅处理仍为 new 的失败候选并保留
       }
       return { shifts: [change] };
     },
-    translate: { ...noCards, cards: [cardDraft('S1')] },
+    translate: { ...noCards, cards: [cardDraft('S1')] }, portrait,
   });
   const options = { db, config, llm, day };
   const first = await runDaily(options);
@@ -389,10 +391,10 @@ test('失败批保留待筛，补筛仅处理仍为 new 的失败候选并保留
   assert.deepEqual([1, 2, 3, 4].map(n => fate(`${source}:e${n}`)), ['shift', 'offtopic', 'new', 'new']);
   const cards = db.all('SELECT * FROM cards WHERE user_id=$user');
   assert.equal(cards.length, 1);
-  const calls = db.all('SELECT step,scope,outcome,error_code FROM llm_calls WHERE user_id=$user ORDER BY id')
+  const calls = db.all("SELECT step,scope,outcome,error_code FROM llm_calls WHERE user_id=$user AND scope IS NOT 'budget' ORDER BY id")
     .map(row => Object.values(row));
   assert.deepEqual(calls.slice(0, 2).sort(), [['sift', 'private', 'error', 'invalid'], ['sift', 'private', 'ok', null]]);
-  assert.deepEqual(calls.slice(2), [['translate', null, 'ok', null]]);
+  assert.deepEqual(calls.slice(2), [['translate', null, 'ok', null], ['portrait', null, 'ok', null]]);
 
   const stillPartial = await runDaily(options);
   assert.equal(stillPartial.stage, 'done');
@@ -411,7 +413,7 @@ test('失败批保留待筛，补筛仅处理仍为 new 的失败候选并保留
   assert.match(resumed.note, /已补筛.*卡片没有重写/);
   assert.deepEqual([3, 4, 5].map(n => fate(`${source}:e${n}`)), ['shift', 'offtopic', 'new']);
   assert.deepEqual(db.all('SELECT * FROM cards WHERE user_id=$user'), cards);
-  assert.deepEqual(llm.calls.map(req => req.step), ['sift', 'sift', 'translate', 'sift', 'sift']);
+  assert.deepEqual(llm.calls.map(req => req.step), ['sift', 'sift', 'translate', 'portrait', 'sift', 'sift']);
 });
 
 test('补筛时撤销捞回的公共条目回到公共待筛池', async t => {

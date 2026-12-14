@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { requestHost, requestProtocol } from './config.js';
-import { claimLegacy, hasPendingLegacy, seedDimensions } from './db.js';
+import { claimLegacy, hasPendingLegacy } from './db.js';
 import { UserError } from './follow.js';
 import { LEGACY_SECRETS, prepareSecretsDir, secretsRoot } from './secrets.js';
 import { createAuthProof } from './auth-proof.js';
@@ -214,7 +214,6 @@ export async function createAdmin(db, config, input) {
         stageLegacySecrets(config, id, copies);
         if (copies.length) db.systemDb().kvSet(LEGACY_SECRET_CLEANUP, copies.map(({ name, identity }) => ({ name, identity })));
       }
-      seedDimensions(db.forUser(id));
       auditAdmin(db, id, username, 'admin_create', at);
       return { user: publicUser(db.get('SELECT * FROM users WHERE id=?', id)), migratedLegacy };
     });
@@ -233,7 +232,6 @@ export async function createMember(db, input) {
   const at = new Date().toISOString();
   return db.tx(() => {
     addUser(db, id, username, name, 'member', passwordHash, at);
-    seedDimensions(db.forUser(id));
     auditAdmin(db, id, username, 'member_create', at);
     return publicUser(db.get('SELECT * FROM users WHERE id=?', id));
   });
@@ -373,7 +371,6 @@ export function createAuth({ db, config }) {
         const setSession = db.tx(() => {
           addUser(db, id, username, name, 'member', passwordHash, at);
           db.run('UPDATE users SET last_login_at=? WHERE id=?', at, id);
-          seedDimensions(db.forUser(id));
           audit('register', byId(id));
           return createSession(db, config, ctx, id, body.remember !== false, now);
         });

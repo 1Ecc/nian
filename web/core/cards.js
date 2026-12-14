@@ -36,8 +36,8 @@ export function computeEnergySummary(state) {
   const active = (state.follow?.trials || []).filter((t) => !t.result);
   const usedHours = +(active.reduce((sum, t) => sum + (Number(t.weeklyHours) || 0), 0)).toFixed(1);
   const maxSlots = state.follow?.slots?.maxSlots || 1;
-  const budget = state.me?.conditions?.invest?.hoursPerWeek ?? state.follow?.slots?.weeklyBudgetHours ?? 6;
-  const remainingHours = Math.max(0, +(budget - usedHours).toFixed(1));
+  const budget = state.me?.conditions?.invest?.hoursPerWeek ?? state.follow?.slots?.weeklyBudgetHours ?? null;
+  const remainingHours = budget == null ? null : Math.max(0, +(budget - usedHours).toFixed(1));
   const isFull = active.length >= maxSlots;
   const allowOverCap = Boolean(state.me?.conditions?.invest?.allowOverCap ?? state.follow?.slots?.allowOverCap);
   return {
@@ -49,7 +49,7 @@ export function computeEnergySummary(state) {
     remainingHours,
     allowOverCap,
     /** 槽位满了或这周时间排满了，且没允许超出上限：要给用户三条路（加时间 / 换掉一个 / 照样开）。 */
-    needsRoom: (isFull || (active.length > 0 && remainingHours <= 0)) && !allowOverCap,
+    needsRoom: (isFull || (active.length > 0 && remainingHours === 0)) && !allowOverCap,
   };
 }
 

@@ -1,7 +1,9 @@
 import { installSignalVersions } from './signal-versions.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DimensionId } from './pipeline/schemas.js';
+import { legacyDirectionIds } from './memory-directions.js';
+import { MEMORY_SCHEMA, migrateMemory, syncMemoryWaits } from './memory.js';
+import { dayOf } from './util.js';
 import { DatabaseSync } from 'node:sqlite';
 
 const SCHEMA = `
@@ -209,10 +211,24 @@ const additions = {
     prioritized: 'INTEGER NOT NULL DEFAULT 0', sent_to_wait_id: 'TEXT', created_at: 'TEXT',
     sift_scope: "TEXT CHECK(sift_scope IN ('public','private'))" },
   drops: { rescue_item_id: 'TEXT', dest: "TEXT NOT NULL DEFAULT 'daily'", article: 'TEXT' },
-  llm_calls: { provider: 'TEXT', reasoning: 'INTEGER', attempts: 'INTEGER' },
+  llm_calls: { provider: 'TEXT', reasoning: 'INTEGER', attempts: 'INTEGER', budget_tokens: 'INTEGER' },
+  cards: { refs_json: 'TEXT' },
   me_dimension_events: { added_goal: "TEXT NOT NULL DEFAULT ''", added_summary: "TEXT NOT NULL DEFAULT ''" },
+  me_dialog_sessions: {
+    scene: 'TEXT', focus_json: 'TEXT', left: 'INTEGER NOT NULL DEFAULT 0', platform: 'INTEGER NOT NULL DEFAULT 0',
+    status: "TEXT NOT NULL DEFAULT 'open'", memory_version: 'INTEGER NOT NULL DEFAULT 0', last_active_at: 'TEXT',
+    result_json: "TEXT NOT NULL DEFAULT '{}'", turn_token: 'TEXT',
+  },
+  me_facts: { confirm_at: 'TEXT', confirmed_at: 'TEXT', review_status: 'TEXT' },
+  me_intents: {
+    wait_id: 'TEXT', success: 'TEXT',
+    mode: "TEXT NOT NULL DEFAULT 'pursue' CHECK(mode IN ('pursue','watch'))",
+    priority: 'INTEGER NOT NULL DEFAULT 0 CHECK(priority IN (0,1))',
+    completed: 'INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1))',
+  },
+  learned_proposals: { change_json: 'TEXT' },
   waits: { origin: "TEXT NOT NULL DEFAULT 'card'", ready_items_json: "TEXT NOT NULL DEFAULT '[]'",
-    missing_items_json: "TEXT NOT NULL DEFAULT '[]'", last_checked_at: 'TEXT', awakened_card_id: 'TEXT' },
+    missing_items_json: "TEXT NOT NULL DEFAULT '[]'", last_checked_at: 'TEXT', awakened_card_id: 'TEXT', intent_id: 'TEXT' },
   trials: { weekly_hours: 'REAL NOT NULL DEFAULT 3', notes_json: "TEXT NOT NULL DEFAULT '[]'",
     tier: "TEXT NOT NULL DEFAULT 'raw'", serial: 'TEXT' },
   ledger: { evidence_url: "TEXT NOT NULL DEFAULT ''", impact: "TEXT NOT NULL DEFAULT ''",
@@ -294,7 +310,7 @@ CREATE INDEX IF NOT EXISTS user_items_shift ON user_item_states(user_id,shift_id
 `;
 
 const scopedTables = [...Object.keys(privateTables), 'me_dimensions', 'user_kv', 'user_runs',
-  'user_shift_states', 'user_item_states', 'user_item_rescues', 'user_source_prefs'];
+  'user_shift_states', 'user_item_states', 'user_item_rescues', 'user_source_prefs', 'me_intents', 'me_facts', 'me_revisions'];
 const ownedTables = ['sources', 'items', 'shifts'];
 
 function addColumn(db, table, name, type) {
@@ -377,7 +393,7 @@ export function claimLegacy(db, userId) {
 }
 
 export function seedDimensions(db) {
-  for (const id of DimensionId.options) {
+  for (const id of legacyDirectionIds) {
     db.run('INSERT OR IGNORE INTO me_dimensions (user_id,id) VALUES ($user,?)', id);
   }
 }
@@ -407,6 +423,7 @@ export function openDb(file) {
       db.exec(SCHEMA);
       db.exec(V22_SCHEMA);
       db.exec(USER_SCHEMA);
+      db.exec(MEMORY_SCHEMA);
       for (const [table, columns] of Object.entries(additions)) {
         const existing = new Set(handle.all(`PRAGMA table_info(${table})`).map((c) => c.name));
         for (const [name, type] of Object.entries(columns)) {
@@ -414,7 +431,17 @@ export function openDb(file) {
         }
       }
       db.exec('CREATE INDEX IF NOT EXISTS items_public_shift ON items(public_shift_id);');
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS me_one_priority ON me_intents(user_id) WHERE priority=1');
       migrateUsers(handle);
+      const day = dayOf(new Date(), process.env.NIAN_TZ || 'Asia/Shanghai');
+      for (const { user_id: id } of handle.all(`SELECT user_id FROM user_kv WHERE k IN ('profile','me_conditions')
+        UNION SELECT user_id FROM me_dimensions WHERE lit=1`)) {
+        const scoped = handle.forUser(id || LEGACY_USER);
+        migrateMemory(scoped, scoped.kvGet('profile') ?? {}, day);
+      }
+      for (const { user_id: id } of handle.all("SELECT DISTINCT user_id FROM me_intents WHERE state='active' AND completed=0 AND stage='在等' AND waiting_for<>'' AND wait_id IS NULL")) {
+        syncMemoryWaits(handle.forUser(id), day);
+      }
       migrateLegacySignalOwnership(handle);
       // 信源 v3：个人订阅标成 private（origin 列默认 system，只该给内置源）。
       db.exec("UPDATE sources SET origin='private' WHERE owner_user_id IS NOT NULL AND origin='system'");

@@ -10,7 +10,10 @@ const set = (partial) => patch('onboarding', partial);
 const touch = (partial) => set({ ...partial, touched: true });
 
 const joinTexts = (list) => (list || []).map((x) => x.text).join('；');
-const splitItems = (txt) => String(txt || '').split(/[；;\n]+/).map((s) => s.trim()).filter(Boolean).map((text) => ({ text }));
+// 「无」「没有」「暂无」这类占位词不是条目，不记。
+const PLACEHOLDER = /^(无|没有|暂无|没|无限制|不知道|none|n\/a|-|—)$/i;
+const splitItems = (txt) => String(txt || '').split(/[；;\n]+/)
+  .map((s) => s.trim().replace(/[。.!！]+$/, '')).filter((s) => s && !PLACEHOLDER.test(s)).map((text) => ({ text }));
 
 /** 已有方向、只缺投入时间：不再从第 1 步重来，只问这一件事。 */
 export function resumesAtHours(server) {
@@ -69,13 +72,14 @@ export async function finish(dailyTime) {
   set({ submitting: true, dailyTime });
   const note = v.note.trim();
   try {
-    for (const dimId of v.dims.length ? v.dims : ['interest']) {
-      const existing = (server.me?.dimensions || []).find((d) => d.id === dimId);
-      const meta = COPY.dimensions.find((d) => d.id === dimId);
-      if (existing?.lit && !note) continue;
-      await client.putDimension(dimId, {
-        about: existing?.about || note || '完成首次建档，期待从低投入高反馈的小步验证入手。',
-        summary: existing?.summary || (note ? note.slice(0, 36) : `${meta?.name || dimId} · 低投入高反馈试水`),
+    // 一句话只记一次：写进第一个选中的方向；其余选中的方向只表示关注，不复制同一句话。
+    const [firstDim = 'interest'] = v.dims;
+    const existing = (server.me?.dimensions || []).find((d) => d.id === firstDim);
+    const meta = COPY.dimensions.find((d) => d.id === firstDim);
+    if (!(existing?.lit && !note)) {
+      await client.putDimension(firstDim, {
+        about: existing?.about || note || `想在「${meta?.name || firstDim}」方向找找机会`,
+        summary: existing?.summary || (note ? note.slice(0, 36) : (meta?.name || firstDim)),
         goals: existing?.goals?.length ? existing.goals : (note ? [note.slice(0, 48)] : []),
       });
     }
