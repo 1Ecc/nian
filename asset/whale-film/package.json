@@ -1,0 +1,16 @@
+{
+  "name": "nian-first-swim",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node score.mjs && node render.mjs && node verify.mjs",
+    "preview": "node preview.mjs",
+    "check": "node verify.mjs"
+  },
+  "devDependencies": {
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "@ffprobe-installer/ffprobe": "2.1.2",
+    "playwright-core": "1.66.0"
+  }
+}
