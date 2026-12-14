@@ -77,12 +77,13 @@ test('日批端到端：每一条都有去向，最多 3 张卡，依据来自�
       cards: [cardDraft('S1'), cardDraft('S2', { suggest: 'pass' }), cardDraft('S3', { signals: [99] }), cardDraft('S4'), cardDraft('S9')],
       skipped: [{ shiftKey: 'S4', reason: '和你的目标不沾边' }], waitChecks: [], emptyNote: '',
     },
+    portrait: { headline: '一个自己做内容的人。', tags: [], lines: [{ text: '你在尝试做内容', ref: 'i1' }] },
   });
   const options = { db, config, llm, day: DAY };
   // A manual run started while the scheduled run is in flight must share its result.
   const [run, manualRun] = await Promise.all([runDaily(options), runDaily(options)]);
   assert.equal(manualRun, run);
-  assert.deepEqual(llm.calls.map(({ step }) => step), ['sift', 'translate']);
+  assert.deepEqual(llm.calls.map(({ step }) => step), ['sift', 'translate', 'portrait']);
   assert.equal(run.stage, 'done', run.error || run.note);
 
   const f = funnel(db, DAY, DAY);

@@ -1,79 +1,167 @@
-// 「我」页的纯计算：懂你几分、人设卡（模型写的或按档案拼的）、画线句子的来源，以及「这周的新认识」卡组。
-import { COPY } from '../../copy.js';
+// 「我」页的纯计算（ADR-0018 记忆 + ADR-0019 三块式）：五个方向怎么装目标、人设卡（模型写的或按记忆拼的）与画线出处、
+// 牌面四列从记忆里怎么取、这周的新认识卡组，以及「能投入的」一周怎么拆。组件与测试共用，不碰网络。
 import { toEpochMs } from '../../core/cards.js';
-import { formatAt } from '../../core/format.js';
+import { DIRECTIONS, SOURCE, activeFacts, goalGroups, goalStatus, modeOf } from '../memory/model.js';
 
-const DIM_ORDER = ['career', 'interest', 'growth', 'efficiency', 'finance', 'health', 'other'];
-export const COND_LABEL = { invest: '能投入的', have: '手里的牌', wont: '不碰的', limits: '现实限制' };
-const dimMeta = (id) => COPY.dimensions.find((d) => d.id === id);
-export const dimName = (id) => dimMeta(id)?.name || id;
-
-const hasInvest = (cond) => Number(cond?.invest?.hoursPerWeek) > 0 || Number(cond?.invest?.budgetPerMonth) > 0;
-const strip = (text) => String(text || '').trim().replace(/[。.；;，,\s]+$/, '');
-
-/** 一个维度被聊清楚的程度，0–4：点亮、写了关于你、有目标、有过两条以上动态。 */
-export function clarity(dim) {
-  if (!dim?.lit) return 0;
-  return 1 + Number(Boolean(dim.about)) + Number(Boolean(dim.goals?.length)) + Number((dim.timeline?.length || 0) >= 2);
-}
-
-/** 小念有多懂你（0–100）：7 个维度占 70，4 项条件占 30。 */
-export function grasp(me) {
-  const dims = me.dimensions || [];
-  const dimScore = dims.reduce((sum, d) => sum + clarity(d) * 2.5, 0);
-  const c = me.conditions || {};
-  const condScore = [hasInvest(c), c.have?.length, c.wont?.length, c.limits?.length].filter(Boolean).length * 7.5;
-  return Math.min(100, Math.round(dimScore + condScore));
-}
-
-/** 按档案拼一张人设卡：没让模型写过时用它垫底。 */
-export function fallbackPortrait(me) {
-  const lit = DIM_ORDER.map((id) => (me.dimensions || []).find((d) => d.id === id && d.lit && d.summary)).filter(Boolean);
-  const c = me.conditions || {};
-  if (!lit.length) return null;
-  const [lead, ...rest] = lit;
-  const lines = rest.map((d) => ({ text: `在「${dimName(d.id)}」上，${strip(d.summary)}。`, ref: d.id }));
-  if (c.have?.length) lines.push({ text: `手里有${c.have.slice(0, 3).map((x) => strip(x.text)).join('、')}。`, ref: 'have' });
-  if (hasInvest(c)) {
-    const parts = [];
-    if (Number(c.invest.hoursPerWeek) > 0) parts.push(`每周大概能挤出 ${c.invest.hoursPerWeek} 小时`);
-    if (Number(c.invest.budgetPerMonth) > 0) parts.push(`每月愿意花 ¥${c.invest.budgetPerMonth} 以内`);
-    lines.push({ text: `${parts.join('，')}。`, ref: 'invest' });
-  }
-  if (c.limits?.length) lines.push({ text: `${strip(c.limits[0].text)}。`, ref: 'limits' });
-  if (c.wont?.length) lines.push({ text: `不碰${c.wont.slice(0, 3).map((x) => strip(x.text)).join('、')}。`, ref: 'wont' });
-  return { headline: `${strip(lead.summary)}。`, headRef: lead.id, tags: [], lines, writtenAt: null, stale: false, fallback: true };
-}
-
-/** 页面上用的人设卡：优先用模型写的那张。 */
-export function portraitOf(me) {
-  return me.portrait?.lines?.length ? { ...me.portrait, fallback: false } : fallbackPortrait(me);
-}
-
-const EFFECT = {
-  dimension: '筛信号、写卡时，小念按它判断一件事合不合你。',
-  invest: '写卡时按这个估每一步要花的时间和钱。',
-  have: '写卡时优先用你手里已经有的东西。',
-  wont: '筛信号时直接挡掉沾边的。',
-  limits: '排步骤时绕开这些限制。',
+const ICONS = {
+  works: '<path d="M12 3a9 9 0 1 0 9 9c0-.9-.7-1.5-1.5-1.5h-1.8a1.7 1.7 0 0 1-1.6-2.2l.4-1.2A4 4 0 0 0 12 3Z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="14.5" cy="8.5" r="1"/>',
+  career: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 12h18"/>',
+  tools: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
+  learn: '<path d="M12 20V9"/><path d="M12 13c-4 0-6-3-6-7 4 0 6 3 6 7Z"/><path d="M12 11c0-4 2-7 6-7 0 4-2 7-6 7Z"/>',
+  far: '<path d="M12 3l2.5 5.4 5.9.7-4.4 4 1.2 5.9L12 16.1 6.8 19l1.2-5.9-4.4-4 5.9-.7Z"/>',
 };
 
-/** 点开画线的一句：它来自哪里、在起什么作用、能去哪改。 */
-export function refInfo(me, ref) {
-  if (COND_LABEL[ref]) {
-    const list = ref === 'invest' ? [] : me.conditions?.[ref] || [];
-    const auto = list.some((x) => x.fromAuto);
-    return { kind: 'condition', key: ref, label: COND_LABEL[ref],
-      source: auto ? `「你的牌面 · ${COND_LABEL[ref]}」，其中有小念从你的拍板里归纳、你确认过的` : `你在「你的牌面 · ${COND_LABEL[ref]}」里写的`,
-      effect: EFFECT[ref] };
-  }
-  const dim = (me.dimensions || []).find((d) => d.id === ref);
-  const last = dim?.timeline?.[0];
-  const when = last ? (last.dateLabel || formatAt(last.createdAt)) : '';
-  return { kind: 'dimension', key: ref, label: dimName(ref),
-    source: last ? `${when ? `${when} · ` : ''}${last.title}` : `你在「${dimName(ref)}」里聊过的`,
-    effect: EFFECT.dimension };
+/** 和后端 memory-directions.js 同一份开场白与首轮选项；游客示例与没接口时也能用。 */
+const OPENINGS = {
+  works: { opening: '你想自己做出点什么？哪怕还只是个念头。', options: ['有个产品想法', '想多一份收入', '还没想好'] },
+  career: { opening: '工作里有什么事，你觉得用 AI 能做得完全不一样？', options: ['有件重复的活', '想做个新项目', '想换个方向'] },
+  tools: { opening: '最近哪件事最耗你时间或精力？', options: ['写东西', '开会和沟通', '找信息'] },
+  learn: { opening: '有没有一项本事，你觉得补上了能做成更大的事？', options: ['写代码', '做设计', '做增长'] },
+  far: { opening: '有没有一件你想做、但觉得现在还做不到的事？', options: ['技术还不够', '没时间没钱', '说不清'] },
+};
+
+/** 旧七格的 id 并进新五格（与后端 directionId 一致）。 */
+const LEGACY = { interest: 'works', finance: 'works', efficiency: 'tools', health: 'tools', growth: 'learn', other: 'far' };
+export const dirId = (id) => LEGACY[id] || id;
+export const DIRS = DIRECTIONS.map((d) => ({ ...d, ...OPENINGS[d.id], icon: ICONS[d.id] }));
+export const dirMeta = (id) => (id ? DIRS.find((d) => d.id === dirId(id)) || null : null);
+export const dimName = (id) => dirMeta(id)?.name || id || '';
+
+export const EMPTY_MEMORY = { intents: [], facts: [], directions: [], know: { known: [], gap: null }, revisions: [] };
+
+const strip = (text) => String(text || '').trim().replace(/[。.；;，,\s]+$/, '');
+const idNum = (id) => {
+  const n = Number(String(id || '').replace(/^\D+/, ''));
+  return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+};
+const byId = (a, b) => idNum(a.id) - idNum(b.id);
+
+/* ---------- 目标：五个方向 ---------- */
+
+/** 一件事放在哪个方向：第一个认得的标签；都不认得就是「还没放进方向」。 */
+export const primaryDir = (intent) => (intent?.tags || []).map(dirId).find((t) => ICONS[t]) || null;
+
+/** 格子上的一个小印章：优先 / 先看看 / 阶段 / 想推进。 */
+export function goalStamp(intent) {
+  if (Number(intent?.priority) === 1 && !intent.completed && intent.state !== 'paused') return { id: 'first', label: '优先' };
+  const s = goalStatus(intent);
+  if (s) return s;
+  return { id: 'pursue', label: '想推进' };
 }
+
+/**
+ * 五个方向各自装着哪些事（current 正在盯的，resting 先放一放和做成了的），以及还没放进方向的。
+ * 次序沿用 goalGroups：你说优先的在前，推进在关注前，其余按后端的稳定次序。
+ */
+export function goalBoard(memory) {
+  const { current, resting } = goalGroups(memory);
+  const tiles = DIRS.map((d) => ({
+    ...d,
+    current: current.filter((i) => primaryDir(i) === d.id),
+    resting: resting.filter((i) => primaryDir(i) === d.id),
+  }));
+  return { tiles, loose: current.filter((i) => !primaryDir(i)), looseResting: resting.filter((i) => !primaryDir(i)) };
+}
+
+/** 一个方向（或 null：还没放进方向的）里的事。 */
+export function dirGoals(memory, id) {
+  const board = goalBoard(memory);
+  if (!id) return { current: board.loose, resting: board.looseResting };
+  const tile = board.tiles.find((t) => t.id === dirId(id));
+  return { current: tile?.current || [], resting: tile?.resting || [] };
+}
+
+/** 只对某件事生效的事实（规则、资源），在那件事的卡上显示。 */
+export const scopedFacts = (memory, intentId) => activeFacts(memory).filter((f) => f.intentId === intentId).sort(byId);
+
+/* ---------- 你的牌面：从记忆里取四列 ---------- */
+
+export const COND_LABEL = { invest: '能投入的', have: '手里的牌', wont: '不碰的', limits: '现实限制' };
+const SPOT = { card: 'have', resource: 'have', bottom_line: 'wont', preference: 'wont', stage_limit: 'limits' };
+export const spotOf = (kind) => SPOT[kind] || (kind === 'background' ? 'about' : null);
+
+/**
+ * 牌面只放对所有事都生效的条目；只对某件事生效的放在那件事的卡上，这里只报个数。
+ * about 是「小念记下的你」：背景、经历、兴趣，放在人设卡里。
+ */
+export function handOf(memory) {
+  const facts = activeFacts(memory).sort(byId);
+  const global = facts.filter((f) => !f.intentId);
+  const pick = (spot) => global.filter((f) => spotOf(f.kind) === spot);
+  return {
+    about: pick('about'),
+    have: pick('have'),
+    wont: pick('wont'),
+    limits: pick('limits'),
+    scoped: facts.filter((f) => f.intentId && spotOf(f.kind) && spotOf(f.kind) !== 'about').length,
+  };
+}
+
+/* ---------- 人设卡 ---------- */
+
+const EFFECT = {
+  intent: '挑卡时先找能推进它的变化，卡上的「为什么是你」会指回它。',
+  watch: '有相关的变化就告诉你，不挤掉正在推进的事。',
+  background: '判断一件事适不适合你，卡上说的话你一看就懂。',
+  card: '写卡时优先用你手里已经有的东西。',
+  resource: '写卡时优先用你手里已经有的东西。',
+  bottom_line: '挑卡时碰到就直接挡掉。',
+  preference: '挑卡时尽量避开，排在后面。',
+  stage_limit: '排步骤时绕开它，到期就恢复。',
+  invest: '写卡时按这个估每一步要花的时间和钱。',
+};
+
+/** 点开画线的一句：它来自哪条记忆、在起什么作用、去哪改。找不到（已经忘掉）返回 null。 */
+export function refInfo(memory, ref) {
+  const id = typeof ref === 'string' ? ref : ref?.id;
+  if (!id) return null;
+  if (id === 'invest') return { kind: 'invest', id, spot: 'invest', label: '你的牌面 · 能投入的', text: '', source: '', effect: EFFECT.invest };
+  const intent = (memory?.intents || []).find((i) => i.id === id);
+  if (intent) {
+    const dir = dirMeta(primaryDir(intent));
+    return { kind: 'intent', id, dirId: dir?.id || null, label: dir ? `目标 · ${dir.name}` : '目标', text: intent.text,
+      source: SOURCE[intent.sourceType] || '', effect: modeOf(intent) === 'watch' ? EFFECT.watch : EFFECT.intent };
+  }
+  const fact = (memory?.facts || []).find((f) => f.id === id);
+  if (!fact) return null;
+  const spot = spotOf(fact.kind);
+  return { kind: 'fact', id, factKind: fact.kind, spot, label: spot === 'about' ? '小念记下的你' : `你的牌面 · ${COND_LABEL[spot] || ''}`,
+    text: fact.text, source: SOURCE[fact.sourceType] || '', effect: EFFECT[fact.kind] || EFFECT.background,
+    gone: Boolean(fact.state && fact.state !== 'active') };
+}
+
+/** 没让小念写过时，按记忆拼一张人设卡垫底：每一句都指回一条记忆。 */
+export function fallbackPortrait(memory, invest) {
+  const { current } = goalGroups(memory);
+  const hand = handOf(memory);
+  if (!current.length && !hand.about.length && !hand.have.length && !hand.wont.length && !hand.limits.length) return null;
+  const push = current.filter((i) => modeOf(i) !== 'watch');
+  const watch = current.filter((i) => modeOf(i) === 'watch');
+  // 标题：有背景就用第一条背景（下面的句子不再重复它），否则用最想推进的那件事。
+  const [lead, ...about] = hand.about;
+  const headline = lead ? `${strip(lead.text)}。` : `一个想${strip((push[0] || watch[0])?.text || '把念头做出来')}的人。`;
+  const lines = [];
+  for (const f of about.slice(0, 2)) lines.push({ text: `${strip(f.text)}。`, ref: f.id });
+  for (const i of push.slice(0, 2)) lines.push({ text: `正在推进「${strip(i.text)}」${i.stage ? `，到了${i.stage}这一步` : ''}。`, ref: i.id });
+  if (watch.length) lines.push({ text: `想先看看「${strip(watch[0].text)}」${watch.length > 1 ? `等 ${watch.length} 件事` : ''}。`, ref: watch[0].id });
+  if (hand.have.length) lines.push({ text: `手里的牌：${hand.have.slice(0, 3).map((f) => strip(f.text)).join('、')}。`, ref: hand.have[0].id });
+  const hours = Number(invest?.hoursPerWeek);
+  if (hours > 0) lines.push({ text: `每周大概能挤出 ${hours} 小时${Number(invest.budgetPerMonth) > 0 ? `，每月愿意花 ¥${invest.budgetPerMonth} 以内` : ''}。`, ref: 'invest' });
+  if (hand.limits.length) lines.push({ text: `${strip(hand.limits[0].text)}。`, ref: hand.limits[0].id });
+  const never = hand.wont.filter((f) => f.kind === 'bottom_line');
+  if (never.length) lines.push({ text: `不碰${never.slice(0, 3).map((f) => strip(f.text).replace(/^不(做|碰)/, '')).join('、')}。`, ref: never[0].id });
+  if (lead && !lines.length) lines.push({ text: `${strip(lead.text)}。`, ref: lead.id });
+  return { headline, tags: [], lines: lines.slice(0, 8), writtenAt: null, stale: false, fallback: true };
+}
+
+/** 页面上用的人设卡：优先用模型写的那张（只留还能找到出处的句子）。 */
+export function portraitOf(me, memory) {
+  const p = me?.portrait;
+  if (p?.lines?.length) return { ...p, fallback: false };
+  return fallbackPortrait(memory, me?.conditions?.invest);
+}
+
+/* ---------- 这周的新认识（卡组） ---------- */
 
 /** 新发现的依据：后端给的是「一行一条，末尾带 [证据键]」。 */
 export function evidenceLines(evidence) {
@@ -81,27 +169,30 @@ export function evidenceLines(evidence) {
 }
 
 function discoveryCard(p) {
-  const target = p.targetType === 'condition' ? COND_LABEL[p.condKey] || '你的牌面' : dimName(p.dimId);
-  const add = p.targetType === 'condition' ? p.addText : p.appendAbout || p.addText;
-  const where = p.targetType === 'condition' ? `加进「${target}」` : `写进「${target}」的${p.appendAbout ? '「关于你」' : '目标'}`;
+  const isCond = p.targetType === 'condition';
+  const target = isCond ? COND_LABEL[p.condKey] || '你的牌面' : dimName(p.dimId) || '目标';
+  const add = isCond ? p.addText : p.appendAbout || p.addText;
+  const where = isCond ? `加进「你的牌面 · ${target}」` : p.appendAbout ? '写进「小念记下的你」' : `写进「目标 · ${target}」`;
   return { id: `disc:${p.id}`, type: 'disc', discId: p.id, target, title: p.text, evidence: evidenceLines(p.evidence),
     effect: add ? `记下后，${where}：${add}` : `记下后，${where}。` };
 }
 
-/** 一个方向都还没聊过：新认识卡组变成「快速认识」，问全部 7 个方向。 */
-export function isOnboarding(me) {
-  return !(me.dimensions || []).some((d) => d.lit);
+/** 记忆里还什么都没有：新认识卡组变成「快速认识」，从五个方向各问一句。 */
+export function isOnboarding(memory) {
+  return !(memory?.intents || []).length && !(memory?.facts || []).length;
 }
 
 /**
  * 这周的新认识：只放小念从拍板里看出来、等你确认的新发现；没有就整块不显示。
- * 例外是一个方向都没聊过的新用户：卡组用来快速认识，问 7 个方向，还没填时间时再问一句时间。
+ * 例外是记忆还空着的新用户：卡组用来快速认识，五个方向各问一句，还没说每周时间时再问一句时间。
  */
-export function deckCards(me) {
+export function deckCards(me, memory) {
   const cards = (me.pendingDiscoveries || []).filter((p) => p.status === 'pending').map(discoveryCard);
-  if (!isOnboarding(me)) return cards;
-  for (const meta of COPY.dimensions) {
-    cards.push({ id: `ask:${meta.id}`, type: 'ask', dimId: meta.id, target: meta.name, title: meta.openingPrompt, options: meta.initialOptions });
+  if (!isOnboarding(memory)) return cards;
+  const fromServer = new Map((memory?.directions || []).map((d) => [d.id, d]));
+  for (const d of DIRS) {
+    const s = fromServer.get(d.id) || {};
+    cards.push({ id: `ask:${d.id}`, type: 'ask', dimId: d.id, target: d.name, title: s.opening || d.opening, options: s.options || d.options });
   }
   if (!(Number(me.conditions?.invest?.hoursPerWeek) > 0)) {
     cards.push({ id: 'time', type: 'time', target: '能投入的', title: '每周大概能挤出多少时间，给自己做点东西？',
@@ -156,7 +247,7 @@ export function daysSince(since, now = Date.now()) {
   return Math.max(1, Math.floor((now - t) / 86400000) + 1);
 }
 
-/** 「今天 / 昨天 / N 天前 / M月D日」，给维度格子和人设卡的更新时间用。 */
+/** 「今天 / 昨天 / N 天前 / M月D日」，给方向格子和人设卡的更新时间用。 */
 export function ago(value, now = Date.now()) {
   const t = toEpochMs(value);
   if (!t) return '';
@@ -166,5 +257,5 @@ export function ago(value, now = Date.now()) {
   if (diff === 1) return '昨天';
   if (diff < 7) return `${diff} 天前`;
   const d = new Date(t);
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
 }

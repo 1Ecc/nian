@@ -1,18 +1,17 @@
-// 「我」页下半：七个方向（格子，圈越满越清楚）和你的牌面（能投入的 / 手里的牌 / 不碰的 / 现实限制）。
-// 牌面全部就地改：加减小时、点某一天、直接敲数字；牌和条目点一下就地改字，× 删掉，「+」就地加一条。
+// 「你的牌面」（ADR-0019）：能投入的 / 手里的牌 / 不碰的 / 现实限制。每一条都是一条记忆，全部就地改：
+// 加减小时、点某一天、直接敲数字；条目点一下改字、× 拿掉（可在修改记录里撤销）、「+」就地加一条。
+// 不碰的每条有「绝不 / 尽量不」：绝不碰到就挡，尽量不只往后排。现实限制可以写到哪天为止。
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { COPY } from '../../copy.js';
-import { toEpochMs } from '../../core/cards.js';
 import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
+import { Button } from '../../ui/Button.js';
 import { Svg } from '../../ui/Svg.js';
-import {
-  nudgeBudget, nudgeHours, openDimension, resetWeek, saveList, setAllowOverCap, setBudget, setHours, startConditionsChat, tapDay,
-} from './actions.js';
-import { ago, clarity, DAY_MAX, slotsFor, stepSize, weekOf, WEEKDAYS } from './portrait.js';
+import { chatAbout, addFactText, clearHandEdit, dropFact, editFactText, nudgeBudget, nudgeHours, resetWeek, setAllowOverCap, setBudget, setFactKind, setFactUntil, setHours, tapDay } from './actions.js';
+import { DAY_MAX, WEEKDAYS, handOf, slotsFor, stepSize, weekOf } from './portrait.js';
+import { MEMORY_KINDS, dayText } from '../memory/model.js';
+import { Seg } from '../memory/Seg.js';
 
-const RING = 2 * Math.PI * 10;
-const ICON = {
+export const ICON = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   hand: '<rect x="3" y="6" width="12" height="15" rx="2"/><path d="M8 6V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-5"/>',
   shield: '<path d="M12 3 5 6v6c0 4.5 3 7.5 7 9 4-1.5 7-4.5 7-9V6l-7-3Z"/>',
@@ -22,60 +21,7 @@ const ICON = {
   chev: '<path d="m9 6 6 6-6 6"/>',
 };
 
-function MiniRing({ value }) {
-  return html`
-    <svg class="me-mini-ring" viewBox="0 0 26 26" aria-hidden="true">
-      <circle class="bg" cx="13" cy="13" r="10" />
-      <circle class="fg" cx="13" cy="13" r="10" stroke-dasharray=${RING} stroke-dashoffset=${RING * (1 - value / 4)} />
-    </svg>
-  `;
-}
-
-/** 点亮过的在前（最近更新的在前），没聊过的按固定顺序排后面。 */
-function sortedDims(me) {
-  const rows = COPY.dimensions.map((meta, idx) => ({
-    meta, idx,
-    data: (me.dimensions || []).find((d) => d.id === meta.id) || { id: meta.id, lit: false, updatedAt: null, summary: '', goals: [], timeline: [] },
-  }));
-  const lit = rows.filter((r) => r.data.lit).sort((a, b) => toEpochMs(b.data.updatedAt) - toEpochMs(a.data.updatedAt) || a.idx - b.idx);
-  return [...lit, ...rows.filter((r) => !r.data.lit)];
-}
-
-export function DirectionGrid({ me, authenticated }) {
-  const { drawer, justLitDimId } = slices.me.value;
-  const rows = sortedDims(me);
-  const unlit = rows.filter((r) => !r.data.lit).length;
-  return html`
-    <section class="me-section" aria-label="七个方向">
-      <div class="me-sec-head">
-        <h2 class="me-sec-title">七个方向 <small>圈越满，小念越懂这块</small></h2>
-        ${unlit ? html`<span class="me-sec-note">还有 ${unlit} 个没聊过</span>` : null}
-      </div>
-      <div class="me-grid">
-        ${rows.map(({ meta, data }) => {
-          const on = authenticated && drawer?.mode === 'dim' && drawer.dimId === meta.id;
-          return html`
-            <button key=${meta.id} type="button" class=${cx('me-tile', data.lit ? 'is-lit' : 'is-empty', justLitDimId === meta.id && 'just-lit', on && 'is-on')}
-              onClick=${() => openDimension(meta.id)} aria-label=${`${meta.name}${data.lit ? '' : '，还没聊过'}`}>
-              <span class="me-tile-top">
-                <span class="me-tile-ic"><${Svg} paths=${meta.icon} stroke=${1.65} /></span>
-                ${data.lit ? html`<${MiniRing} value=${clarity(data)} />` : html`<span class="me-tile-plus" aria-hidden="true">+</span>`}
-              </span>
-              <span class="me-tile-name">${meta.name}</span>
-              <span class="me-tile-sum">${data.lit ? data.summary || '聊过了，点开看看小念记下了什么。' : '还没聊过。点一下，30 秒聊三句。'}</span>
-              ${data.lit ? html`<span class="me-tile-foot">
-                ${data.goals?.length ? html`<span>目标 ${data.goals.length}</span>` : null}
-                ${data.updatedAt ? html`<span>${ago(data.updatedAt)}更新</span>` : null}
-              </span>` : null}
-            </button>
-          `;
-        })}
-      </div>
-    </section>
-  `;
-}
-
-/* ---------- 你的牌面 ---------- */
+/* ---------- 小部件 ---------- */
 
 function Stepper({ label, onMinus, onPlus, disabled }) {
   return html`
@@ -86,27 +32,77 @@ function Stepper({ label, onMinus, onPlus, disabled }) {
   `;
 }
 
-/** 看起来是一个大数字，点一下就能直接敲。 */
+/** 看起来是一个大数字，点一下就能直接敲。清空是「还没说」（null），0 就是 0。 */
 function NumberField({ value, label, prefix = '', onCommit, disabled, class: className }) {
   const [draft, setDraft] = useState(null);
+  const shown = value == null ? '' : String(value);
   const commit = () => {
     if (draft == null) return;
-    const v = Number(draft);
+    const raw = draft.trim();
     setDraft(null);
-    if (Number.isFinite(v) && v !== value) onCommit(v);
+    if (raw === shown) return;
+    if (!raw) { onCommit(null); return; }
+    const v = Number(raw);
+    if (Number.isFinite(v) && v >= 0) onCommit(v);
   };
   return html`
     <label class=${cx('me-num', className)}>
       ${prefix ? html`<span aria-hidden="true">${prefix}</span>` : null}
-      <input type="number" inputmode="decimal" aria-label=${label} disabled=${disabled}
-        value=${draft ?? (value || '')} placeholder="—"
-        onFocus=${(e) => { setDraft(String(value || '')); e.currentTarget.select(); }}
+      <input type="number" inputmode="decimal" min="0" aria-label=${label} disabled=${disabled}
+        value=${draft ?? shown} placeholder="—"
+        onFocus=${(e) => { setDraft(shown); e.currentTarget.select(); }}
         onInput=${(e) => setDraft(e.currentTarget.value)}
         onBlur=${commit}
         onKeyDown=${(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setDraft(null); e.currentTarget.blur(); } }} />
     </label>
   `;
 }
+
+/** 就地改一条：回车存，Esc 或点别处（没改动）收起；清空再存等于拿掉。 */
+export function InlineInput({ initial = '', placeholder, onSave, onCancel, class: className, max = 200 }) {
+  const [text, setText] = useState(initial);
+  const ref = useRef(null);
+  const cancelled = useRef(false);
+  useEffect(() => { ref.current?.focus(); }, []);
+  const done = () => {
+    if (cancelled.current) return undefined;
+    const v = text.trim();
+    if (v === initial.trim()) return onCancel();
+    return onSave(v);
+  };
+  return html`
+    <input ref=${ref} class=${cx('me-inline', className)} value=${text} placeholder=${placeholder} maxlength=${max} aria-label=${placeholder}
+      onInput=${(e) => setText(e.currentTarget.value)}
+      onBlur=${done}
+      onKeyDown=${(e) => {
+        if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelled.current = true; onCancel(); }
+      }} />
+  `;
+}
+
+/**
+ * 一列可就地增删改的记忆：editing 是正在改的 id 或 'new'。
+ * 人设卡上点「去牌面上改」会带着 handEdit 过来，这一列就直接进入改字。
+ */
+export function useFactList(key, { kind, intentId = null }) {
+  const { handEdit } = slices.me.value;
+  const [editing, setEditing] = useState(null);
+  useEffect(() => {
+    if (handEdit?.key === key) { setEditing(handEdit.id); clearHandEdit(); }
+  }, [handEdit?.key, handEdit?.id]);
+  const save = async (fact, text) => {
+    setEditing(null);
+    if (!fact) { if (text) await addFactText(kind, text, intentId); return; }
+    if (!text) await dropFact(fact.id);
+    else await editFactText(fact.id, text);
+  };
+  return { editing, setEditing, save };
+}
+
+const auto = (f) => f.sourceType === 'inferred';
+
+/* ---------- 能投入的 ---------- */
 
 /** 一周七天的柱子：高度写在 SVG 属性上；点一天加 1 小时，满 6 小时再点归零。 */
 function WeekBars({ days, disabled }) {
@@ -129,10 +125,11 @@ function WeekBars({ days, disabled }) {
   `;
 }
 
-function InvestCard({ c, editable, focused }) {
-  const invest = c.invest || {};
-  const hours = Number(invest.hoursPerWeek) || 0;
-  const budget = Number(invest.budgetPerMonth) || 0;
+const numOrNull = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+
+function InvestCard({ invest = {}, editable, focused }) {
+  const hours = numOrNull(invest.hoursPerWeek);
+  const budget = numOrNull(invest.budgetPerMonth);
   const { days, custom } = weekOf(invest);
   const slots = slotsFor(hours);
   const step = stepSize(days);
@@ -150,15 +147,17 @@ function InvestCard({ c, editable, focused }) {
       <p class="me-week-hint">${custom
         ? html`按你拆的来。<button type="button" class="me-link" disabled=${!editable} onClick=${resetWeek}>改回自动分</button>`
         : '点某一天加 1 小时，按你的实际作息拆。'}</p>
-      <p class="me-consq"><${Svg} paths=${ICON.spark} />${hours
+      <p class=${cx('me-consq', !(hours > 0) && 'is-warn')}><${Svg} paths=${ICON.spark} />${hours > 0
         ? html`<span>够同时开 <b>${slots}</b> 个试做${step ? html`，每步按 <b>${step}</b> 拆` : null}</span>`
-        : html`<span>还没填。填了之后，小念会按它拆每一步要花的时间。</span>`}</p>
+        : hours === 0
+          ? html`<span>这阵子腾不出时间，小念先不写新卡。有空了改个数就行。</span>`
+          : html`<span>还没填。说个大概的每周小时数，小念才能开始写卡，也会按它拆每一步。</span>`}</p>
       <label class="me-over">
         <input type="checkbox" checked=${Boolean(invest.allowOverCap)} disabled=${!editable} onChange=${(e) => setAllowOverCap(e.currentTarget.checked)} />
         <span><b>在试满了也让我开新的</b><small>不按上限拦你，卡上只提醒一句</small></span>
       </label>
       <div class="me-budget">
-        <span>每月愿意为尝试花</span>
+        <span>每月愿意为尝试花${budget === 0 ? html`<small class="me-budget-k">只用免费的</small>` : budget == null ? html`<small class="me-budget-k">还没说</small>` : null}</span>
         <span class="me-budget-v">
           <${NumberField} value=${budget} prefix="¥" label="每月愿意花的钱" class="is-budget" disabled=${!editable} onCommit=${setBudget} />
           <${Stepper} label="每月预算" disabled=${!editable} onMinus=${() => nudgeBudget(-100)} onPlus=${() => nudgeBudget(100)} />
@@ -168,139 +167,218 @@ function InvestCard({ c, editable, focused }) {
   `;
 }
 
-/** 就地改一条：回车存，Esc 或点别处（没改动）收起；清空再存等于删掉。 */
-function InlineInput({ initial = '', placeholder, onSave, onCancel, class: className }) {
-  const [text, setText] = useState(initial);
-  const ref = useRef(null);
-  const cancelled = useRef(false);
-  useEffect(() => { ref.current?.focus(); }, []);
-  const done = () => {
-    if (cancelled.current) return undefined;
-    const v = text.trim();
-    if (v === initial.trim()) return onCancel();
-    return onSave(v);
+/* ---------- 手里的牌 ---------- */
+
+const HAND_PAGE_SIZE = 5;
+const HAND_KINDS = MEMORY_KINDS.filter((k) => k.id === 'card' || k.id === 'resource');
+
+function HandKind({ fact, editable }) {
+  const [busy, setBusy] = useState(false);
+  const change = async (event) => {
+    const select = event.currentTarget;
+    setBusy(true);
+    const saved = await setFactKind(fact.id, select.value);
+    if (!saved) select.value = fact.kind;
+    setBusy(false);
   };
   return html`
-    <input ref=${ref} class=${cx('me-inline', className)} value=${text} placeholder=${placeholder} maxlength="200" aria-label=${placeholder}
-      onInput=${(e) => setText(e.currentTarget.value)}
-      onBlur=${done}
-      onKeyDown=${(e) => {
-        if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
-        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancelled.current = true; onCancel(); }
-      }} />
+    <span class=${cx('me-pc-kind', fact.kind === 'resource' && 'is-resource')}>
+      ${editable ? html`
+        <select aria-label=${`「${fact.text}」的类型`} value=${fact.kind} disabled=${busy} onChange=${change}>
+          ${HAND_KINDS.map((k) => html`<option key=${k.id} value=${k.id}>${k.label}</option>`)}
+        </select>
+        <${Svg} paths=${ICON.chev} stroke=${2} />`
+        : HAND_KINDS.find((k) => k.id === fact.kind)?.label}
+    </span>
   `;
 }
 
-/** 一列可就地增删改的条目。renderItem 负责不在改时的样子。 */
-function useListEditor(key, items) {
-  const [editing, setEditing] = useState(null); // 下标或 'new'
-  const save = (index, text) => {
-    setEditing(null);
-    const next = [...items];
-    if (index === 'new') { if (text) next.push({ text }); else return; }
-    else if (!text) next.splice(index, 1);
-    else next[index] = { text }; // 改过字就是你的了，不再算小念归纳
-    saveList(key, next);
+/** 新牌的类型和文字一起保存。切换类型时保留正在输入的内容。 */
+function AddHandCard({ onCancel, onAdded }) {
+  const [kind, setKind] = useState('card');
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const input = useRef(null);
+  useEffect(() => { input.current?.focus(); }, []);
+  const submit = async (e) => {
+    e.preventDefault();
+    if (busy || !text.trim()) return;
+    setBusy(true);
+    if (await addFactText(kind, text.trim())) onAdded();
+    else setBusy(false);
   };
-  const remove = (index) => saveList(key, items.filter((_, i) => i !== index));
-  return { editing, setEditing, save, remove };
+  return html`
+    <form class="me-pc-new" onSubmit=${submit}
+      onKeyDown=${(e) => { if (!busy && !e.isComposing && e.key === 'Escape') onCancel(); }}>
+      <input ref=${input} class="me-inline" aria-label="这张牌写什么" maxlength="300" value=${text} disabled=${busy}
+        placeholder=${HAND_KINDS.find((k) => k.id === kind).placeholder} onInput=${(e) => setText(e.currentTarget.value)} />
+      <${Seg} label="新牌的类型" size="sm" options=${HAND_KINDS} value=${kind} onChange=${setKind} disabled=${busy} />
+      <div class="me-edit-acts">
+        <${Button} size="sm" variant="ghost" disabled=${busy} onClick=${onCancel}>取消</${Button}>
+        <${Button} size="sm" type="submit" disabled=${!text.trim()} busy=${busy}>保存</${Button}>
+      </div>
+    </form>
+  `;
 }
 
 function HaveCard({ items, editable, focused }) {
-  const ed = useListEditor('have', items);
+  const ed = useFactList('have', { kind: 'card' });
+  const [page, setPage] = useState(0);
+  const [adding, setAdding] = useState(false);
+  const pages = Math.ceil(items.length / HAND_PAGE_SIZE);
+  const current = Math.max(0, Math.min(page, pages - 1));
+  const offset = current * HAND_PAGE_SIZE;
+  // 从画像出处跳来时，让被编辑的那张牌出现在当前页。删空末页则回到上一页。
+  const target = ed.editing ? items.findIndex((x) => x.id === ed.editing) : -1;
+  useEffect(() => {
+    setPage(target < 0 ? current : Math.floor(target / HAND_PAGE_SIZE));
+  }, [target, current]);
   return html`
     <div id="me-hand-have" class=${cx('me-cc', focused && 'is-focus')}>
       <div class="me-cc-h"><h3><${Svg} paths=${ICON.hand} />手里的牌</h3><span>${items.length} 张</span></div>
-      <div class="me-cards">
-        ${items.map((x, i) => ed.editing === i
-          ? html`<span key=${`e${i}`} class="me-pc is-editing"><${InlineInput} initial=${x.text} placeholder="这张牌写什么" onSave=${(v) => ed.save(i, v)} onCancel=${() => ed.setEditing(null)} /></span>`
-          : html`
-            <span key=${`${i}-${x.text}`} class="me-pc">
-              <button type="button" class="me-pc-t" disabled=${!editable} onClick=${() => ed.setEditing(i)} aria-label=${`改「${x.text}」`}>${x.text}${x.fromAuto ? html`<em>小念归纳</em>` : null}</button>
-              ${editable ? html`<button type="button" class="me-x" aria-label=${`拿掉「${x.text}」`} onClick=${() => ed.remove(i)}><${Svg} paths=${ICON.x} stroke=${2} /></button>` : null}
-            </span>`)}
-        ${ed.editing === 'new'
-          ? html`<span class="me-pc is-editing"><${InlineInput} placeholder="又多了什么牌？" onSave=${(v) => ed.save('new', v)} onCancel=${() => ed.setEditing(null)} /></span>`
-          : editable ? html`<button type="button" class="me-pc is-add" onClick=${() => ed.setEditing('new')}>+ 一张</button>` : null}
-      </div>
-      ${!items.length && ed.editing !== 'new' ? html`<p class="me-cc-empty">比如你会的手艺、做过的作品、认识的人。</p>` : null}
+      ${items.length ? html`
+        <ul class=${cx('me-cards', pages > 1 && 'is-paged')}>
+          ${items.slice(offset, offset + HAND_PAGE_SIZE).map((x) => html`
+            <li key=${x.id} class="me-pc">
+              <${HandKind} fact=${x} editable=${editable} />
+              ${ed.editing === x.id
+                ? html`<${InlineInput} initial=${x.text} max=${300} placeholder="这张牌写什么" onSave=${(v) => ed.save(x, v)} onCancel=${() => ed.setEditing(null)} />`
+                : html`<button type="button" class="me-pc-t" disabled=${!editable} onClick=${() => ed.setEditing(x.id)}
+                    title=${x.text} aria-label=${`改「${x.text}」`}>${x.text}${auto(x) ? html`<small>小念归纳</small>` : null}</button>`}
+              ${editable && ed.editing !== x.id ? html`<button type="button" class="me-x" aria-label=${`拿掉「${x.text}」`} onClick=${() => dropFact(x.id)}><${Svg} paths=${ICON.x} stroke=${2} /></button>` : null}
+            </li>`)}
+        </ul>`
+        : !adding ? html`<p class="me-cc-empty">比如你会的手艺、做过的作品、能找到的人。</p>` : null}
+      ${adding ? html`<${AddHandCard} onCancel=${() => setAdding(false)}
+        onAdded=${() => { setAdding(false); setPage(Math.floor(items.length / HAND_PAGE_SIZE)); }} />`
+        : editable || pages > 1 ? html`
+          <div class="me-cards-foot">
+            ${editable ? html`<button type="button" class="me-add-row" onClick=${() => setAdding(true)}>+ 一张</button>` : null}
+            ${pages > 1 ? html`
+              <div class="me-cards-pages">
+                <button type="button" aria-label="上一页手牌" disabled=${!current} onClick=${() => setPage(current - 1)}><${Svg} paths=${ICON.chev} /></button>
+                <span aria-live="polite">${current + 1} / ${pages}</span>
+                <button type="button" aria-label="下一页手牌" disabled=${current + 1 === pages} onClick=${() => setPage(current + 1)}><${Svg} paths=${ICON.chev} /></button>
+              </div>` : null}
+          </div>` : null}
     </div>
   `;
 }
 
-function WontList({ items, editable, max }) {
-  const ed = useListEditor('wont', items);
-  const hasCounts = items.some((x) => typeof x.blocked === 'number');
+/* ---------- 不碰的 ---------- */
+
+/** 「绝不 / 尽量不」：一点就换。 */
+export function StrengthToggle({ fact, editable }) {
+  const never = fact.kind === 'bottom_line';
+  return html`
+    <button type="button" class=${cx('me-str', never ? 'is-never' : 'is-soft')} disabled=${!editable}
+      title=${never ? '碰到就挡掉。点一下改成「尽量不」' : '只往后排，不挡。点一下改成「绝不」'}
+      aria-label=${`「${fact.text}」现在是${never ? '绝不' : '尽量不'}，点一下改成${never ? '尽量不' : '绝不'}`}
+      onClick=${() => setFactKind(fact.id, never ? 'preference' : 'bottom_line')}>${never ? '绝不' : '尽量不'}</button>
+  `;
+}
+
+function WontList({ items, editable, blocked }) {
+  const ed = useFactList('wont', { kind: 'bottom_line' });
+  const counts = items.map((x) => blocked.get(x.text.trim()));
+  const hasCounts = counts.some((n) => typeof n === 'number');
+  const max = Math.max(0, ...counts.map((n) => Number(n) || 0));
   return html`
     <div class="me-wall">
       ${items.map((x, i) => {
-        const n = Number(x.blocked) || 0;
+        const n = Number(counts[i]) || 0;
         return html`
-          <div key=${`${i}-${x.text}`} class=${cx('me-wl', !hasCounts && 'no-count')}>
-            ${ed.editing === i
-              ? html`<${InlineInput} initial=${x.text} placeholder="不碰什么" onSave=${(v) => ed.save(i, v)} onCancel=${() => ed.setEditing(null)} />`
-              : html`<button type="button" class="me-wl-t" disabled=${!editable} onClick=${() => ed.setEditing(i)} aria-label=${`改「${x.text}」`}>${x.text}${x.fromAuto ? html`<sup>小念补</sup>` : null}</button>`}
-            ${hasCounts ? html`<span class="me-wl-n">挡 ${n}</span>` : null}
-            ${editable && ed.editing !== i ? html`<button type="button" class="me-x" aria-label=${`删掉「${x.text}」`} onClick=${() => ed.remove(i)}><${Svg} paths=${ICON.x} stroke=${2} /></button>` : null}
-            ${hasCounts ? html`<svg class="me-wl-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
+          <div key=${x.id} class=${cx('me-wl', !hasCounts && 'no-count', x.kind !== 'bottom_line' && 'is-soft')}>
+            <${StrengthToggle} fact=${x} editable=${editable} />
+            ${ed.editing === x.id
+              ? html`<${InlineInput} initial=${x.text} placeholder="不碰什么" onSave=${(v) => ed.save(x, v)} onCancel=${() => ed.setEditing(null)} />`
+              : html`<button type="button" class="me-wl-t" disabled=${!editable} onClick=${() => ed.setEditing(x.id)} aria-label=${`改「${x.text}」`}>${x.text}${auto(x) ? html`<sup>小念补</sup>` : null}</button>`}
+            ${hasCounts ? html`<span class="me-wl-n">${x.kind === 'bottom_line' ? `挡 ${n}` : ''}</span>` : null}
+            ${editable && ed.editing !== x.id ? html`<button type="button" class="me-x" aria-label=${`删掉「${x.text}」`} onClick=${() => dropFact(x.id)}><${Svg} paths=${ICON.x} stroke=${2} /></button>` : null}
+            ${hasCounts && x.kind === 'bottom_line' ? html`<svg class="me-wl-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
               <rect class="bg" x="0" y="0" width="100" height="4" rx="2" />
               ${n ? html`<rect class="fg" x="0" y="0" width=${max ? (n / max) * 100 : 0} height="4" rx="2" />` : null}
             </svg>` : null}
           </div>`;
       })}
       ${ed.editing === 'new'
-        ? html`<div class="me-wl no-count"><${InlineInput} placeholder="比如：不露脸口播" onSave=${(v) => ed.save('new', v)} onCancel=${() => ed.setEditing(null)} /></div>`
+        ? html`<div class="me-wl no-count"><span class="me-str is-never">绝不</span><${InlineInput} placeholder="比如：不露脸口播" onSave=${(v) => ed.save(null, v)} onCancel=${() => ed.setEditing(null)} /></div>`
         : editable ? html`<button type="button" class="me-add-row" onClick=${() => ed.setEditing('new')}>+ 加一条</button>` : null}
-      ${!items.length && ed.editing !== 'new' ? html`<p class="me-cc-empty">写下不想碰的，小念挑卡时直接挡掉。</p>` : null}
+      ${!items.length && ed.editing !== 'new' ? html`<p class="me-cc-empty">写下不想碰的。「绝不」碰到就挡掉，「尽量不」只往后排。</p>` : null}
     </div>
   `;
+}
+
+/* ---------- 现实限制 ---------- */
+
+/** 到哪天为止：点日期改，清掉就一直有效。 */
+function UntilField({ fact, editable }) {
+  const [open, setOpen] = useState(false);
+  const until = dayText(fact.validUntil);
+  if (open) {
+    return html`
+      <span class="me-until is-editing">
+        <input type="date" aria-label=${`「${fact.text}」到哪天为止`} value=${fact.validUntil ? String(fact.validUntil).slice(0, 10) : ''}
+          onChange=${(e) => { setOpen(false); setFactUntil(fact.id, e.currentTarget.value); }}
+          onKeyDown=${(e) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); } }} />
+        ${fact.validUntil ? html`<button type="button" class="me-link" onClick=${() => { setOpen(false); setFactUntil(fact.id, null); }}>一直有效</button>` : null}
+        <button type="button" class="me-link" onClick=${() => setOpen(false)}>算了</button>
+      </span>`;
+  }
+  if (until) return html`<button type="button" class="me-until" disabled=${!editable} onClick=${() => setOpen(true)}>到 ${until}，到期就恢复</button>`;
+  if (fact.capability) return html`<span class="me-until is-quiet">过段时间问问你还是不是这样</span>`;
+  return editable ? html`<button type="button" class="me-until is-ask" onClick=${() => setOpen(true)}>到哪天？</button>` : null;
 }
 
 function LimitList({ items, editable }) {
-  const ed = useListEditor('limits', items);
+  const ed = useFactList('limits', { kind: 'stage_limit' });
   return html`
     <div class="me-lim">
-      ${items.map((x, i) => html`
-        <div key=${`${i}-${x.text}`} class="me-lim-i">
+      ${items.map((x) => html`
+        <div key=${x.id} class="me-lim-i">
           <${Svg} paths=${ICON.chev} />
-          ${ed.editing === i
-            ? html`<${InlineInput} initial=${x.text} placeholder="什么限制" onSave=${(v) => ed.save(i, v)} onCancel=${() => ed.setEditing(null)} />`
-            : html`<button type="button" class="me-lim-t" disabled=${!editable} onClick=${() => ed.setEditing(i)} aria-label=${`改「${x.text}」`}>${x.text}</button>`}
-          ${editable && ed.editing !== i ? html`<button type="button" class="me-x" aria-label=${`删掉「${x.text}」`} onClick=${() => ed.remove(i)}><${Svg} paths=${ICON.x} stroke=${2} /></button>` : null}
+          <span class="me-lim-b">
+            ${ed.editing === x.id
+              ? html`<${InlineInput} initial=${x.text} placeholder="什么限制" onSave=${(v) => ed.save(x, v)} onCancel=${() => ed.setEditing(null)} />`
+              : html`<button type="button" class="me-lim-t" disabled=${!editable} onClick=${() => ed.setEditing(x.id)} aria-label=${`改「${x.text}」`}>${x.text}${auto(x) ? html`<sup>小念补</sup>` : null}</button>`}
+            <${UntilField} fact=${x} editable=${editable} />
+          </span>
+          ${editable && ed.editing !== x.id ? html`<button type="button" class="me-x" aria-label=${`删掉「${x.text}」`} onClick=${() => dropFact(x.id)}><${Svg} paths=${ICON.x} stroke=${2} /></button>` : null}
         </div>`)}
       ${ed.editing === 'new'
-        ? html`<div class="me-lim-i"><${Svg} paths=${ICON.chev} /><${InlineInput} placeholder="比如：工作日晚上精力有限" onSave=${(v) => ed.save('new', v)} onCancel=${() => ed.setEditing(null)} /></div>`
+        ? html`<div class="me-lim-i"><${Svg} paths=${ICON.chev} /><${InlineInput} placeholder="比如：这个月只有周末有空" onSave=${(v) => ed.save(null, v)} onCancel=${() => ed.setEditing(null)} /></div>`
         : editable ? html`<button type="button" class="me-add-row" onClick=${() => ed.setEditing('new')}>+ 加一条</button>` : null}
-      ${!items.length && ed.editing !== 'new' ? html`<p class="me-cc-empty">比如「工作日晚上精力有限」。</p>` : null}
+      ${!items.length && ed.editing !== 'new' ? html`<p class="me-cc-empty">比如「工作日晚上精力有限」。写上到哪天，到期就恢复。</p>` : null}
     </div>
   `;
 }
 
-export function HandSection({ me, authenticated }) {
-  const c = me.conditions || { invest: {}, have: [], wont: [], limits: [] };
-  const { drawer, handFocus } = slices.me.value;
-  const chatting = authenticated && drawer?.mode === 'cond';
-  const wont = c.wont || [];
-  const max = Math.max(0, ...wont.map((x) => Number(x.blocked) || 0));
-  const week = me.stats?.blockedWeek ?? (wont.some((x) => typeof x.blocked === 'number') ? wont.reduce((s, x) => s + (Number(x.blocked) || 0), 0) : null);
+/* ---------- 你的牌面 ---------- */
+
+export function HandSection({ me, memory, authenticated, canChat }) {
+  const hand = handOf(memory);
+  const { handFocus } = slices.me.value;
+  const blocked = new Map((me.conditions?.wont || []).filter((x) => typeof x.blocked === 'number').map((x) => [String(x.text).trim(), x.blocked]));
+  const week = me.stats?.blockedWeek ?? null;
   return html`
     <section class="me-section" aria-label="你的牌面">
       <div class="me-sec-head">
         <h2 class="me-sec-title">你的牌面 <small>写卡时一张张对着看，点哪改哪</small></h2>
-        ${authenticated ? html`<button type="button" class=${cx('me-link', chatting && 'is-active')} onClick=${startConditionsChat}>跟小念聊聊更新</button>` : null}
+        ${canChat ? html`<button type="button" class="me-link" onClick=${() => chatAbout(null)}>跟小念聊聊更新</button>` : null}
       </div>
       <div class="me-hand">
-        <${InvestCard} c=${c} editable=${authenticated} focused=${handFocus === 'invest'} />
-        <${HaveCard} items=${c.have || []} editable=${authenticated} focused=${handFocus === 'have'} />
+        <${InvestCard} invest=${me.conditions?.invest || {}} editable=${authenticated} focused=${handFocus === 'invest'} />
+        <${HaveCard} items=${hand.have} editable=${authenticated} focused=${handFocus === 'have'} />
         <div class="me-cc me-cc-wall">
           <div id="me-hand-wont" class=${cx('me-wall-col', handFocus === 'wont' && 'is-focus')}>
             <div class="me-cc-h"><h3><${Svg} paths=${ICON.shield} />不碰的</h3>${week ? html`<span>本周替你挡掉 ${week} 条</span>` : null}</div>
-            <${WontList} items=${wont} editable=${authenticated} max=${max} />
+            <${WontList} items=${hand.wont} editable=${authenticated} blocked=${blocked} />
           </div>
           <div id="me-hand-limits" class=${cx('me-wall-col', handFocus === 'limits' && 'is-focus')}>
             <div class="me-cc-h"><h3><${Svg} paths=${ICON.wall} />现实限制</h3></div>
-            <${LimitList} items=${c.limits || []} editable=${authenticated} />
+            <${LimitList} items=${hand.limits} editable=${authenticated} />
           </div>
+          ${hand.scoped ? html`<p class="me-scope-note">另有 ${hand.scoped} 条只对某一件事生效，写在「目标」里那件事的卡上。</p>` : null}
         </div>
       </div>
     </section>

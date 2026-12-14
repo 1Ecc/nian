@@ -1,3 +1,4 @@
+import { NoteForm } from './NoteForm.js';
 import { useState } from 'preact/hooks';
 import { formatAt, safeUrl } from '../../core/format.js';
 import { html } from '../../core/html.js';
@@ -5,7 +6,7 @@ import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { Dialog } from '../../ui/Dialog.js';
 import {
-  addTrialNote, addWaitCondition, closeDetail, dropWait, openLaunch, openShare,
+  addWaitCondition, closeDetail, dropWait, openLaunch, openShare,
   removeWaitCondition, reopenLedger, settleTrial, toggleStep,
 } from './actions.js';
 import { CardSnapshot } from './CardSnapshot.js';
@@ -31,26 +32,6 @@ function NoteTimeline({ notes }) {
         <ol class="timeline">${older.map(row)}</ol>
       </details>
     ` : null}
-  `;
-}
-
-function NoteForm({ trialId }) {
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async (e) => {
-    e.preventDefault();
-    const value = text.trim();
-    if (!value || busy) return;
-    setBusy(true);
-    if (await addTrialNote(trialId, value)) setText('');
-    setBusy(false);
-  };
-  return html`
-    <form class="inline-form" onSubmit=${submit}>
-      <input class="input" aria-label="随手记一句" placeholder="随手记一句进展或卡点（回车记入）" required
-        value=${text} onInput=${(e) => setText(e.currentTarget.value)} />
-      <${Button} type="submit" size="sm" busy=${busy}>记一笔</${Button}>
-    </form>
   `;
 }
 

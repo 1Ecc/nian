@@ -89,7 +89,13 @@ test('只认内存清单里的路径：越界、缺失和非法编码都不处�
   }
 });
 
-test('本机开发：web 目录改动后重新生成版本号', async () => {
+test('本机开发：收到 web 目录改动事件后重新生成版本号', async t => {
+  let onChange;
+  t.mock.method(fs, 'watch', (dir, options, listener) => {
+    assert.equal(options.recursive, true);
+    onChange = listener;
+    return { unref() {} };
+  });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nian-web-'));
   fs.writeFileSync(path.join(dir, 'index.html'), '<script type="importmap">{"imports":{}}</script><script type="module" src="main.js"></script>');
   fs.writeFileSync(path.join(dir, 'main.js'), "import './a.js';\n");
@@ -102,6 +108,7 @@ test('本机开发：web 目录改动后重新生成版本号', async () => {
   };
   const before = versionOf();
   fs.writeFileSync(path.join(dir, 'a.js'), 'export const a = 2;\n');
+  onChange('change', 'a.js');
   let after = before;
   for (let i = 0; i < 40 && after === before; i += 1) {
     await new Promise(r => setTimeout(r, 50));

@@ -18,7 +18,10 @@ export async function startFirstRound() {
   try {
     const out = await client.startFirstRound();
     applyServerState(out?.today || out?.run ? out : await client.getState());
-    toast('今天的卡写好了。之后每天的卡需要连上你自己的模型');
+    const n = Number(out?.cards ?? out?.firstRound?.cards ?? slices.server.peek().today?.cards?.length ?? 0);
+    toast(n > 0
+      ? `小念请客写了 ${n} 张卡。之后每天的卡，接上你自己的模型就行`
+      : '今天没挑到跟你直接有关的事，这次不算用掉，换个时间或补一句「我」再试');
   } catch (err) {
     report(err);
     try { applyServerState(await client.getState()); } catch { /* 下次刷新再说 */ }

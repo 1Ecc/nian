@@ -105,6 +105,14 @@ function listShifts(db, { from, to, stage, kind }) {
   }).sort((a, b) => b.day.localeCompare(a.day) || b.count - a.count);
 }
 
+export function latestPublicShifts(db, day) {
+  const { day: latest } = db.get(observed + `SELECT MAX(o.day) AS day FROM observations o
+    LEFT JOIN kv p ON p.k='public_sift:' || o.day
+    WHERE p.k IS NULL OR (json_extract(p.v,'$.ready') AND NOT COALESCE(json_extract(p.v,'$.degraded'),0))`,
+  '0000-00-00', day, '0000-00-00', day);
+  return latest ? listShifts(db, { from: latest, to: latest }) : [];
+}
+
 function getShift(db, id) {
   const row = db.get(`SELECT ${shiftColumns} FROM shifts s WHERE s.id = ? AND ${formedShift} AND ${hasEvidence}`, id);
   if (!row) throw new UserError('没有这条变化', 404);

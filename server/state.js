@@ -1,6 +1,10 @@
 // 给前端的数据：一次取全“今日、跟进、信号、我”四页要用的东西；信号页的明细另有接口按需取。
 import { visibleItems, visibleSources } from './visibility.js';
 import { firstRoundStatus } from './first-round.js';
+import { firstMeetStatus } from './platform-welcome.js';
+import { openDialog } from './me-dialog.js';
+import { learnedToday } from './discoveries.js';
+import { DAILY_LIMIT_NOTE } from './llm/budget.js';
 import { memberSignals } from './signal-cache.js';
 import { channels, safePushError } from './push.js';
 import { getProfile, profileMissing, profileReady } from './profile.js';
@@ -8,7 +12,8 @@ import { dayOf, daysBetween, shiftDay } from './util.js';
 import { getSettings } from './settings.js';
 import { sourceRunnable, sourceWebsite } from './pipeline/sources.js';
 
-import { getMe } from './me.js';
+import { cardWhy } from './memory-context.js';
+import { ensureMe, getMe } from './me.js';
 import { sourceStats, sourcesView } from './source-pool.js';
 import { funnel, listShifts } from './signals.js';
 import { cardSnapshot, trialDay, waitView } from './follow-views.js';
@@ -18,14 +23,26 @@ export { funnel, listItems, listShifts } from './signals.js';
 const fmt = (n) => Number(n).toLocaleString('en-US');
 const slotOrder = { awaken: 0, main: 1, wild: 2 };
 
+function reasonForEmptyDay(run, stats, llm) {
+  if (run?.stage === 'failed') return 'run_failed';
+  if (stats.pending?.missing === 'provider' || (llm.name === 'none' && run?.stage !== 'done')) return 'no_model';
+  if (run?.stage === 'done' || run?.stage === 'awaiting-public') {
+    if (stats.emptyReason === 'daily_token_limit' || run.note === DAILY_LIMIT_NOTE) return 'daily_token_limit';
+    if (stats.translate) return stats.translate.emptyReason ?? 'no_match';
+  }
+  return 'not_yet';
+}
+
 function cardsOf(db, from, to) {
   return db.all(
-    `SELECT c.id, c.day, c.body, c.shift_id, d.verdict, d.reason, d.decided_at FROM cards c LEFT JOIN decisions d ON d.card_id = c.id AND d.user_id = c.user_id
+    `SELECT c.id, c.day, c.body, c.refs_json, c.shift_id, d.verdict, d.reason, d.decided_at FROM cards c LEFT JOIN decisions d ON d.card_id = c.id AND d.user_id = c.user_id
      WHERE c.user_id = $user AND c.day BETWEEN ? AND ? ORDER BY c.day DESC, c.rank`,
     from, to,
-  ).map(r => ({
-    day: r.day, card: { id: r.id, shiftId: r.shift_id, ...cardSnapshot(r.body), decision: r.verdict ? { v: r.verdict, reason: r.reason, at: r.decided_at } : null },
-  }));
+  ).map(r => {
+    const card = cardSnapshot(r.body);
+    return { day: r.day, card: { id: r.id, shiftId: r.shift_id, ...card, why: cardWhy(r.refs_json, card.slot),
+      decision: r.verdict ? { v: r.verdict, reason: r.reason, at: r.decided_at } : null } };
+  });
 }
 
 // 用户每天花在拍板上的时间：从当天第一次看到卡，到当天最后一次拍板。按拍板发生的那天算，
@@ -46,8 +63,9 @@ function minutesSpent(db, tz, from, to) {
   return ms;
 }
 
-export function buildState({ db, config, llm, day, ctx }) {
-  const profile = getProfile(db, config);
+export function buildState({ db, config, llm, day, ctx, now = () => new Date() }) {
+  ensureMe(db, config, day);
+  const profile = getProfile(db, config, day);
   const settings = getSettings(db, config, profile);
   profile.pushTime = settings.pushTime;
   const runRow = db.get('SELECT * FROM user_runs WHERE user_id = $user AND day = ?', day);
@@ -80,6 +98,7 @@ export function buildState({ db, config, llm, day, ctx }) {
 
   const canManage = db.user?.role === 'owner';
   const statsOf = sourceStats(db, visibleItems, day);
+  const staleBefore = Date.now() - 36 * 60 * 60 * 1000;
   const sources = db.all(`WITH scanned AS (
     SELECT source_id, COUNT(*) AS n, COUNT(*) FILTER (WHERE NULLIF(shift_id, '') IS NOT NULL
       OR (public_shift_id IS NULL AND shared_shift_id=legacy_shift_id AND rescued=0)) AS used
@@ -102,6 +121,8 @@ export function buildState({ db, config, llm, day, ctx }) {
         runnable: sourceRunnable({ ...s, config: cfg }, config),
         scanned: s.scanned, picked: s.picked, ratio: s.scanned > 0 ? +(s.picked / s.scanned * 100).toFixed(1) : null,
         lastSuccessAt: s.last_ok_at, lastErrorAt: s.last_error_at, consecutiveFailures: s.consecutive_failures || 0, error: s.last_error,
+        ...(isPublic && { health: { lastOkAt: s.last_ok_at, consecutiveFailures: s.consecutive_failures || 0,
+          lastError: s.last_error, stale: !(Date.parse(s.last_ok_at) >= staleBefore) } }),
         websiteUrl: sourceWebsite(s, cfg),
       };
     });
@@ -114,6 +135,7 @@ export function buildState({ db, config, llm, day, ctx }) {
   const todayCards = cards.map((c) => ({ ...c, slot: c.slot || 'main' }))
     .sort((a, b) => slotOrder[a.slot] - slotOrder[b.slot]);
   const coreCards = todayCards.filter((c) => c.slot === 'awaken' || c.slot === 'main');
+  const mainCards = todayCards.filter(c => c.slot === 'main').length;
   const finishedAt = coreCards.every((c) => c.decision)
     ? coreCards.reduce((last, c) => !last || c.decision.at > last ? c.decision.at : last, null)
     : null;
@@ -136,11 +158,12 @@ export function buildState({ db, config, llm, day, ctx }) {
     counts: { today: funnel(db, day, day), week: funnel(db, weekFrom, day) },
     emergingItems: listShifts(db, { from: day, to: day, stage: 'emerging' }),
   }));
-  const { eligible, used, waitingPublic } = firstRoundStatus({ db, config, llm, day, ctx });
+  const { eligible, used, reason, attemptsLeft, waitingPublic } = firstRoundStatus({ db, config, llm, day, ctx });
   const emptyNote = cards.length ? '' : (db.kvGet(`empty:${day}`) || '');
   return {
     brand: 'nian',
-    firstRound: { eligible, used, ...(waitingPublic && { waitingPublic: true }) },
+    firstRound: { eligible, used, reason, attemptsLeft, ...(waitingPublic && { waitingPublic: true }) },
+    firstMeet: firstMeetStatus({ db, config, llm, day, ctx }),
     settings,
     day,
     maxCards: config.maxCards,
@@ -156,11 +179,14 @@ export function buildState({ db, config, llm, day, ctx }) {
     finishedAt: lastDecided,
     today: {
       day,
+      learned: learnedToday(db, day),
       scannedCount: stats.scanned || 0,
-      qualifiedCount: todayCards.filter((c) => c.slot === 'main').length,
+      qualifiedCount: mainCards,
+      nearMisses: mainCards ? [] : db.kvGet(`near:${day}`, []).slice(0, 3),
       status: runRow?.stage || '',
       statusReason: runRow?.note || runRow?.error || '',
       emptyNote,
+      emptyReason: cards.length ? null : reasonForEmptyDay(runRow, stats, llm),
       seenAt,
       finishedAt,
       cards: todayCards,
@@ -185,7 +211,7 @@ export function buildState({ db, config, llm, day, ctx }) {
     funnel: counts,
     drops,
     signals: { funnel: counts, shifts: counts.today.formed, emerging: counts.today.emerging, emergingItems, sources, drops },
-    me: getMe(db, config, day),
+    me: { ...getMe(db, config, day), openDialog: openDialog(db, now()) },
     push: {
       channels: channels(config).map((c) => ({ id: c.id, name: c.name })),
       last: lastPush ? { day: lastPush.day, channel: lastPush.channel, body: lastPush.body, sentAt: lastPush.sent_at, ok: Boolean(lastPush.ok), error: safePushError(lastPush.error) } : null,

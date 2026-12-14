@@ -10,6 +10,9 @@ import { openSettings } from '../settings/index.js';
 import { refreshState, runNow } from '../shared/run.js';
 import { canScanManually } from '../../core/permissions.js';
 import { consumeJump, startFirstRound } from './actions.js';
+import { openChat } from '../memory/actions.js';
+import { gapFocus } from '../memory/model.js';
+import { MemoryChat } from '../memory/MemoryChat.js';
 import { Deck, clampIndex } from './Deck.js';
 import { CapacityNote } from './CapacityNote.js';
 import { ScanStage } from './ScanStage.js';
@@ -60,12 +63,7 @@ function Banners({ head, scanning }) {
           : html`<span class="faint">到写卡时间会自动再试</span>`}
       </div>
     ` : null}
-    ${!head.hasModel && !head.firstRound ? html`
-      <div class="state-banner warn">
-        <span>还没有启用的模型连接，连接好模型后就能自动整理并写卡。</span>
-        <${Button} size="sm" variant="primary" onClick=${() => openSettings('models')}>配置模型</${Button}>
-      </div>
-    ` : null}
+
   `;
 }
 
@@ -85,20 +83,59 @@ function DueLines({ list }) {
   `;
 }
 
+/** 空卡日的第 2、3 级：挑卡时离入选最近的几条（零额外 token）+ 一个能让明天更准的问题。 */
+function NearMisses({ server }) {
+  const near = server.today?.nearMisses || [];
+  if (!near.length) return null;
+  return html`
+    <div class="near-misses">
+      <p class="near-misses-k">离入选最近的几条</p>
+      <ul>
+        ${near.map((n) => html`<li key=${n.shiftId || n.title}><span class="near-t">${n.title}</span><span class="near-r">${n.reason}</span></li>`)}
+      </ul>
+    </div>
+  `;
+}
+
+function EmptyAsk({ server }) {
+  const gap = server.me?.memory?.know?.gap;
+  const goals = server.profile?.goals || [];
+  const canChat = Boolean(server.llm?.live) && Boolean(server.me?.memory);
+  const q = gap?.question
+    ? `今天没挑到，可能是我还不知道：${gap.question}`
+    : goals.length ? '今天没挑到，可能是我还不知道你最想帮谁、现在卡在哪。说一句，明天就用上。' : '小念还不知道你最近在琢磨什么。说一句，明天就按它挑。';
+  return html`
+    <div class="empty-ask">
+      <p>${q}</p>
+      ${canChat
+        ? html`<${Button} size="sm" onClick=${() => openChat({ scene: 'empty', focus: gap ? gapFocus(gap) : { key: 'intent' } })}>说一句</${Button}>`
+        : html`<a class="btn sm" href="#/me">去「我」说一句</a>`}
+    </div>
+  `;
+}
+
 /** 今天没有卡：说明为什么，给下一步。 */
 function EmptyDeck({ head, server }) {
+  const noModelYet = !head.hasModel && !server.run?.finishedAt;
+  const note = server.today?.emptyNote || (head.hasModel ? server.run?.note : '') || (noModelYet ? '' : '每一条看过的原始信号去了哪里、为什么被略过，都可以在信号页里查到。');
   return html`
     <div class="today-card">
-      <p>${server.today?.emptyNote || server.run?.note || '每一条看过的原始信号去了哪里、为什么被略过，都可以在信号页里查到。'}</p>
-      <${CapacityNote} energy=${computeEnergySummary(server)} block canScan=${head.canScan} />
+      ${note ? html`<p>${note}</p>` : null}
+      ${head.firstRound ? html`
+        <ul class="first-round-terms">
+          <li>只送一次：用平台的模型，按你在「我」里说的写今天的卡。</li>
+          <li>没挑到跟你有关的事，这次不算用掉，可以再试一次。</li>
+          <li>之后每天到点写卡，需要接上你自己的模型（DeepSeek、通义等都行，几分钟配好）。</li>
+        </ul>
+      ` : null}
+      ${head.hasModel ? html`<${CapacityNote} energy=${computeEnergySummary(server)} block canScan=${head.canScan} />` : null}
       ${head.firstRound?.waitingPublic ? html`<p class="settings-note">今天的公共信号还在整理，${server.settings?.publicAt || '06:00'} 之后再来生成。</p>` : null}
       <div class="empty-card-actions">
         ${head.firstRound ? html`
           <${Button} size="sm" variant="primary" busy=${head.isBusyRun} busyLabel="正在写卡…"
-            disabled=${Boolean(head.firstRound.waitingPublic)} onClick=${startFirstRound}>生成今天的卡</${Button}>
-          <a class="btn sm" href="#/me">先完善「我」</a>
+            disabled=${Boolean(head.firstRound.waitingPublic)} onClick=${startFirstRound}>用这次免费写卡</${Button}>
         ` : null}
-        ${!head.hasModel ? html`<${Button} size="sm" variant=${head.firstRound ? undefined : 'primary'} onClick=${() => openSettings('models')}>去配置模型</${Button}>` : null}
+        ${!head.hasModel ? html`<${Button} size="sm" variant=${head.firstRound ? undefined : 'primary'} onClick=${() => openSettings('models')}>接上我的模型</${Button}>` : null}
         ${head.hasModel && head.canScan && !head.runError ? html`
           <${Button} size="sm" variant="primary" busy=${head.isBusyRun} busyLabel="正在扫描…" onClick=${runNow}>立即扫描今天</${Button}>
         ` : null}
@@ -106,6 +143,7 @@ function EmptyDeck({ head, server }) {
         <a class="btn sm" href="#/signals">去信号页看看</a>
       </div>
     </div>
+    ${head.hasModel || server.run?.finishedAt ? html`<${NearMisses} server=${server} /><${EmptyAsk} server=${server} />` : null}
   `;
 }
 
@@ -144,6 +182,7 @@ function TodayDeckPage({ server }) {
       <${Banners} head=${head} scanning=${scanning} />
       <${DueLines} list=${getDueTrials(server)} />
       ${body}
+      <${MemoryChat} />
     </div>
   `;
 }

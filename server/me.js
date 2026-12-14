@@ -1,11 +1,14 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { feedback } from './feedback.js';
 import { UserError } from './follow.js';
-import { dimNames, hoursFromDays, initializeMe, projectProfile } from './me-profile.js';
+import { replaceCondition, updateInvestment } from './me-profile.js';
 import { getProfile } from './profile.js';
+import { hasProfileText } from './profile-values.js';
 import { DimensionDraft, investment } from './pipeline/schemas.js';
 import { dayOf, nowIso, shiftDay } from './util.js';
+import { directionId, directions } from './memory-directions.js';
+import { effectiveMemory, invalidateMemory, memoryConditions, memoryFingerprint, memoryKey, memoryView, portraitFingerprint, migrateMemory, projectMemory, retireMemory, saveFact, saveIntent } from './memory.js';
 
 export function input(schema, value) {
   const result = schema.safeParse(value);
@@ -13,21 +16,43 @@ export function input(schema, value) {
   return result.data;
 }
 
-export function ensureMe(db, config) {
-  initializeMe(db, getProfile(db, config));
+export function ensureMe(db, config, day = dayOf(new Date(), config.tz)) {
+  if (!db.kvGet('memory_migrated')) db.tx(() => migrateMemory(db, getProfile(db, config, day), day));
 }
 
-export function dimension(db, id) {
-  const r = db.get('SELECT * FROM me_dimensions WHERE user_id = $user AND id=?', id);
-  if (!r) throw new UserError('没有这个维度', 404);
-  const events = db.all('SELECT * FROM me_dimension_events WHERE user_id = $user AND dim_id=? AND revoked=0 ORDER BY created_at DESC,rowid DESC', id);
-  return dimensionView(r, events);
+const canonicalDirection = id => directions.find(d => d.id === directionId(id));
+const inDirection = (row, id) => JSON.parse(row.source_refs_json).some(ref => directionId(ref.dimension) === id);
+
+function directionRows(db, id, day) {
+  const { intents, facts } = effectiveMemory(db, day);
+  return {
+    intents: intents.filter(i => JSON.parse(i.tags_json).includes(id)),
+    backgrounds: facts.filter(f => f.kind === 'background' && inDirection(f, id)),
+  };
 }
 
-function dimensionView(r, events) {
-  return { id: r.id, name: dimNames[r.id], lit: Boolean(r.lit), updatedAt: r.updated_at, summary: r.summary, about: r.about,
-    goals: JSON.parse(r.goals_json), timeline: events.map(e => ({ id: e.id, dateLabel: e.date_label, kind: e.kind,
+function dimensionView(db, direction, rows, events) {
+  const { intents, backgrounds } = rows;
+  const goals = intents.map(row => row.text);
+  const about = [...backgrounds].reverse().map(row => row.text).join('\n');
+  const saved = db.kvGet(`memory_dimension_summary:${direction.id}`);
+  const legacy = saved === null && (goals.length || about) ? db.all('SELECT id,summary FROM me_dimensions WHERE user_id=$user AND lit=1 ORDER BY updated_at DESC,rowid DESC')
+    .find(row => directionId(row.id) === direction.id && hasProfileText(row.summary))?.summary : '';
+  const dated = [...intents, ...backgrounds, ...events].map(row => row.updated_at ?? row.created_at);
+  return { id: direction.id, name: direction.name, lit: Boolean(about || goals.length || saved || events.length),
+    updatedAt: dated.sort().at(-1) ?? null, about, goals, summary: saved || legacy || goals[0] || about.slice(0, 240),
+    timeline: events.map(e => ({ id: e.id, dateLabel: e.date_label, kind: e.kind,
       title: e.title, detail: e.detail, revocable: Boolean(e.revocable), createdAt: e.created_at })) };
+}
+
+function activeEvents(db) {
+  return db.all('SELECT * FROM me_dimension_events WHERE user_id=$user AND revoked=0 ORDER BY created_at DESC,rowid DESC');
+}
+
+export function dimension(db, id, day = nowIso().slice(0, 10)) {
+  const direction = canonicalDirection(id);
+  if (!direction) throw new UserError('没有这个维度', 404);
+  return dimensionView(db, direction, directionRows(db, direction.id, day), activeEvents(db).filter(e => directionId(e.dim_id) === direction.id));
 }
 
 export function proposalView(p) {
@@ -37,19 +62,21 @@ export function proposalView(p) {
 }
 
 export function getMe(db, config, day = dayOf(new Date(), config.tz)) {
-  ensureMe(db, config);
-  const rows = db.all('SELECT * FROM me_dimensions WHERE user_id = $user ORDER BY lit DESC, CASE WHEN lit=1 THEN updated_at END DESC,rowid');
-  const events = Map.groupBy(db.all('SELECT * FROM me_dimension_events WHERE user_id = $user AND revoked=0 ORDER BY created_at DESC,rowid DESC'), e => e.dim_id);
-  const dimensions = rows.map(row => dimensionView(row, events.get(row.id) ?? []));
-  const conditions = db.kvGet('me_conditions');
+  ensureMe(db, config, day);
+  const events = Map.groupBy(activeEvents(db), e => directionId(e.dim_id));
+  const dimensions = directions.map(d => dimensionView(db, d, directionRows(db, d.id, day), events.get(d.id) ?? []))
+    .sort((a, b) => Number(b.lit) - Number(a.lit) || (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+  const effective = effectiveMemory(db, day);
+  const conditions = memoryConditions(effective);
   const { byText, blockedWeek } = weeklyWontHits(db, day);
-  const pendingDiscoveries = db.all("SELECT * FROM learned_proposals WHERE user_id = $user AND status='pending' ORDER BY created_at DESC,rowid").map(proposalView);
+  const pendingDiscoveries = db.all("SELECT * FROM learned_proposals WHERE user_id=$user AND status='pending' ORDER BY created_at DESC,rowid").map(proposalView);
   return {
     dimensions,
     conditions: { ...conditions, wont: conditions.wont.map(row => ({ ...row, blocked: byText.get(row.text.trim()) ?? 0 })) },
     pendingDiscoveries,
-    portrait: portraitView(db.kvGet('me_portrait'), portraitBasis({ dimensions, conditions })),
+    portrait: portraitView(db.kvGet('me_portrait'), portraitFingerprint(effective)),
     stats: { ...meStats(db), blockedWeek },
+    memory: memoryView(db, day),
   };
 }
 
@@ -59,6 +86,7 @@ function weeklyWontHits(db, day) {
   for (let offset = 0; offset < 7; offset++) {
     const counts = db.kvGet(`wont_hits:${shiftDay(day, -offset)}`, {});
     for (const [text, count] of Object.entries(counts)) {
+      if (!hasProfileText(text)) continue;
       byText.set(text, (byText.get(text) ?? 0) + count);
       blockedWeek += count;
     }
@@ -66,88 +94,131 @@ function weeklyWontHits(db, day) {
   return { byText, blockedWeek };
 }
 
-/** 画像依据的指纹：点亮维度的三块内容 + 条件。变了就说明小念写的那段话过时了。 */
-export function portraitBasis({ dimensions, conditions }) {
-  const lit = dimensions.filter(d => d.lit).map(({ id, summary, about, goals }) => ({ id, summary, about, goals }));
-  return createHash('sha256').update(JSON.stringify({ lit, conditions })).digest('hex').slice(0, 16);
-}
-
 function portraitView(saved, basis) {
   if (!saved) return null;
   const { headline, tags, lines, writtenAt } = saved;
-  return { headline, tags, lines, writtenAt, stale: saved.basis !== basis };
+  return { id: saved.id ?? null, headline, tags, lines, writtenAt, stale: saved.basis !== basis };
 }
 
-/** 「关于你」卡底部的几个数：认识多久、聊过几次、看过几次拍板。 */
 function meStats(db) {
   const since = db.get(`SELECT MIN(t) AS t FROM (
-    SELECT MIN(created_at) AS t FROM me_dimension_events WHERE user_id = $user
-    UNION ALL SELECT MIN(decided_at) FROM decisions WHERE user_id = $user
-    UNION ALL SELECT created_at FROM users WHERE id = $user)`)?.t ?? null;
-  const talks = db.get("SELECT COUNT(*) AS n FROM me_dimension_events WHERE user_id = $user AND kind='dialog'").n;
-  const decisions = db.get('SELECT COUNT(*) AS n FROM decisions WHERE user_id = $user').n;
+    SELECT MIN(created_at) AS t FROM me_dimension_events WHERE user_id=$user
+    UNION ALL SELECT MIN(created_at) FROM me_revisions WHERE user_id=$user
+    UNION ALL SELECT MIN(decided_at) FROM decisions WHERE user_id=$user
+    UNION ALL SELECT created_at FROM users WHERE id=$user)`)?.t ?? null;
+  // 聊过的次数：记下过东西的对话会话（修订的证据里带 sessionId），加上早于记忆、没有修订可查的旧版方向对话。
+  const talks = db.get(`SELECT
+    (SELECT COUNT(DISTINCT json_extract(e.value, '$.sessionId')) FROM me_revisions r, json_each(r.evidence_json) e
+      WHERE r.user_id=$user AND r.source_type='dialog')
+    + (SELECT COUNT(*) FROM me_dimension_events d WHERE d.user_id=$user AND d.kind='dialog' AND NOT EXISTS (
+      SELECT 1 FROM me_revisions r, json_each(r.evidence_json) e WHERE r.user_id=$user AND json_extract(e.value, '$.eventId')=d.id)) AS n`).n;
+  const decisions = db.get('SELECT COUNT(*) AS n FROM decisions WHERE user_id=$user').n;
   return { since, talks, decisions };
 }
 
-export function storeDimension(db, id, draft, { day, kind, title, detail = '', addedAbout = '', addedGoal = '', addedSummary = '' }) {
-  dimension(db, id);
-  const { about, goals, summary } = input(DimensionDraft, draft);
+export function cleanDimensionDraft({ about, goals, summary }) {
+  return { about: hasProfileText(about) ? about : '', goals: goals.filter(hasProfileText), summary: hasProfileText(summary) ? summary : '' };
+}
+
+function removeDirection(db, row, id, meta) {
+  const tags = JSON.parse(row.tags_json).filter(tag => tag !== id);
+  if (tags.length) saveIntent(db, row.id, { tags }, meta);
+  else retireMemory(db, 'intent', row.id, meta);
+}
+
+export function storeDimension(db, id, draft, { day, kind, title, detail = '', addedAbout = '', addedGoal = '', addedSummary = '', refs = [] }) {
+  id = dimension(db, id, day).id;
+  const { about, goals, summary } = cleanDimensionDraft(input(DimensionDraft, draft));
   const at = nowIso();
-  db.run('UPDATE me_dimensions SET about=?,goals_json=?,summary=?,lit=1,updated_at=? WHERE user_id = $user AND id=?',
-    about, JSON.stringify(goals), summary, at, id);
-  db.run(`INSERT INTO me_dimension_events (user_id, id,dim_id,date_label,kind,title,detail,revocable,added_about,added_goal,added_summary,created_at)
-    VALUES ($user,?,?,?,?,?,?,?,?,?,?,?)`, randomUUID(), id, day, kind, title, detail, Number(kind === 'auto'), addedAbout, addedGoal, addedSummary, at);
+  const eventId = randomUUID();
+  const meta = { by: { dialog: 'dialog', auto: 'inferred' }[kind] ?? 'user',
+    sourceType: kind === 'auto' ? 'inferred' : 'said', refs: [{ dimension: id }, ...refs], evidence: [{ eventId }, ...refs] };
+  const { intents, backgrounds } = directionRows(db, id, day);
+  const byText = new Map(effectiveMemory(db, day).intents.map(row => [memoryKey(row.text), row]));
+  const keep = new Set(goals.map(memoryKey));
+  for (const row of intents) if (!keep.has(memoryKey(row.text))) removeDirection(db, row, id, meta);
+  for (const text of [...goals].reverse()) {
+    const row = byText.get(memoryKey(text));
+    if (!row) {
+      const added = saveIntent(db, null, { text, tags: [id], ...(id === 'far' && kind === 'dialog' && { stage: '在等' }) }, meta);
+      byText.set(memoryKey(text), added);
+    } else {
+      const tags = JSON.parse(row.tags_json);
+      if (!tags.includes(id)) saveIntent(db, row.id, { tags: [...tags, id] }, { ...meta, refs: undefined, sourceType: undefined });
+    }
+  }
+  const existing = new Map(backgrounds.map(row => [memoryKey(row.text), row]));
+  const unchanged = about === [...backgrounds].reverse().map(row => row.text).join('\n');
+  if (!unchanged) {
+    const lines = [...new Set(about.split('\n').map(s => s.trim()).filter(hasProfileText))];
+    const wanted = new Set(lines.map(memoryKey));
+    for (const row of backgrounds) {
+      if (wanted.has(memoryKey(row.text))) continue;
+      const kept = JSON.parse(row.source_refs_json).filter(ref => directionId(ref.dimension) !== id);
+      if (kept.some(ref => ref.dimension)) saveFact(db, row.id, {}, { ...meta, refs: kept, sourceType: undefined });
+      else retireMemory(db, 'fact', row.id, meta);
+    }
+    for (const line of lines) {
+      if (!existing.has(memoryKey(line)) && !keep.has(memoryKey(line))) saveFact(db, null, { kind: 'background', text: line }, meta);
+    }
+  }
+  db.kvSet(`memory_dimension_summary:${id}`, summary);
+  db.run(`INSERT INTO me_dimension_events (user_id,id,dim_id,date_label,kind,title,detail,revocable,added_about,added_goal,added_summary,created_at)
+    VALUES ($user,?,?,?,?,?,?,?,?,?,?,?)`, eventId, id, day, kind, title, detail, Number(kind === 'auto'),
+  addedAbout, hasProfileText(addedGoal) ? addedGoal : '', addedSummary, at);
 }
 
-export function resetDimension(db, id) {
-  dimension(db, id);
-  db.run("UPDATE me_dimensions SET lit=0,summary='',about='',goals_json='[]',updated_at=NULL WHERE user_id = $user AND id=?", id);
-  db.run('UPDATE me_dimension_events SET revoked=1 WHERE user_id = $user AND dim_id=?', id);
-  db.run('DELETE FROM me_dialog_sessions WHERE user_id = $user AND dim_id=?', id);
+export function resetDimension(db, id, day) {
+  id = dimension(db, id, day).id;
+  const aliases = db.all('SELECT id FROM me_dimensions WHERE user_id=$user').map(d => d.id).filter(alias => directionId(alias) === id);
+  const { intents, backgrounds } = directionRows(db, id, day);
+  for (const row of intents) removeDirection(db, row, id);
+  for (const row of backgrounds) {
+    const refs = JSON.parse(row.source_refs_json).filter(ref => directionId(ref.dimension) !== id);
+    if (refs.some(ref => ref.dimension)) saveFact(db, row.id, {}, { refs });
+    else retireMemory(db, 'fact', row.id);
+  }
+  db.kvSet(`memory_dimension_summary:${id}`, '');
+  for (const alias of new Set([...aliases, id, ...activeEvents(db).map(e => e.dim_id).filter(alias => directionId(alias) === id)])) {
+    db.run('UPDATE me_dimension_events SET revoked=1 WHERE user_id=$user AND dim_id=?', alias);
+    db.run('DELETE FROM me_dialog_sessions WHERE user_id=$user AND dim_id=?', alias);
+  }
 }
 
-export function revokeEvent(db, id, eventId) {
-  const dim = dimension(db, id);
-  const e = db.get('SELECT * FROM me_dimension_events WHERE user_id = $user AND id=? AND dim_id=?', eventId, id);
-  if (!e) throw new UserError('没有这条动态', 404);
+export function revokeEvent(db, id, eventId, day) {
+  const dim = dimension(db, id, day);
+  const e = db.get('SELECT * FROM me_dimension_events WHERE user_id=$user AND id=?', eventId);
+  if (!e || directionId(e.dim_id) !== dim.id) throw new UserError('没有这条动态', 404);
   if (!e.revocable) throw new UserError('只能撤回自动补充的动态', 409);
   if (e.revoked) return;
-  const about = dim.about.split('\n').filter(line => !e.added_about || line !== e.added_about).join('\n');
-  const goals = dim.goals.filter(g => g !== e.added_goal);
-  const summary = dim.summary === e.added_summary ? (goals[0] || about.slice(0, 240)) : dim.summary;
-  const lit = Boolean(about || goals.length || summary || dim.timeline.some(row => row.id !== eventId));
-  db.run('UPDATE me_dimensions SET about=?,goals_json=?,summary=?,lit=?,updated_at=? WHERE user_id = $user AND id=?',
-    about, JSON.stringify(goals), summary, Number(lit), nowIso(), id);
-  db.run('UPDATE me_dimension_events SET revoked=1 WHERE user_id = $user AND id=?', eventId);
-  feedback(db, 'revoke', 'dimension_event', eventId, { dimId: id });
+  const { intents, backgrounds } = directionRows(db, dim.id, day);
+  for (const row of intents) if (row.text === e.added_goal) removeDirection(db, row, dim.id);
+  for (const row of backgrounds) if (row.text === e.added_about) retireMemory(db, 'fact', row.id);
+  if (dim.summary === e.added_summary) db.kvSet(`memory_dimension_summary:${dim.id}`, '');
+  db.run('UPDATE me_dimension_events SET revoked=1 WHERE user_id=$user AND id=?', eventId);
+  feedback(db, 'revoke', 'dimension_event', eventId, { dimId: dim.id });
 }
 
 const entry = z.string().trim().min(1).max(200);
 const entries = z.array(z.union([entry, z.strictObject({ text: entry, fromAuto: z.boolean().optional() })])).max(40);
 const patch = z.strictObject({ invest: z.strictObject({
-  ...investment, days: z.array(z.number().min(0).max(24)).length(7).optional(), allowOverCap: z.boolean().optional(),
-}).optional(),
-  have: entries.optional(), wont: entries.optional(), limits: entries.optional() });
-export function storeConditions(db, body) {
+  hoursPerWeek: investment.hoursPerWeek.nullable(), budgetPerMonth: investment.budgetPerMonth.nullable(),
+  days: z.array(z.number().min(0).max(24)).length(7).optional(), allowOverCap: z.boolean().optional(),
+}).optional(), have: entries.optional(), wont: entries.optional(), limits: entries.optional() });
+export function storeConditions(db, body, meta) {
   const edit = input(patch, body);
   if (!Object.keys(edit).length || (edit.invest && !Object.keys(edit.invest).length)) throw new UserError('请选择要更新的条件');
-  const c = db.kvGet('me_conditions');
-  if (edit.invest) {
-    const { days, hoursPerWeek } = edit.invest;
-    Object.assign(c.invest, edit.invest);
-    if (days) c.invest.hoursPerWeek = hoursFromDays(days);
-    else if (hoursPerWeek !== undefined) delete c.invest.days;
-  }
-  for (const key of ['have', 'wont', 'limits']) {
-    if (edit[key]) c[key] = edit[key].map(v => typeof v === 'string' ? c[key].find(row => row.text === v) || { text: v } : v);
-  }
-  db.kvSet('me_conditions', c);
+  if (edit.invest) updateInvestment(db, edit.invest, { ...meta, clearDays: true });
+  for (const key of ['have', 'wont', 'limits']) if (edit[key]) replaceCondition(db, key, edit[key], meta);
 }
 
-export function updateMe(db, config, fn) {
-  ensureMe(db, config);
-  db.tx(() => {
-    fn();
-    projectProfile(db, getProfile(db, config));
+export function updateMe(db, config, fn, { day = dayOf(new Date(), config.tz), confirm = true } = {}) {
+  ensureMe(db, config, day);
+  return db.tx(() => {
+    const before = memoryFingerprint(effectiveMemory(db, day));
+    const result = fn();
+    projectMemory(db, day, { confirm });
+    if (before !== memoryFingerprint(effectiveMemory(db, day))) invalidateMemory(db);
+    return result;
   });
 }

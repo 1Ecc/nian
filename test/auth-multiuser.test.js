@@ -130,7 +130,7 @@ test('空实例仅认证白名单公开，首个注册账号进入普通用户�
   const state = await app.call('GET', '/api/state', { cookie: first.cookie });
   assert.equal(state.status, 200);
   assert.equal(state.body.profileReady, false);
-  assert.equal(state.body.me.dimensions.length, 7);
+  assert.equal(state.body.me.dimensions.length, 5);
   assert.ok(state.body.me.dimensions.every(d => !d.lit));
 });
 
@@ -513,14 +513,24 @@ function modelTransport(calls) {
     let data;
     if (model === 'sifter') data = { shifts: [{ title: marker, shift: '之前需要很多人，现在一人可验证', who: '个人',
       kind: '作品', items: [1, 2, 3, 4] }], ignored: [] };
-    if (model === 'writer') data = { cards: [cardDraft('S1', { title: marker, signals: [1, 2, 3, 4] })], skipped: [], waitChecks: [], emptyNote: '' };
+    if (model === 'writer') {
+      const intentId = input.match(new RegExp(`念头 (i\\d+)：${marker}目标`))?.[1];
+      data = { cards: [cardDraft('S1', { intentId, title: marker, signals: [1, 2, 3, 4] })], skipped: [], waitChecks: [], emptyNote: '' };
+    }
     if (model === 'editor') data = { reply: marker, draftPatch: {} };
     if (model === 'learner') {
-      const evidence = Object.keys(JSON.parse(input).evidence).find(id => id.startsWith('decision:'));
-      data = { discoveries: [{ targetType: 'dimension', dimId: 'health', appendAbout: marker, text: marker, evidenceIds: [evidence] }] };
+      const context = JSON.parse(input);
+      if (context.evidence) {
+        const evidence = Object.keys(context.evidence).find(id => id.startsWith('decision:'));
+        data = { discoveries: [{ targetType: 'dimension', dimId: 'health', appendAbout: marker, text: marker, evidenceIds: [evidence] }] };
+      } else if (context.intent) {
+        data = { lenses: ['小团队快速验证', '用户访谈脚手架', '离线任务处理'] };
+      } else {
+        data = { headline: '一个喜欢动手做事的人。', tags: [], lines: [{ text: marker, ref: context.intents[0].id }] };
+      }
     }
     assert.ok(data, model);
-    return Response.json({ choices: [{ message: { content: JSON.stringify(data) } }] });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(data) } }], usage: { prompt_tokens: 1000, completion_tokens: 400 } });
   };
 }
 
@@ -545,8 +555,8 @@ test('两个账号贯穿建档、信号、日批、拍板、改卡、跟进、�
   const prepare = async (session, label, key, host, sendKey) => {
     const send = session.send;
     const fresh = await send('GET', '/api/me');
-    assert.deepEqual(fresh.body.dimensions.map(d => d.id).sort(), ['career', 'efficiency', 'finance', 'growth', 'health', 'interest', 'other']);
-    // 老的宿主种子对 owner 仍可见，成员的七个维度始终从空白开始。
+    assert.deepEqual(fresh.body.dimensions.map(d => d.id).sort(), ['career', 'far', 'learn', 'tools', 'works']);
+    // 老的宿主种子对 owner 仍可见，成员的五个方向始终从空白开始。
     if (session.user.role === 'member') assert.ok(fresh.body.dimensions.every(d => !d.lit));
     assert.equal((await send('PUT', '/api/profile', { confirmed: true, goals: [label + '目标'], hours: 8 })).status, 200);
     assert.equal((await send('PUT', '/api/me/dimensions/career', { about: label + '资料', goals: [label + '职业'], summary: label })).status, 200);
@@ -640,7 +650,7 @@ test('两个账号贯穿建档、信号、日批、拍板、改卡、跟进、�
     }
     const exported = (await actor.send('GET', '/api/settings/export')).body;
     for (const key of ['cards', 'trials', 'waits', 'drops', 'ledger', 'cardChats', 'pushes', 'runs', 'dialogs', 'discoveries']) assert.equal(exported[key].length, 1, key);
-    assert.equal(exported.me.dimensions.length, 7);
+    assert.equal(exported.me.dimensions.length, 5);
     assert.equal(exported.settings.theme, index === 0 ? 'dark' : 'system');
     const file = path.join(userSecretsRoot(app.config, actor.user.id), 'push.json');
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).serverchanKey, index === 0 ? ownerKey : memberKey);
@@ -651,7 +661,7 @@ test('两个账号贯穿建档、信号、日批、拍板、改卡、跟进、�
   assert.equal((await owner.send('GET', '/api/signals/items')).body.items.find(it => it.id === publicItem).rescued, true);
   assert.equal((await member.send('GET', '/api/signals/items')).body.items.find(it => it.id === publicItem).rescued, false);
   for (const { key, input } of calls) assert.ok(!input.includes(key.includes('owner') ? '成员独有' : '主人独有'));
-  assert.equal(app.db.get('SELECT count(*) AS n FROM me_dimensions').n, 14);
+  assert.equal(app.db.get('SELECT count(*) AS n FROM me_dimensions').n, 0);
   assert.equal(app.db.get('SELECT count(DISTINCT user_id) AS n FROM card_chats').n, 2);
 });
 
@@ -690,7 +700,8 @@ test('调度器共享抓取一次，各账号按设置时间运行，未接模�
   assert.deepEqual(app.db.all('SELECT user_id,stage FROM user_runs ORDER BY stage').map(r => [r.user_id, r.stage]),
     [[owner.user.id, 'done'], [member.user.id, 'wait_model']]);
   assert.equal(grabs, 1);
-  assert.deepEqual(calls.map(c => c.key), ['Bearer owner-own-model', 'Bearer owner-own-model']);
+  assert.deepEqual(calls.map(c => [c.key, c.model]),
+    ['sifter', 'writer', 'learner'].map(model => ['Bearer owner-own-model', model]));
   assert.equal(app.db.get('SELECT count(*) AS n FROM items WHERE owner_user_id IS NULL').n, 1);
   assert.equal(app.db.get('SELECT count(*) AS n FROM cards WHERE user_id=?', member.user.id).n, 0);
   await useConnection(member, connection('member-own-model'));
@@ -698,7 +709,8 @@ test('调度器共享抓取一次，各账号按设置时间运行，未接模�
   await scheduler.tick();
   assert.equal(app.db.get('SELECT stage FROM user_runs WHERE user_id=?', member.user.id).stage, 'done');
   assert.equal(grabs, 1);
-  assert.deepEqual(calls.map(c => c.key), ['Bearer owner-own-model', 'Bearer owner-own-model', 'Bearer member-own-model', 'Bearer member-own-model']);
+  assert.deepEqual(calls.map(c => [c.key, c.model]), ['owner', 'member'].flatMap(role =>
+    ['sifter', 'writer', 'learner'].map(model => [`Bearer ${role}-own-model`, model])));
 });
 
 test('旧凭据暂存失败时旧库和原文件可再次认领', async t => {

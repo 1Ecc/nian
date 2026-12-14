@@ -5,6 +5,7 @@ import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { decideBacklog, goToSlide } from './actions.js';
 import { elapsedText } from './model.js';
+import { undoRevision } from '../memory/actions.js';
 
 function BacklogRow({ item }) {
   const dec = cardDecision(item);
@@ -51,6 +52,12 @@ export function ClosingSlide({ deck }) {
           `;
         })}
       </ul>
+      ${(server.today?.learned || []).map((l) => html`
+        <div key=${l.revisionId} class="mem-learned">
+          <span>小念刚记下：${l.text}</span>
+          <button type="button" class="me-link is-danger" onClick=${() => undoRevision(l.revisionId)}>不对</button>
+        </div>
+      `)}
       <div class="today-closing-actions">
         <a class="today-ink-btn" href="#/follow">去看跟进 →</a>
       </div>

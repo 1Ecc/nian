@@ -2,6 +2,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { LlmError, stepTimeoutMs, validate } from './index.js';
+import { estimateRequest, usageTokens } from './budget.js';
 
 // 支持“拒答后由服务端换模型重跑”的模型。Haiku 5.5 不支持，发了会报错。
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
@@ -29,7 +30,8 @@ export function createAnthropicLlm(config, { anthropicClient, fetchImpl } = {}) 
   return {
     name: 'anthropic',
     live: true,
-    async json({ step, model, effort = 'high', system, shared = '', user, schema, parse, maxTokens = 16000, cacheShared = false, timeoutMs = stepTimeoutMs(step) }) {
+    budgetPerAttempt: () => true,
+    async json({ reservePrivateTokens, step, model, effort = 'high', system, shared = '', user, schema, parse, maxTokens = 16000, cacheShared = false, timeoutMs = stepTimeoutMs(step) }) {
       if (explicit && !config.llm.apiKey) throw new LlmError('请填写你自己的 API 密钥', { meta: { model } });
       const content = [];
       if (shared) content.push({ type: 'text', text: shared, ...(cacheShared ? { cache_control: { type: 'ephemeral' } } : {}) });
@@ -42,14 +44,17 @@ export function createAnthropicLlm(config, { anthropicClient, fetchImpl } = {}) 
         output_config: { effort, format: zodOutputFormat(schema) },
         messages: [{ role: 'user', content }],
       };
-      const options = { timeout: timeoutMs };
+      const options = { timeout: timeoutMs, ...(reservePrivateTokens && { maxRetries: 0 }) };
+      const settle = reservePrivateTokens?.(estimateRequest({ system, shared, user, schema }, maxTokens));
       let message;
       try {
-        message = config.llm.fallbacks !== 'off' && supportsFallback(model)
+        message = !reservePrivateTokens && config.llm.fallbacks !== 'off' && supportsFallback(model)
           ? await client.beta.messages.create({ ...params, betas: [FALLBACK_BETA], fallbacks: 'default' }, options)
           : await client.messages.create(params, options);
       } catch (err) {
         throw describe(err, model);
+      } finally {
+        settle?.(usageTokens(message?.usage, 'anthropic'));
       }
       const meta = { model: message.model || model, usage: message.usage || null };
       if (message.stop_reason === 'refusal') {

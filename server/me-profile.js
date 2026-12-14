@@ -1,47 +1,8 @@
-// v0.1 没有维度归属。保留旧目标顺序，未分类的目标放进「其他」。
-import { nowIso } from './util.js';
-import { seedDimensions } from './db.js';
-
-export const dimNames = { career: '职业', interest: '兴趣', efficiency: '效率提升', finance: '金融', health: '健康', growth: '成长', other: '其他' };
-const matchEntries = (texts, prior = []) => texts.map(text => prior.find(row => row.text === text) || { text });
+import { conditionKinds, memoryKey, memoryRows, recordsNoBottomLine, recordNoBottomLine, recordInvest, retireMemory, saveFact, saveIntent } from './memory.js';
+import { hasProfileText } from './profile-values.js';
 
 export function hoursFromDays(days) {
   return Math.round(days.reduce((sum, hours) => sum + hours, 0) * 10) / 10;
-}
-
-export function importProfile(db, profile, previous = {}) {
-  const c = db.kvGet('me_conditions', { limits: [] });
-  const invest = { ...c.invest, hoursPerWeek: profile.hours, budgetPerMonth: profile.budget };
-  if (invest.days && hoursFromDays(invest.days) !== invest.hoursPerWeek) delete invest.days;
-  db.kvSet('me_conditions', { ...c, invest,
-    have: matchEntries(profile.have, c.have), wont: matchEntries(profile.wont, c.wont) });
-  const remaining = new Set(profile.goals);
-  const rows = db.all('SELECT * FROM me_dimensions WHERE user_id = $user');
-  // 旧客户端只编辑自己见到的目标，保留其它维度内的长列表。
-  for (const row of rows) {
-    const goals = JSON.parse(row.goals_json);
-    const kept = goals.filter(g => profile.goals.includes(g) || !previous.goals?.includes(g));
-    for (const g of kept) remaining.delete(g);
-    if (goals.length !== kept.length) {
-      const imported = row.id === 'other' && !row.about && !db.get('SELECT 1 FROM me_dimension_events WHERE user_id = $user AND dim_id=? AND revoked=0', row.id);
-      const summary = imported ? kept[0] || '' : row.summary;
-      db.run('UPDATE me_dimensions SET goals_json=?,summary=?,lit=?,updated_at=? WHERE user_id = $user AND id=?',
-        JSON.stringify(kept), summary, imported ? Number(kept.length > 0) : row.lit, nowIso(), row.id);
-    }
-  }
-  if (remaining.size) {
-    const other = db.get("SELECT goals_json FROM me_dimensions WHERE user_id = $user AND id='other'");
-    const goals = [...JSON.parse(other.goals_json), ...remaining];
-    db.run("UPDATE me_dimensions SET goals_json=?, lit=1, summary=CASE WHEN summary='' THEN ? ELSE summary END, updated_at=? WHERE user_id = $user AND id='other'",
-      JSON.stringify(goals), goals[0], nowIso());
-  }
-}
-
-export function initializeMe(db, profile) {
-  db.tx(() => {
-    seedDimensions(db);
-    if (!db.kvGet('me_conditions')) importProfile(db, profile);
-  });
 }
 
 /** 调用方持有事务，档案和设置的晨间时刻一起更新。 */
@@ -53,14 +14,66 @@ export function writeProfile(db, previous, next) {
   }
 }
 
-// 调用方在同一事务内写入维度、条件并同步档案。保留旧档案专有字段。
-export function projectProfile(db, profile) {
-  const conditions = db.kvGet('me_conditions');
-  const dims = db.all('SELECT goals_json,about FROM me_dimensions WHERE user_id = $user AND lit=1 ORDER BY updated_at DESC, rowid');
-  const goals = dims.flatMap(row => JSON.parse(row.goals_json));
-  const { fromSeed, ...old } = profile;
-  writeProfile(db, old, { ...old, confirmed: true, meHasContext: dims.some(row => row.about.trim()),
-    goals: [...new Set([...old.goals.filter(g => goals.includes(g)), ...goals])],
-    hours: conditions.invest.hoursPerWeek, budget: conditions.invest.budgetPerMonth,
-    have: conditions.have.map(x => x.text), wont: conditions.wont.map(x => x.text) });
+export function updateInvestment(db, edit, meta) {
+  const previous = db.kvGet('me_conditions')?.invest ?? {};
+  const invest = { ...previous, ...edit };
+  for (const key of ['hoursPerWeek', 'budgetPerMonth']) {
+    if (edit[key] === null) delete invest[key];
+  }
+  if (edit.days) invest.hoursPerWeek = hoursFromDays(edit.days);
+  else if (edit.hoursPerWeek !== undefined && (meta?.clearDays || edit.hoursPerWeek !== previous.hoursPerWeek)) delete invest.days;
+  recordInvest(db, invest, meta);
+}
+
+export function replaceCondition(db, key, values, meta = {}) {
+  const kind = conditionKinds[key];
+  const existing = memoryRows(db, 'fact').filter(f => f.kind === kind && f.state === 'active' && !f.intent_id && !f.valid_until && !(kind === 'bottom_line' && recordsNoBottomLine(f.text)));
+  const keep = new Set();
+  for (const value of values) {
+    const text = typeof value === 'string' ? value.trim() : value.text.trim();
+    if (kind === 'bottom_line' && recordsNoBottomLine(text)) {
+      recordNoBottomLine(db, meta);
+      continue;
+    }
+    if (!hasProfileText(text) || keep.has(memoryKey(text))) continue;
+    keep.add(memoryKey(text));
+    const row = existing.find(f => memoryKey(f.text) === memoryKey(text));
+    const fromAuto = value.fromAuto;
+    if (!row || row.text !== text || (fromAuto !== undefined && Boolean(row.source_type === 'inferred' || JSON.parse(row.source_refs_json).some(r => r.fromAuto)) !== fromAuto)) {
+      saveFact(db, row?.id, { kind, text }, { ...meta, refs: [...(meta.refs ?? []), { condition: key, fromAuto: Boolean(fromAuto) }] });
+    }
+  }
+  for (const row of existing) {
+    if (!keep.has(memoryKey(row.text))) retireMemory(db, 'fact', row.id, meta);
+  }
+}
+
+export function replaceLegacyGoals(db, goals, previous) {
+  const active = memoryRows(db, 'intent').filter(row => row.state === 'active' && !row.completed);
+  const keep = new Set(goals.map(memoryKey));
+  const visible = new Set(previous.map(memoryKey));
+  for (const row of active) {
+    const key = memoryKey(row.text);
+    if (visible.has(key) && !keep.has(key)) retireMemory(db, 'intent', row.id);
+  }
+  const existing = new Set(active.map(i => memoryKey(i.text)));
+  for (const text of [...goals].reverse()) {
+    const key = memoryKey(text);
+    if (existing.has(key)) continue;
+    existing.add(key);
+    saveIntent(db, null, { text, tags: ['far'] }, { refs: [{ dimension: 'other' }] });
+  }
+}
+
+export function replaceLegacyLearned(db, learned) {
+  const wanted = new Map(learned.filter(v => !v.off).map(v => [memoryKey(v.t), v]));
+  for (const row of memoryRows(db, 'fact')) {
+    if (row.state !== 'active' || !JSON.parse(row.source_refs_json).some(ref => ref.legacyLearned)) continue;
+    const key = memoryKey(row.text);
+    if (wanted.has(key)) wanted.delete(key);
+    else retireMemory(db, 'fact', row.id);
+  }
+  for (const { t, e } of wanted.values()) {
+    saveFact(db, null, { kind: 'preference', text: t }, { sourceType: 'inferred', refs: [{ legacyLearned: true }], evidence: e ? [{ quote: e }] : [] });
+  }
 }

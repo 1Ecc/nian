@@ -122,10 +122,10 @@ export async function toggleStep(id, idx, done) {
   }
 }
 
-export async function addTrialNote(id, text) {
+export async function addTrialNote(id, text, kind = 'progress') {
   try {
-    sync(await client.addTrialNote(id, text, 'progress'));
-    toast('已记下一笔进度');
+    sync(await client.addTrialNote(id, text, kind));
+    toast(kind === 'blocker' ? '已记下这次卡点' : '已记下一笔进度');
     return true;
   } catch (err) {
     report(err);

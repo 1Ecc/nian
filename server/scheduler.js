@@ -1,5 +1,6 @@
 // 定时：公共处理、个人写卡和推送各按自己的时刻启动。
 import { getProfile } from './profile.js';
+import { maintainMemoryDay } from './memory.js';
 import { getRun, runDailyForUser } from './pipeline/run.js';
 import { publicSiftConfigured, runPublicDay } from './pipeline/public-sift.js';
 import { morningPush } from './push.js';
@@ -68,6 +69,7 @@ export function startScheduler({ db, config, llm, ctx = {}, log = () => {}, now 
       const scopes = await Promise.all(users.map(async user => {
         try {
           const scope = userContext({ db, config, llm: models }, user);
+          maintainMemoryDay(scope.db, day, t, config.tz);
           const profile = getProfile(scope.db, scope.config);
           const { autoDaily, dailyTime, pushTime } = preferences(scope.db, profile, config);
           const pushed = config.pushEnabled && pushTime && hhmm < LATEST && hhmm >= pushTime ? await push(scope, day) : null;
@@ -102,9 +104,9 @@ export function startScheduler({ db, config, llm, ctx = {}, log = () => {}, now 
           const waiting = ['wait_model', 'awaiting-llm'].includes(run?.stage) && scope.llm.live;
           const publicReady = snapshot?.ready && !snapshot.degraded && run?.stats.sift?.publicPending === true;
           const needsRun = !run || waiting || backfill || (run.stage === 'done' && run.stats.partial)
-            || publicReady || ['failed', 'awaiting-public', 'fetching', 'sifting', 'translating'].includes(run.stage);
+            || publicReady || ['failed', 'awaiting-public', 'fetching', 'sifting', 'translating', 'reading', 'ranking', 'writing'].includes(run.stage);
           const a = attempts.get(scope.user.id) ?? { n: 0, at: 0 };
-          const modelReady = waiting && run.stage === 'wait_model';
+          const modelReady = waiting && run.stage === 'wait_model' && run.stats.pending?.missing === 'provider';
           const canRetry = modelReady || (publicReady && run.stage === 'done') || a.n < MAX_ATTEMPTS && +t - a.at > RETRY_GAP_MS;
           if (needsRun && canRetry) {
             work.push({ ...entry, a });
@@ -123,7 +125,7 @@ export function startScheduler({ db, config, llm, ctx = {}, log = () => {}, now 
           let run;
           try {
             if (!db.get('SELECT 1 FROM users WHERE id=? AND disabled=0', scope.user.id)) return;
-            run = await runDailyForUser({ ...scope, day, ctx, shared, onAcquired: () => {
+            run = await runDailyForUser({ ...scope, day, ctx, shared, log, onAcquired: () => {
               if (attemptDay === day) attempts.set(scope.user.id, { n: a.n + 1, at: +t });
               log(`开始刷 ${day}（第 ${a.n + 1} 次）`);
             } });

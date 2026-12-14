@@ -12,7 +12,8 @@ export function CapacityNote({ energy, block = false, canScan = true }) {
     <div class=${cx('capacity-note', block && 'is-block')} role="note">
       <p><span class="capacity-dot" aria-hidden="true">●</span>${why}${block ? '。想开新的，三条路任选：' : '，想试这件可以：'}</p>
       <div class="capacity-acts">
-        <button type="button" onClick=${() => nudgeHours(2)}>每周加 2 小时<small>现在 ${energy.budget} 小时</small></button>
+        ${energy.budget == null ? html`<a href="#/me">补充每周时间</a>`
+          : html`<button type="button" onClick=${() => nudgeHours(2)}>每周加 2 小时<small>现在 ${energy.budget} 小时</small></button>`}
         <a href="#/follow">换掉一个在试<small>去跟进收口</small></a>
         <button type="button" onClick=${() => setAllowOverCap(true)}>照样开<small>以后不按上限拦</small></button>
       </div>

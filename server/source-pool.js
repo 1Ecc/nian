@@ -37,7 +37,11 @@ const PUBLIC = 'owner_user_id IS NULL AND builtin=1';
 
 function publicByKey(db, key) {
   return db.all(`SELECT id, kind, name, config FROM sources WHERE ${PUBLIC}`)
-    .find((s) => sourceKey(s.kind, JSON.parse(s.config)) === key) || null;
+    .find(s => {
+      const config = JSON.parse(s.config);
+      return sourceKey(s.kind, config) === key || (s.kind === 'wechat-mp' && config.feedUrl
+        && sourceKey('rss', { url: config.feedUrl }) === key);
+    }) || null;
 }
 
 const requestKey = (r) => sourceKey(r.kind, JSON.parse(r.config));
@@ -84,6 +88,14 @@ async function recognize(text, { config, sourceCtx, db }) {
   }
   const s = sourceFromText(t, config);
   if (s.kind !== 'wechat-mp') return s;
+  const { articleUrl } = s.config;
+  const biz = new URL(articleUrl).searchParams.get('__biz');
+  const existing = db.get(`SELECT kind,name,config FROM sources WHERE ${PUBLIC} AND kind='wechat-mp'
+    AND (json_extract(config,'$.articleUrl')=? OR json_extract(config,'$.biz')=?) LIMIT 1`, articleUrl, biz);
+  if (existing) {
+    const saved = JSON.parse(existing.config);
+    return { ...existing, config: saved, catalog: saved.catalog };
+  }
   const resolved = await resolveWechatSource(s, sourceCtx);
   const entry = catalogEntry(db, resolved.name);
   if (entry) {

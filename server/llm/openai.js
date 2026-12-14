@@ -51,7 +51,8 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
   return {
     name: 'openai',
     live: Boolean(base),
-    async json({ step, model, system, shared = '', user, schema, parse, tokenBudget, maxTokens = 16000, timeoutMs = stepTimeoutMs(step) }) {
+    budgetPerAttempt: () => true,
+    async json({ reservePrivateTokens, step, model, system, shared = '', user, schema, parse, tokenBudget, retryFormat = true, maxTokens = 16000, timeoutMs = stepTimeoutMs(step) }) {
       if (!base) throw new LlmError('还没填接口地址', { meta: { model } });
       const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, attempts: 0 };
       const circuit = circuits.get(connection);
@@ -71,15 +72,17 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
         messages: [{ role: 'system', content: system + rules }, { role: 'user', content: [shared, user].filter(Boolean).join('\n\n') }],
       };
       // DeepSeek enables thinking by default, which shares max_tokens with the JSON result.
-      if (['sift', 'rank'].includes(step) && /^https:\/\/api\.deepseek\.com(?:\/v1)?$/i.test(base)
+      if (['sift', 'rank', 'me-dialog', 'portrait', 'learn', 'lenses', 'profile-draft'].includes(step) && /^https:\/\/api\.deepseek\.com(?:\/v1)?$/i.test(base)
         && /^deepseek-(?:flash|v4(?:-|$))/i.test(model || '')) {
         body.thinking = { type: 'disabled' };
       }
       const request = async () => {
         const serialized = JSON.stringify(body);
         // 按本次实际发送的消息估计，包含 Schema、重试追加的内容和角色开销。
-        const settle = reserveTokens && await reserveTokens(maxTokens + 32 + Buffer.byteLength(JSON.stringify(body.messages)));
+        const reserve = reservePrivateTokens ?? reserveTokens;
+        const settle = reserve && await reserve(body.max_tokens + 96 + Buffer.byteLength(JSON.stringify(body.messages)));
         let reported;
+        let rejected = false;
         try {
           const signal = AbortSignal.timeout(timeoutMs);
           usage.attempts += 1;
@@ -90,7 +93,10 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
             signal,
             ...(reserveTokens && { redirect: 'error' }),
           });
-          if (!res.ok) await res.body?.cancel().catch(() => {});
+          if (!res.ok) {
+            rejected = res.status >= 400 && res.status < 500;
+            await res.body?.cancel().catch(() => {});
+          }
           if (res.status === 401 || res.status === 403) throw new LlmError('模型密钥无效，或没有权限调用这个模型', { meta: { model } });
           if (res.status === 429) throw new LlmError('模型接口限流，稍后重试', {
             retryable: true, meta: { model, retryAfterMs: retryAfter(res.headers?.get('Retry-After'), now) },
@@ -111,6 +117,11 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
             return {};
           }
         } catch (err) {
+          if (tokenBudget != null && !rejected) {
+            // A connection failure can occur after the provider has begun generating.
+            usage.input += Buffer.byteLength(JSON.stringify(body.messages)) + 64;
+            usage.output += body.max_tokens;
+          }
           throw connectionError(err, model);
         } finally {
           settle?.(reported);
@@ -129,7 +140,10 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
           }
           data = await request();
         } catch (err) {
-          if (!(err instanceof LlmError)) throw err;
+          if (!(err instanceof LlmError)) {
+            if (err?.code === 'daily_token_budget') err.meta = { model, usage };
+            throw err;
+          }
           if (!err.retryable || networkRetries >= 2) {
             if (err.retryable) recordFailure(connection, now());
             err.meta = { model, ...err.meta, usage };
@@ -162,7 +176,7 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
           if (!circuits.get(connection)?.openUntil) circuits.delete(connection);
           return { data: validated, usage, model: returnedModel };
         } catch (err) {
-          if (askedAgain) {
+          if (askedAgain || !retryFormat) {
             const failure = err instanceof Error ? err : new LlmError(String(err), { cause: err });
             failure.meta = { ...failure.meta, model: returnedModel, usage };
             throw failure;

@@ -107,6 +107,7 @@ export function createFixtureLlm(handlers) {
     name: 'fixture',
     live: true,
     calls,
+    supports: step => Boolean(handlers[step]),
     async json(req) {
       calls.push(req);
       const h = handlers[req.step];
@@ -138,7 +139,7 @@ export function createLlm(config, deps = {}) {
 function workFor(step) {
   if (step === 'sift' || step === 'rank') return 'sift';
   if (step === 'refine' || step === 'me-dialog') return 'refine';
-  if (step === 'learn' || step === 'portrait') return 'learn';
+  if (step === 'learn' || step === 'portrait' || step === 'lenses') return 'learn';
   return 'write';
 }
 
@@ -175,6 +176,8 @@ export function createSwitchableLlm(config, deps = {}) {
           return selected ? selected.adapter.json({ ...req, model: selected.identity.model }) : inactive.json(req);
         },
         identity: step => resolve(step)?.identity || null,
+        supports: step => (resolve(step)?.adapter || inactive).supports?.(step) ?? true,
+        budgetPerAttempt: step => (resolve(step)?.adapter || inactive).budgetPerAttempt?.(step) ?? false,
       };
     };
     const get = () => { if (!current) reload(); return current; };
@@ -184,6 +187,8 @@ export function createSwitchableLlm(config, deps = {}) {
       get live() { return get().live; },
       json: (req) => get().json(req),
       identity: step => get().identity(step),
+      supports: step => get().supports(step),
+      budgetPerAttempt: step => get().budgetPerAttempt(step),
       reload,
     };
   }
@@ -203,6 +208,8 @@ export function createSwitchableLlm(config, deps = {}) {
     get live() { return legacy.live; },
     json: req => legacy.json(req),
     identity: step => legacy.identity(step),
+    supports: step => legacy.supports(step),
+    budgetPerAttempt: step => legacy.budgetPerAttempt(step),
     reload: () => legacy.reload(),
   };
 

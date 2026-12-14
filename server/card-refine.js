@@ -4,10 +4,12 @@ import { z } from 'zod';
 import { UserError } from './follow.js';
 import { cardSnapshot } from './follow-views.js';
 import { feedback } from './feedback.js';
-import { askModel } from './me-dialog.js';
-import { input } from './me.js';
+import { askModel } from './me-dialog-legacy.js';
+import { ensureMe, input } from './me.js';
 import { RefineOutput } from './pipeline/schemas.js';
 import { getProfile } from './profile.js';
+import { effectiveMemory, forgetEpoch, memoryConditions } from './memory.js';
+import { cardWhy } from './memory-context.js';
 import { nowIso } from './util.js';
 
 const SYSTEM = fs.readFileSync(new URL('./pipeline/prompts/refine.md', import.meta.url), 'utf8');
@@ -41,7 +43,7 @@ function mergePatch(previous, incoming) {
 }
 
 function cardView(row, body) {
-  return { id: row.id, shiftId: row.shift_id, ...body, decision: row.verdict ? { v: row.verdict, reason: row.reason, at: row.decided_at } : null };
+  return { id: row.id, shiftId: row.shift_id, ...body, why: cardWhy(row.refs_json, body.slot), decision: row.verdict ? { v: row.verdict, reason: row.reason, at: row.decided_at } : null };
 }
 
 const readChat = (db, cardId) => db.get('SELECT * FROM card_chats WHERE user_id = $user AND card_id = ?', cardId);
@@ -53,17 +55,19 @@ export async function refineCard({ db, config, llm, day }, id, request) {
   ensureEditable(row, body);
   if (llm.live === false && llm.name !== 'manual') throw new UserError('还没接模型，暂时不能改一改', 503);
 
+  ensureMe(db, config, day);
+  const epoch = forgetEpoch(db);
   const chat = readChat(db, id);
   const round = (chat?.round ?? 0) + 1;
   const draft = JSON.parse(chat?.draft_patch_json ?? '{}');
   const messages = JSON.parse(chat?.messages_json ?? '[]');
   messages.push({ role: 'user', content: message || presets[preset], ...(preset && { preset }) });
   const out = await askModel(llm, {
-    day, step: 'refine', model: config.llm.refineModel || config.llm.translateModel, effort: 'low', schema: RefineOutput,
+    day, step: 'refine', model: config.llm.refineModel || config.llm.translateModel, effort: 'low', maxTokens: 2400, schema: RefineOutput,
     system: SYSTEM,
     user: JSON.stringify({
       cardId: id, card: body, recipe: JSON.parse(row.recipe_json ?? '{}'),
-      profile: getProfile(db, config), conditions: db.kvGet('me_conditions'), draftPatch: draft, messages,
+      profile: getProfile(db, config, day), conditions: memoryConditions(effectiveMemory(db, day)), draftPatch: draft, messages,
       presetInstruction: preset ? presets[preset] : null,
     }),
   });
@@ -78,7 +82,7 @@ export async function refineCard({ db, config, llm, day }, id, request) {
   return db.tx(() => {
     const current = readCard(db, id);
     ensureEditable(current.row, current.body);
-    if ((readChat(db, id)?.round ?? 0) !== round - 1 || current.row.body !== row.body || current.row.created_at !== row.created_at) {
+    if (forgetEpoch(db) !== epoch || (readChat(db, id)?.round ?? 0) !== round - 1 || current.row.body !== row.body || current.row.created_at !== row.created_at) {
       throw new UserError('卡片或对话已更新，请重新提交', 409);
     }
     db.run(`INSERT INTO card_chats (user_id, card_id, round, messages_json, draft_patch_json, presets_json, updated_at)

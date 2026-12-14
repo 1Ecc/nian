@@ -277,50 +277,132 @@ export function createDemoBackend(options = demoOptions()) {
     ];
   }
 
-  const dimOf = (id) => db.state.me.dimensions.find((d) => d.id === id);
-  const metaOf = (id) => COPY.dimensions.find((d) => d.id === id);
+  // 「我」的演示：记忆（念头、事实、修订）全在内存里改；对话是写死的两轮，第二轮出草稿。
+  const mem = () => db.state.me.memory;
   const meState = () => ({ state: state() });
   const meSessions = new Map();
+  let memSeq = 100;
+  const nextId = (p) => `${p}${++memSeq}`;
+  const findIn = (type, id) => {
+    const list = type === 'intents' ? mem().intents : mem().facts;
+    const row = list.find((x) => x.id === id);
+    if (!row) throw new ApiError('没有这条记忆', { status: 404 });
+    return row;
+  };
+  const undoLog = new Map();
+  function revise(summary, undo) {
+    const id = nextId('r');
+    mem().revisions.unshift({ id, summary, sourceType: 'said', createdAt: stamp(), undoable: Boolean(undo) });
+    mem().revisions = mem().revisions.slice(0, 20);
+    if (undo) undoLog.set(id, undo);
+  }
+  const quoteOf = (t) => `「${String(t).slice(0, 20)}」`;
+  const dirLabel = (id) => ({ works: '作品与副业', career: '本职破局', tools: '效率与工具', learn: '学新本事', far: '远一点的念头' })[id] || '';
+  const OPEN = {
+    works: ['你想自己做出点什么？哪怕还只是个念头。', ['有个产品想法', '想多一份收入', '还没想好']],
+    career: ['工作里有什么事，你觉得用 AI 能做得完全不一样？', ['有件重复的活', '想做个新项目', '想换个方向']],
+    tools: ['最近哪件事最耗你时间或精力？', ['写东西', '开会和沟通', '找信息']],
+    learn: ['有没有一项本事，你觉得补上了能做成更大的事？', ['写代码', '做设计', '做增长']],
+    far: ['有没有一件你想做、但觉得现在还做不到的事？', ['技术还不够', '没时间没钱', '说不清']],
+  };
 
   function meReply(session) {
     const mine = session.messages.filter((m) => m.role === 'user').map((m) => m.content);
-    const last = mine.at(-1) || '';
     session.round += 1;
-    if (session.mode === 'dimension') {
-      const name = metaOf(session.dimId)?.name || '';
-      session.messages.push({
-        role: 'assistant',
-        content: `记下了。围绕「${name}」，你更在意先做出能被看见的小成果，还是先把基础补扎实？`,
-        options: ['先做出能被看见的小成果', '先把基础补扎实'],
-      });
-      session.draft = {
-        about: mine.join('；') || '在这个方向上想先小步验证。',
-        goals: last ? [last.slice(0, 40)] : [],
-        summary: (last || `${name}方向，先小步验证`).slice(0, 36),
-      };
-    } else {
-      session.messages.push({ role: 'assistant', content: '好的，我把这些整理成条件调整，你确认后就会更新。还有别的吗？', options: [] });
-      session.draft = { hoursPerWeek: 8, addHave: last ? [last.slice(0, 30)] : [], addWont: [], addLimit: [] };
+    if (session.round === 1) {
+      session.messages.push({ id: `m${Date.now()}`, role: 'assistant', content: '明白。这件事你是想现在就推进，还是先看看、有变化再说？' });
+      session.ask = '意愿';
+      session.options = ['现在就想推进', '先看看'];
+      return;
     }
+    finishDraft(session, mine);
+  }
+
+  function finishDraft(session, mine = session.messages.filter((m) => m.role === 'user').map((m) => m.content)) {
+    if (!mine.length) { session.status = 'cancelled'; return; }
+    const watch = mine.some((t) => t.includes('先看看'));
+    const text = mine.find((t) => !['现在就想推进', '先看看'].includes(t)) || mine[0];
+    session.messages.push({ id: `m${Date.now()}`, role: 'assistant', content: '我整理了一下，你看看对不对。' });
+    session.ask = '';
+    session.options = [];
+    session.draft = [
+      { row: 0, id: 'n1', kind: 'intent', field: '念头', label: '新念头', value: text.slice(0, 60) },
+      { row: 1, id: 'n1', kind: 'intent', field: '意愿', label: '意愿', value: watch ? '先看看' : '想推进' },
+      ...(session.direction ? [{ row: 2, id: 'n1', kind: 'intent', field: '标签', label: '方向', value: dirLabel(session.direction) }] : []),
+    ];
   }
 
   function meRoutes() {
     return [
-      ['PUT', /^\/api\/me\/dimensions\/([\w-]+)$/, ([id], b) => {
-        const d = dimOf(id);
-        if (!d) throw new ApiError('没有这个维度', { status: 404 });
-        Object.assign(d, { lit: true, about: b.about || '', goals: b.goals || [], summary: b.summary || '', updatedAt: Date.now() });
-        d.timeline.unshift({ id: `tl-${Date.now()}`, dateLabel: '今天', kind: 'manual', revocable: false, title: '手动微调了内容', detail: '' });
-        return state();
+      ['POST', /^\/api\/me\/intents$/, (_m, b) => {
+        const row = { id: nextId('i'), text: String(b.text || '').trim(), mode: b.mode || 'pursue', priority: 0, completed: false, state: 'active', stage: null,
+          audience: null, blocker: null, success: null, waitingFor: null, tags: b.tags || [], sourceType: 'said', updatedAt: stamp(), lenses: [], progress: null };
+        if (!row.text) throw new ApiError('写一句想让小念盯的事', { status: 400 });
+        mem().intents.push(row);
+        revise(`记下${quoteOf(row.text)}`, () => { mem().intents = mem().intents.filter((x) => x.id !== row.id); });
+        return meState();
       }],
-      ['POST', /^\/api\/me\/dimensions\/([\w-]+)\/reset$/, ([id]) => {
-        Object.assign(dimOf(id), { lit: false, about: '', goals: [], summary: '', timeline: [], updatedAt: 0 });
-        return state();
+      ['PATCH', /^\/api\/me\/intents\/([\w-]+)$/, ([id], b) => {
+        const row = findIn('intents', id);
+        const before = clone(row);
+        Object.assign(row, b, { updatedAt: stamp() });
+        if (b.priority === 1) for (const x of mem().intents) if (x.id !== id) x.priority = 0;
+        revise(`改了${quoteOf(row.text)}`, () => Object.assign(row, before));
+        return meState();
       }],
-      ['POST', /^\/api\/me\/dimensions\/([\w-]+)\/timeline\/([\w-]+)\/revoke$/, ([id, tid]) => {
-        const d = dimOf(id);
-        d.timeline = d.timeline.filter((e) => e.id !== tid);
-        return state();
+      ['POST', /^\/api\/me\/intents\/([\w-]+)\/lenses\/remove$/, ([id], b) => {
+        const row = findIn('intents', id);
+        row.lenses = (row.lenses || []).filter((l) => l.text !== b.text);
+        return meState();
+      }],
+      ['POST', /^\/api\/me\/facts$/, (_m, b) => {
+        const row = { id: nextId('f'), kind: b.kind, text: String(b.text || '').trim(), strength: b.kind === 'preference' ? 'soft' : 'hard', intentId: b.intentId || null,
+          validUntil: b.validUntil || null, sourceType: 'said', state: 'active' };
+        if (!row.text) throw new ApiError('写点什么', { status: 400 });
+        mem().facts.push(row);
+        revise(`记下${quoteOf(row.text)}`, () => { mem().facts = mem().facts.filter((x) => x.id !== row.id); });
+        return meState();
+      }],
+      ['PATCH', /^\/api\/me\/facts\/([\w-]+)$/, ([id], b) => {
+        const row = findIn('facts', id);
+        const before = clone(row);
+        Object.assign(row, b);
+        if (b.kind) row.strength = b.kind === 'preference' ? 'soft' : 'hard';
+        revise(`改了${quoteOf(row.text)}`, () => Object.assign(row, before));
+        return meState();
+      }],
+      ['POST', /^\/api\/me\/(intents|facts)\/([\w-]+)\/retire$/, ([type, id]) => {
+        const row = findIn(type, id);
+        row.state = 'retired';
+        revise(`收起${quoteOf(row.text)}`, () => { row.state = 'active'; });
+        return meState();
+      }],
+      ['POST', /^\/api\/me\/(intents|facts)\/([\w-]+)\/forget$/, ([type, id]) => {
+        findIn(type, id);
+        if (type === 'intents') {
+          mem().intents = mem().intents.filter((x) => x.id !== id);
+          mem().facts = mem().facts.filter((x) => x.intentId !== id);
+        } else mem().facts = mem().facts.filter((x) => x.id !== id);
+        return meState();
+      }],
+      ['POST', /^\/api\/me\/revisions\/([\w-]+)\/undo$/, ([id]) => {
+        const r = mem().revisions.find((x) => x.id === id);
+        if (!r?.undoable) throw new ApiError('这一步撤销不了', { status: 409 });
+        undoLog.get(id)?.();
+        r.undoable = false;
+        r.summary = `已撤销：${r.summary}`;
+        return meState();
+      }],
+      ['POST', /^\/api\/me\/portrait$/, () => {
+        db.state.me.portrait = { ...db.state.me.portrait, writtenAt: stamp(), stale: false };
+        return meState();
+      }],
+      ['POST', /^\/api\/me\/import$/, (_m, b) => {
+        const session = { id: `ms-${Date.now()}`, scene: 'import', direction: null, status: 'open', round: 2, ask: '', options: [], messages: [], draft: [] };
+        const lines = String(b.text || '').split(/[\n。]/).map((x) => x.trim()).filter(Boolean).slice(0, 3);
+        session.draft = lines.map((value, row) => ({ row, id: `n${row}`, kind: 'fact', field: '背景', label: '背景', value: value.slice(0, 60) }));
+        meSessions.set(session.id, session);
+        return { session: clone(session), ...meState() };
       }],
       ['PUT', /^\/api\/me\/conditions$/, (_m, b) => {
         const c = db.state.me.conditions;
@@ -339,37 +421,42 @@ export function createDemoBackend(options = demoOptions()) {
       ['POST', /^\/api\/me\/dialog$/, (_m, b) => {
         let session = b.sessionId && meSessions.get(b.sessionId);
         if (!session) {
-          const meta = b.mode === 'dimension' ? metaOf(b.dimId) : null;
-          session = {
-            id: `ms-${Date.now()}`, mode: b.mode, dimId: b.dimId, round: 0, savedRound: -1, draft: null,
-            messages: [{
-              role: 'assistant',
-              content: meta ? meta.openingPrompt : '说说最近的时间、手头条件或新限制，我来帮你更新「我的条件」。',
-              options: meta ? meta.initialOptions : [],
-            }],
-          };
+          const [opening, options] = OPEN[b.direction] || ['最近在琢磨什么？想做成的、想先看看的都行。', ['有件想做成的事', '有个想留意的方向']];
+          session = { id: `ms-${Date.now()}`, scene: b.scene || 'me', direction: b.direction || null, status: 'open', round: 0, ask: '', options, draft: [],
+            messages: [{ id: `m${Date.now()}`, role: 'assistant', content: opening }] };
           meSessions.set(session.id, session);
         }
         if (b.message) {
-          session.messages.push({ role: 'user', content: String(b.message) });
+          session.messages.push({ id: `m${Date.now()}u`, role: 'user', content: String(b.message) });
           meReply(session);
         }
-        return { session: clone(session), me: clone(db.state.me) };
+        return { session: clone(session), ...meState() };
+      }],
+      ['POST', /^\/api\/me\/dialog\/finish$/, (_m, b) => {
+        const session = meSessions.get(b.sessionId);
+        if (session && !session.draft.length) finishDraft(session);
+        return { session: clone(session || null), ...meState() };
+      }],
+      ['POST', /^\/api\/me\/dialog\/cancel$/, (_m, b) => {
+        const session = meSessions.get(b.sessionId);
+        if (session) Object.assign(session, { status: 'cancelled', draft: [] });
+        return { session: clone(session || null), ...meState() };
       }],
       ['POST', /^\/api\/me\/dialog\/commit$/, (_m, b) => {
         const session = meSessions.get(b.sessionId);
-        if (!session?.draft) throw new ApiError('还没有可写入的内容', { status: 400 });
-        if (session.mode === 'dimension') {
-          const d = dimOf(session.dimId);
-          Object.assign(d, { lit: true, ...session.draft, updatedAt: Date.now() });
-          d.timeline.unshift({ id: `tl-${Date.now()}`, dateLabel: '今天', kind: 'chat', revocable: false, title: `和小念聊了「${metaOf(session.dimId)?.name}」`, detail: session.draft.summary });
-        } else {
-          const c = db.state.me.conditions;
-          if (session.draft.hoursPerWeek != null) c.invest.hoursPerWeek = session.draft.hoursPerWeek;
-          c.have.push(...session.draft.addHave.map((text) => ({ text })));
+        if (!session?.draft?.length) throw new ApiError('还没有可写入的内容', { status: 400 });
+        const accepted = session.draft.filter((r) => (b.accept || []).includes(r.row)).map((r) => ({ ...r, value: b.edits?.[r.row] ?? r.value }));
+        const goal = accepted.find((r) => r.field === '念头');
+        if (goal) {
+          const mode = accepted.find((r) => r.field === '意愿')?.value === '先看看' ? 'watch' : 'pursue';
+          mem().intents.push({ id: nextId('i'), text: goal.value, mode, priority: 0, completed: false, state: 'active', stage: null, audience: null, blocker: null,
+            success: null, waitingFor: null, tags: session.direction ? [session.direction] : [], sourceType: 'said', updatedAt: stamp(), lenses: [], progress: null });
         }
-        session.savedRound = session.round;
-        return { session: clone(session), state: state() };
+        for (const r of accepted.filter((x) => x.kind === 'fact')) mem().facts.push({ id: nextId('f'), kind: 'background', text: r.value, strength: 'desc', intentId: null, validUntil: null, sourceType: 'imported', state: 'active' });
+        if (accepted.length) revise(`和小念聊了${session.direction ? `「${dirLabel(session.direction)}」` : ''}，记下 ${accepted.length} 条`);
+        Object.assign(session, { status: 'committed', draft: [] });
+        db.state.me.stats = { ...db.state.me.stats, talks: (db.state.me.stats?.talks || 0) + 1 };
+        return { session: clone(session), ...meState() };
       }],
       ['POST', /^\/api\/me\/discoveries\/summarize$/, () => ({
         proposals: db.state.me.pendingDiscoveries.filter((p) => p.status === 'pending'), ...meState(),
@@ -378,12 +465,10 @@ export function createDemoBackend(options = demoOptions()) {
         const p = db.state.me.pendingDiscoveries.find((x) => x.id === id);
         if (!p) return state();
         p.status = action === 'confirm' ? 'confirmed' : 'dismissed';
-        if (action === 'confirm' && p.targetType === 'condition') db.state.me.conditions[p.condKey].push({ text: p.addText, fromAuto: true });
-        if (action === 'confirm' && p.targetType === 'dimension') {
-          const d = dimOf(p.dimId);
-          d.about = `${d.about}${p.appendAbout || ''}`;
-          d.timeline.unshift({ id: `tl-${Date.now()}`, dateLabel: '今天', kind: 'auto', revocable: true, title: p.timelineTitle, detail: p.timelineDesc });
-        }
+        const KIND = { have: 'card', wont: 'bottom_line', limits: 'stage_limit' };
+        if (action === 'confirm' && p.targetType === 'condition') mem().facts.push({ id: nextId('f'), kind: KIND[p.condKey], text: p.addText, strength: 'hard', intentId: null, validUntil: null, sourceType: 'inferred', state: 'active' });
+        if (action === 'confirm' && p.targetType === 'dimension' && p.appendAbout) mem().facts.push({ id: nextId('f'), kind: 'background', text: p.appendAbout, strength: 'desc', intentId: null, validUntil: null, sourceType: 'inferred', state: 'active' });
+        if (action === 'confirm' && p.targetType === 'dimension' && p.addText) mem().intents.push({ id: nextId('i'), text: p.addText, mode: 'watch', priority: 0, completed: false, state: 'active', stage: null, audience: null, blocker: null, success: null, waitingFor: null, tags: [p.dimId], sourceType: 'inferred', updatedAt: stamp(), lenses: [], progress: null });
         return state();
       }],
     ];
