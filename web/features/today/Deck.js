@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { COPY } from '../../copy.js';
 import { cardDecision } from '../../core/cards.js';
 import { cx, html } from '../../core/html.js';
@@ -11,11 +11,7 @@ import { useSlideDeck } from './useSlideDeck.js';
 
 /** 与 today.css 的断点一致：这以下拍板条做成吸底条。 */
 export const DOCK_QUERY = '(max-width: 1023px)';
-const INTRO_MS = 1500;
 const pad2 = (n) => String(n).padStart(2, '0');
-
-/** 每天第一次看到卡组时，卡片依次发进来；同一天再回来不重放。 */
-let introPlayedFor = '';
 
 function isTyping(el) {
   return Boolean(el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable));
@@ -70,18 +66,6 @@ function useArrowKeys() {
   }, []);
 }
 
-function useIntro() {
-  const day = slices.server.value.day || '';
-  const [on, setOn] = useState(() => introPlayedFor !== day);
-  useEffect(() => {
-    introPlayedFor = day;
-    if (!on) return undefined;
-    const t = setTimeout(() => setOn(false), INTRO_MS);
-    return () => clearTimeout(t);
-  }, []);
-  return on;
-}
-
 const ChevronLeft = () => html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 6-6 6 6 6" /></svg>`;
 const ChevronRight = () => html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg>`;
 
@@ -93,7 +77,6 @@ export function Deck({ deck, index, flashId }) {
   const portRef = useRef(null);
   const stageRef = useRef(null);
   const docking = useMediaQuery(DOCK_QUERY);
-  const intro = useIntro();
   const { slides } = deck;
   useArrowKeys();
   useSlideDeck({ portRef, stageRef, index, count: slides.length, onSettle: settleSlide, onStep: stepSlide });
@@ -117,7 +100,7 @@ export function Deck({ deck, index, flashId }) {
 
       <div class="deck-port" ref=${portRef}>
         <button type="button" class="deck-nav prev" disabled=${index <= 0} aria-label="上一张" onClick=${() => stepSlide(-1)}><${ChevronLeft} /></button>
-        <div class=${cx('deck-stage', intro && 'is-intro')} ref=${stageRef}>
+        <div class="deck-stage" ref=${stageRef}>
           ${slides.map((s, i) => html`
             <div key=${slideKey(s)}
               class=${cx('deck-slide', i === index && 'is-current')}

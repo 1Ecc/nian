@@ -18,7 +18,15 @@ import { startTodaySeenSync } from './features/today/index.js';
 import { Toast } from './ui/Toast.js';
 
 function Screen() {
-  const { checked } = slices.session.value;
+  const { checked, error } = slices.session.value;
+  if (!checked && error) return html`
+    <main class="auth-screen" id="main">
+      <div>
+        <p role="alert">${error}</p>
+        <button type="button" class="btn primary" onClick=${() => location.reload()}>重新打开</button>
+      </div>
+    </main>
+  `;
   if (!checked) return html`<main class="auth-screen" id="main"><p class="muted">正在打开小念…</p></main>`;
   return html`
     <${Shell} />

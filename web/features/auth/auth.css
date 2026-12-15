@@ -102,6 +102,7 @@
 }
 
 /* ---------- 无账号模式：示例预览弹窗与轻提示 ---------- */
+.ui-dialog.guest-preview-dialog[open] { animation: none; }
 .guest-preview-dialog-body {
   display: grid;
   gap: 10px;

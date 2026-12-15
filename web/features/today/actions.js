@@ -120,41 +120,63 @@ const DECIDE_TOAST = {
   pass: '已放过，把精力留给更值得的事',
 };
 
-export async function decide(id, v) {
+// 每次写入都返回整份状态。串行处理，避免不同卡的回包互相覆盖。
+// resetSession 会清空 pendingDecision，同账号重新登录也不会接收旧回包。
+async function submitDecision(id, action, send, confirmed) {
+  if (cur().pendingDecision) return;
   clearAutoAdvance();
+  const pending = { id, action };
+  const userId = slices.session.peek().user?.id;
+  const active = () => cur().pendingDecision === pending && slices.session.peek().user?.id === userId;
+  set({ pendingDecision: pending });
   try {
-    applyServerState(await client.decideCard(id, v));
+    const result = await send();
+    if (!active()) return;
+    if (!applyServerState(result)) throw new Error('没有收到完整的拍板结果');
+    confirmed();
+  } catch (err) {
+    if (!active()) return;
+    if (err.status && err.status < 500 && err.status !== 408) {
+      report(err);
+      return;
+    }
+    // 写入结果不确定时只读回一次，不能自动重发。
+    toast('正在核对拍板结果…');
+    const state = await client.getState().catch(() => null);
+    if (active()) toast(applyServerState(state)
+      ? '已重新读取，请核对卡片状态'
+      : '暂时无法确认结果，请刷新后核对');
+  } finally {
+    if (cur().pendingDecision === pending) set({ pendingDecision: null });
+  }
+}
+
+export function decide(id, v) {
+  return submitDecision(id, v, () => client.decideCard(id, v), () => {
     set({ freshStampId: id, ...(cur().todayRefineId === id ? { todayRefineId: null } : {}) });
     toast(DECIDE_TOAST[v] || '已记录拍板');
     scheduleAutoAdvance(id);
     starAfterDecision();
-  } catch (err) { report(err); }
+  });
 }
 
-export async function undoDecide(id) {
-  clearAutoAdvance();
-  try {
-    applyServerState(await client.undoCard(id));
+export function undoDecide(id) {
+  return submitDecision(id, 'undo', () => client.undoCard(id), () => {
     set({ freshStampId: null });
     toast('已撤回，重新选吧');
-  } catch (err) { report(err); }
+  });
 }
 
-export async function setReason(id, reason) {
-  clearAutoAdvance();
-  try {
-    applyServerState(await client.setCardReason(id, reason));
-    toast('已记下理由');
-  } catch (err) { report(err); }
+export function setReason(id, reason) {
+  return submitDecision(id, 'reason', () => client.setCardReason(id, reason), () => toast('已记下理由'));
 }
 
 /** 收尾页里前几天没拍的卡。 */
-export async function decideBacklog(id, v) {
-  try {
-    applyServerState(await client.decideCard(id, v));
+export function decideBacklog(id, v) {
+  return submitDecision(id, v, () => client.decideCard(id, v), () => {
     toast('已记录拍板');
     starAfterDecision();
-  } catch (err) { report(err); }
+  });
 }
 
 /* ---------- 「先聊两句」 ---------- */

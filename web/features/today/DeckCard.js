@@ -22,7 +22,6 @@ const FACES = [
   { id: 'how', label: '怎么做' },
   { id: 'why', label: '为什么' },
 ];
-const FACE_IDS = FACES.map((f) => f.id);
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -38,7 +37,7 @@ function ExternalLink({ url, children }) {
 
 function LaunchButton({ id }) {
   return html`
-    <button type="button" class="today-link-btn is-accent today-launch-btn" onClick=${() => openLaunch('card', id)}>
+    <button type="button" class="today-link-btn is-accent today-launch-btn" disabled=${Boolean(slices.today.value.pendingDecision)} onClick=${() => openLaunch('card', id)}>
       <${RocketIcon} /><span>开工指令</span>
     </button>
   `;
@@ -59,19 +58,22 @@ export function WildIntro({ coreAllDecided }) {
  * 桌面在卡片底部；手机由卡组放进吸底条（见 Deck 的 deck-dock）。
  */
 export function CardFoot({ card }) {
-  const refining = slices.today.value.todayRefineId === card.id;
+  const { todayRefineId, pendingDecision: pending } = slices.today.value;
+  const refining = todayRefineId === card.id;
+  const submitting = pending?.id === card.id;
   const isFixed = card.tier === 'blueprint';
   return html`
     <div class="today-card-foot">
       ${isFixed ? html`<${LaunchButton} id=${card.id} />` : html`
         <button type="button" class=${cx('today-refine-btn', refining && 'is-active')} aria-pressed=${refining ? 'true' : 'false'}
-          title="拍板前先和小念把这件事改得更合你" onClick=${() => openRefine(card.id)}>
+          disabled=${Boolean(pending)} title="拍板前先和小念把这件事改得更合你" onClick=${() => openRefine(card.id)}>
           <${ChatIcon} /><span>先聊两句</span>
         </button>
       `}
-      <div class="today-verdicts" role="group" aria-label="拍板">
+      <div class="today-verdicts" role="group" aria-label="拍板" aria-busy=${submitting ? 'true' : 'false'}>
         ${VERDICTS.map((v) => html`
-          <button key=${v} type="button" class=${cx('today-verdict-btn', card.suggest === v && 'is-suggested')} onClick=${() => decide(card.id, v)}>${COPY.decisionLabel[v]}</button>
+          <button key=${v} type="button" aria-live="polite" class=${cx('today-verdict-btn', card.suggest === v && 'is-suggested')}
+            disabled=${Boolean(pending)} onClick=${() => decide(card.id, v)}>${submitting && pending.action === v ? '提交中…' : COPY.decisionLabel[v]}</button>
         `)}
       </div>
     </div>
@@ -343,6 +345,7 @@ function FaceTabs({ card, active }) {
 
 function DecidedCard({ card, fresh, flash, serial, cardRef }) {
   const dec = cardDecision(card);
+  const pending = slices.today.value.pendingDecision;
   const reason = cardReason(card);
   const reasons = COPY.decisionReasons[dec] || COPY.passReasons;
   const label = COPY.decisionLabel[dec] || dec;
@@ -358,13 +361,13 @@ function DecidedCard({ card, fresh, flash, serial, cardRef }) {
           <div class="today-reasons">
             <span class="today-reasons-label"><${Label} en="WHY">留一句理由（可以跳过）</${Label}></span>
             <div class="today-reason-chips">
-              ${reasons.map((r) => html`<button key=${r} type="button" class="reason-chip" onClick=${() => setReason(card.id, r)}>${r}</button>`)}
+              ${reasons.map((r) => html`<button key=${r} type="button" class="reason-chip" disabled=${Boolean(pending)} onClick=${() => setReason(card.id, r)}>${r}</button>`)}
             </div>
           </div>
         `}
       </div>
       <div class="today-decided-foot">
-        <button type="button" class="today-undo-btn" onClick=${() => undoDecide(card.id)}>改主意</button>
+        <button type="button" class="today-undo-btn" disabled=${Boolean(pending)} onClick=${() => undoDecide(card.id)}>${pending?.id === card.id && pending.action === 'undo' ? '撤回中…' : '改主意'}</button>
         ${card.tier === 'blueprint' ? html`<${LaunchButton} id=${card.id} />` : null}
         ${fresh ? html`<span class="today-next-hint">翻到下一张 <${ArrowIcon} /></span>` : null}
       </div>
@@ -381,9 +384,6 @@ export function DeckCard({ card, cardIndex = 0, cardTotal = 0, docked = false, f
   const dec = cardDecision(card);
   const open = today.openSections[card.id] || null;
   const activeFace = open === 'how' || open === 'why' ? open : 'overview';
-  const prevFace = useRef(activeFace);
-  const dir = FACE_IDS.indexOf(activeFace) >= FACE_IDS.indexOf(prevFace.current) ? 'next' : 'prev';
-  useLayoutEffect(() => { prevFace.current = activeFace; }, [activeFace]);
   useHeightMorph(cardRef, `${dec || ''}|${activeFace}|${cardReason(card) || ''}|${docked}`);
 
   if (dec) return html`<${DecidedCard} card=${card} serial=${serial} fresh=${today.freshStampId === card.id} flash=${flash} cardRef=${cardRef} />`;
@@ -399,7 +399,7 @@ export function DeckCard({ card, cardIndex = 0, cardTotal = 0, docked = false, f
         <${FaceTabs} card=${card} active=${activeFace} />
       </div>
       <${Eyebrow} card=${card} />
-      <div key=${activeFace} class="today-face-body" data-dir=${dir} id=${`${activeFace}-${card.id}`} role="tabpanel">
+      <div key=${activeFace} class="today-face-body" id=${`${activeFace}-${card.id}`} role="tabpanel">
         ${activeFace === 'overview' ? html`<${OverviewFace} card=${card} eff=${eff} full=${full} />` : null}
         ${activeFace === 'how' ? html`<${HowFace} card=${card} eff=${eff} />` : null}
         ${activeFace === 'why' ? html`<${WhyFace} card=${card} />` : null}

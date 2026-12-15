@@ -1,25 +1,7 @@
 // 前端冒烟测试：不开浏览器，把 Preact 组件渲染成 HTML 字符串，检查关键文案、ARIA 与无内联样式。
 import assert from 'node:assert/strict';
-import { register } from 'node:module';
+import './register-web.js';
 import test from 'node:test';
-
-const lib = new URL('../web/lib/', import.meta.url).href;
-const hook = `
-const map = {
-  preact: 'preact.mjs',
-  'preact/hooks': 'preact-hooks.mjs',
-  htm: 'htm.mjs',
-  '@preact/signals': 'preact-signals.mjs',
-  '@preact/signals-core': 'signals-core.mjs',
-  'preact-render-to-string': 'preact-render-to-string.mjs',
-};
-let root;
-export function initialize(data) { root = data.lib; }
-export function resolve(specifier, context, next) {
-  if (map[specifier]) return { url: new URL(map[specifier], root).href, shortCircuit: true };
-  return next(specifier, context);
-}`;
-register(`data:text/javascript,${encodeURIComponent(hook)}`, { data: { lib } });
 
 const web = (p) => import(new URL(`../web/${p}`, import.meta.url).href);
 const { renderToString } = await import('preact-render-to-string');

@@ -36,6 +36,13 @@ export class NetworkError extends ApiError {
   }
 }
 
+// resetSession 在清空分片前推进代次，旧请求的 401 不能注销新会话。
+let sessionEpoch = 0;
+export const getSessionEpoch = () => sessionEpoch;
+export function advanceSessionEpoch() {
+  sessionEpoch += 1;
+}
+
 let unauthorizedHandler = null;
 
 export function setUnauthorizedHandler(fn) {
@@ -61,19 +68,33 @@ async function readPayload(res) {
   try { return text ? JSON.parse(text) : null; } catch { return text ? { error: text } : null; }
 }
 
+// 只限制启动读取和拍板写入。模型、流式请求沿用各自的等待策略。
+const startupReads = new Set(['/api/auth/status', '/api/state', '/api/public/signals/summary']);
+const decisionWrite = /^\/api\/cards\/[^/]+\/(decide|undo|reason)$/;
+
 async function fetchTransport(method, path, body) {
+  const epoch = sessionEpoch;
   const isRead = method === 'GET' || method === 'HEAD';
+  const bounded = isRead ? startupReads.has(path) : method === 'POST' && decisionWrite.test(path);
+  const signal = bounded ? globalThis.AbortSignal?.timeout?.(15_000) : undefined;
   let res;
   try {
     res = await fetch(path, {
       method,
+      signal,
       credentials: 'same-origin',
       ...(isRead ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) }),
     });
   } catch {
-    throw new NetworkError(undefined, { path });
+    throw new NetworkError(signal?.aborted ? '请求超时，请检查网络后重试' : undefined, { path });
   }
   const data = await readPayload(res);
+  if (signal?.aborted) throw new NetworkError('请求超时，请检查网络后重试', { path });
+  // 迟到的响应不得把上一个账号的数据、错误详情或失效通知带入新会话。
+  if (epoch !== sessionEpoch) {
+    const ErrorType = res.status === 401 ? UnauthorizedError : ApiError;
+    throw new ErrorType('账号已切换，已忽略旧请求', { path });
+  }
   if (!res.ok) {
     const cleanPath = String(path || '').split('?')[0];
     const message = data?.error || `请求失败 (${res.status})`;

@@ -1,6 +1,7 @@
 // 全局状态：按板块分片，每片一个 signal。唯一的初始值来源是 createInitialState()。
 // 组件读 slices.x.value（自动订阅），动作用 patch() 浅合并、peek() 读而不订阅。
 import { batch, signal } from '@preact/signals';
+import { advanceSessionEpoch } from './api.js';
 
 /** GET /api/state 的空壳，登录前和切换账号时用。 */
 export function createEmptyServerState() {
@@ -61,6 +62,7 @@ export function createInitialState() {
     today: {
       /** 当前看第几张（卡组里的下标）。 */
       todayIndex: 0,
+      pendingDecision: null,
       /** 「先聊两句」对话栏开着的卡 id。 */
       todayRefineId: null,
       busyRefineId: null,
@@ -235,6 +237,7 @@ export function applyServerState(payload) {
 
 /** 切换账号 / 登录失效：除登录态外，所有分片回到工厂初始值。 */
 export function resetSession() {
+  advanceSessionEpoch();
   const fresh = createInitialState();
   batch(() => {
     for (const name of Object.keys(fresh)) {

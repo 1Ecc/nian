@@ -32,7 +32,6 @@ function place(el, d, w) {
   el.style.opacity = ad > 1.5 ? String(Math.max(0, 1 - (ad - 1.5) * 1.8)) : '1';
   el.style.visibility = ad > 2.6 ? 'hidden' : '';
   el.style.zIndex = String(100 - Math.round(ad * 10));
-  el.style.setProperty('--k', String(Math.round(ad)));
 }
 
 export function useSlideDeck({ portRef, stageRef, index, count, onSettle, onStep }) {

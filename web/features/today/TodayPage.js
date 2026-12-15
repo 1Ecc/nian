@@ -28,7 +28,7 @@ function TodayHead({ head, server }) {
   if (head.compact) {
     return html`
       <header class="today-head is-compact">
-        <p class="today-eyebrow">${formatTodayShortDate(day)}<span class="meta-sep">·</span>替你看了 ${Number(t.scannedCount || 0).toLocaleString('zh-CN')} 条</p>
+        <p class="today-eyebrow">${formatTodayShortDate(day)}${t.scannedCount != null && html`<span class="meta-sep">·</span>替你看了 ${Number(t.scannedCount).toLocaleString('zh-CN')} 条`}</p>
         <div class="today-lead-row">
           <h1 class="today-lead">${head.accent != null ? html`今天 <span class="today-accent">${head.accent}</span> 件值得拍板` : head.lead}</h1>
           <a class="today-how-link" href="#/signals">怎么筛的</a>

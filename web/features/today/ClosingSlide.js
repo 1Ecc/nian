@@ -9,6 +9,7 @@ import { undoRevision } from '../memory/actions.js';
 
 function BacklogRow({ item }) {
   const dec = cardDecision(item);
+  const pending = slices.today.value.pendingDecision;
   return html`
     <div class="today-backlog-row">
       <div class="today-backlog-info">
@@ -18,9 +19,12 @@ function BacklogRow({ item }) {
       </div>
       <div class="today-backlog-actions">
         ${dec ? html`<span class="today-backlog-done">已选：${COPY.decisionLabel[dec] || dec}</span>` : html`
-          <${Button} size="sm" onClick=${() => decideBacklog(item.id, 'try')}>试一下</${Button}>
-          <${Button} size="sm" onClick=${() => decideBacklog(item.id, 'wait')}>再等等</${Button}>
-          <${Button} size="sm" variant="ghost" onClick=${() => decideBacklog(item.id, 'pass')}>不做</${Button}>
+          ${['try', 'wait', 'pass'].map(v => html`
+            <${Button} key=${v} size="sm" variant=${v === 'pass' ? 'ghost' : undefined}
+              disabled=${Boolean(pending)} onClick=${() => decideBacklog(item.id, v)}>
+              ${pending?.id === item.id && pending.action === v ? '提交中…' : COPY.decisionLabel[v]}
+            </${Button}>
+          `)}
         `}
       </div>
     </div>

@@ -12,7 +12,10 @@ const cur = () => slices.session.peek();
 const set = (partial) => patch('session', partial);
 const PROOF_TIMEOUT_MS = 40_000;
 
+let sessionVersion = 0;
+
 function statusFields(status) {
+  if (typeof status?.authenticated !== 'boolean') throw new Error('无法确认登录状态，请刷新重试');
   return {
     checked: true,
     authenticated: Boolean(status.authenticated),
@@ -24,38 +27,57 @@ function statusFields(status) {
 }
 
 /** 未登录时拉取公共只读信号摘要，并用示例数据填充今日/跟进/我预览，同时应用本机外观偏好。 */
-export async function loadGuestState() {
+export async function loadGuestState(version = ++sessionVersion) {
+  if (cur().authenticated || version !== sessionVersion) return;
+  const fixtures = import('../../dev/fixtures.js');
+  const summaryRequest = client.getPublicSignalsSummary().catch(() => null);
+  const { createDemoFixtures, rebaseDemoFollow } = await fixtures;
+  if (version !== sessionVersion || cur().authenticated) return;
   const base = createEmptyServerState();
-  const { createDemoFixtures, rebaseDemoFollow } = await import('../../dev/fixtures.js');
   const sample = createDemoFixtures().state;
-  const guestAppearance = readGuestAppearance();
-  let summary = null;
-  try {
-    summary = await client.getPublicSignalsSummary();
-  } catch { /* 服务暂不可用时仍展示工作台骨架 */ }
-  const sources = summary?.sources || [];
-  const funnel = summary?.funnel || { today: {}, week: {} };
-  const day = summary?.day || sample.day || base.day;
-  const scannedCount = Number(funnel.today?.scanned || 0) || sample.today?.scannedCount || 0;
-  setServerState({
+  // 摘要未到时用本地日期，避免先闪出演示数据创建时的日期与扫描量。
+  const now = new Date();
+  const day = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const preview = {
     ...base,
     bootstrapped: true,
     profileReady: true,
     llm: { provider: 'preview', live: true },
     day,
-    run: summary?.run || null,
-    today: { ...sample.today, day, scannedCount, dueTrials: [] },
+    today: { ...sample.today, day, scannedCount: null, dueTrials: [] },
     follow: rebaseDemoFollow(sample.follow, day),
     me: { ...sample.me, pendingDiscoveries: [] },
-    sources,
-    signals: {
-      funnel,
-      shifts: funnel.today?.formed ?? funnel.today?.shifts ?? 0,
-      emerging: 0,
+    settings: { ...base.settings, ...readGuestAppearance() },
+  };
+  setServerState(preview);
+
+  // 摘要跨页面共享。只补齐仍属于本次预览的字段，不重新同步路由或覆盖外观设置。
+  void summaryRequest.then((summary) => {
+    if (!summary || version !== sessionVersion || cur().authenticated) return;
+    const current = slices.server.peek();
+    if (current.today !== preview.today || current.follow !== preview.follow
+      || current.signals !== preview.signals || current.sources !== preview.sources
+      || current.day !== day || current.run !== preview.run) return;
+    const nextDay = /^\d{4}-\d{2}-\d{2}$/.test(summary.day) ? summary.day : day;
+    const sources = Array.isArray(summary.sources) ? summary.sources : [];
+    const funnel = summary.funnel || preview.signals.funnel;
+    patch('server', {
+      day: nextDay,
+      run: summary.run || null,
+      today: {
+        ...current.today,
+        day: nextDay,
+        scannedCount: Number.isFinite(funnel.today?.scanned) ? funnel.today.scanned : null,
+      },
+      follow: nextDay === day ? current.follow : rebaseDemoFollow(sample.follow, nextDay),
       sources,
-      drops: [],
-    },
-    settings: { ...base.settings, ...guestAppearance },
+      signals: {
+        ...current.signals,
+        funnel,
+        shifts: funnel.today?.formed ?? funnel.today?.shifts ?? 0,
+        sources,
+      },
+    });
   });
 }
 
@@ -93,20 +115,25 @@ export function closeAuthDialog() {
 
 /** 启动：问后端登录态，已登录读完整工作台，未登录进入无账号浏览态并拉公共信号摘要。 */
 export async function bootSession() {
+  const version = ++sessionVersion;
   try {
     const status = await client.getAuthStatus();
-    set(statusFields(status));
+    if (version !== sessionVersion) return;
+    set({ ...statusFields(status), checked: false, error: '' });
     if (!status.authenticated) {
-      await loadGuestState();
-      syncRouteFromHash();
-      return;
+      await loadGuestState(version);
+    } else {
+      const initial = await client.getState();
+      if (version !== sessionVersion) return;
+      if (!applyServerState(initial)) throw new Error('工作台加载失败，请刷新重试');
     }
-    applyServerState(await client.getState());
+    if (version !== sessionVersion) return;
+    set({ checked: true });
     syncRouteFromHash();
   } catch (err) {
-    set({ checked: true, authenticated: false, error: err.message || '连接本机服务失败，请刷新重试' });
-    await loadGuestState();
-    syncRouteFromHash();
+    if (version !== sessionVersion) return;
+    const error = err.message || '连接本机服务失败，请刷新重试';
+    set({ checked: false, error });
   }
 }
 
@@ -143,10 +170,11 @@ async function completeSignIn(authRes) {
   const fallbackHash = AUTH_HASHES.includes(currentHash) ? `#/${currentRoute}` : (currentHash || `#/${currentRoute}`);
   const targetHash = cur().intendedHash || fallbackHash;
   const afterLogin = cur().afterLoginAction;
-  const initial = await client.getState();
+  // 登录或注册已由服务端确认。后续读取失败时仅重载工作台，不再次提交表单。
+  const version = ++sessionVersion;
   resetSession();
   set({
-    checked: true,
+    checked: false,
     authenticated: true,
     user: authRes?.user || cur().user,
     authDialogOpen: false,
@@ -155,10 +183,14 @@ async function completeSignIn(authRes) {
     error: '',
     intendedHash: null,
   });
-  applyServerState(initial);
+  const initial = await client.getState();
+  if (version !== sessionVersion) return false;
+  if (!applyServerState(initial)) throw new Error('工作台加载失败，请刷新重试');
+  set({ checked: true });
   replaceHash(targetHash);
   syncRouteFromHash();
   if (afterLogin === 'drop') patch('shell', { dropOpen: true });
+  return true;
 }
 
 async function submitWith(action, run) {
@@ -166,8 +198,7 @@ async function submitWith(action, run) {
   set({ submitting: true, error: '' });
   try {
     const authProof = cur().authProofRequired ? await completeAuthProof(action) : undefined;
-    await completeSignIn(await run(authProof));
-    return true;
+    return await completeSignIn(await run(authProof));
   } catch (err) {
     set({ error: err.message });
     return false;
@@ -191,30 +222,34 @@ let signingOut = false;
 export async function signOut(message = '登录已失效，请重新登录', refreshStatus = true) {
   if (signingOut) return;
   signingOut = true;
+  const version = ++sessionVersion;
   try {
     resetSession();
     set({
+      checked: false,
       authenticated: false,
       user: null,
       authDialogOpen: Boolean(message),
       authPrompt: '',
       afterLoginAction: null,
-      error: message,
+      error: '',
       submitting: false,
     });
     if (refreshStatus) {
-      try {
-        set({ ...statusFields(await client.getAuthStatus()), mode: 'login' });
-      } catch {
-        set({ checked: true, mode: 'login' });
+      const status = await client.getAuthStatus();
+      if (version !== sessionVersion) return;
+      if (status?.authenticated === true) {
+        set({ authDialogOpen: false, error: '登录状态已变化，请重新加载' });
+        return;
       }
-    } else {
-      set({ checked: true, mode: 'login' });
+      set({ ...statusFields(status), checked: false });
     }
-    if (!cur().authenticated) {
-      await loadGuestState();
-      syncRouteFromHash();
-    }
+    await loadGuestState(version);
+    if (version !== sessionVersion) return;
+    set({ checked: true, mode: 'login', error: message });
+    syncRouteFromHash();
+  } catch (err) {
+    if (version === sessionVersion) set({ checked: false, error: err.message || '无法打开小念，请刷新重试' });
   } finally {
     signingOut = false;
   }

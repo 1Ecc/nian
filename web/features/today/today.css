@@ -247,15 +247,6 @@ html[data-theme="dark"] .today-page {
 .deck-slide:focus { outline: none; }
 .deck-port:not(.is-dragging) .deck-slide:not(.is-current) { cursor: pointer; }
 .deck-slide:not(.is-current) .today-card { box-shadow: var(--shadow-card); }
-@media (prefers-reduced-motion: no-preference) {
-  .deck-stage.is-intro .deck-slide > * {
-    animation: deckDeal 900ms var(--ease) both;
-    animation-delay: calc(var(--k, 0) * 110ms + 60ms);
-  }
-}
-@keyframes deckDeal {
-  from { opacity: 0; transform: translateY(36px) rotate(1.2deg) scale(0.97); }
-}
 
 .deck-nav {
   position: absolute;
@@ -433,19 +424,13 @@ html[data-theme="dark"] .today-card {
   to { opacity: 0; transform: scale(1.4); }
 }
 
-/* 三面主体：换面时按方向淡入 */
+/* 三面主体：正文立即显示，切换反馈由指示线承担 */
 .today-face-body {
   padding-top: 18px;
   display: grid;
   gap: 18px;
   align-content: start;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .today-face-body { animation: todayFaceIn 460ms var(--ease) both; }
-  .today-face-body[data-dir="prev"] { animation-name: todayFaceInPrev; }
-}
-@keyframes todayFaceIn { from { opacity: 0; transform: translateX(14px); } }
-@keyframes todayFaceInPrev { from { opacity: 0; transform: translateX(-14px); } }
 
 .today-card-title {
   font-family: var(--font-serif);
