@@ -108,6 +108,23 @@ html[data-theme="dark"] .brand-img-dark { display: block; }
 }
 .rail-btn.primary-soft:hover { filter: brightness(0.96); }
 .rail-btn svg { width: 16px; height: 16px; flex: none; }
+.rail-acct-row { display: flex; align-items: center; gap: 6px; }
+.rail-acct-row .acct { flex: 1; min-width: 0; }
+/* 菜单仍和整行一样宽（盖住右边的 GitHub 按钮）。 */
+.rail-acct-row .acct.is-rail .acct-menu { right: -46px; }
+.rail-gh {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  transition: border-color 140ms var(--ease), background 140ms var(--ease), color 140ms var(--ease);
+}
+.rail-gh:hover { background: var(--surface-hover); color: var(--ink); border-color: var(--line-strong); }
+.rail-gh svg { width: 18px; height: 18px; }
 
 /* ---------- 账号菜单：侧栏底部向上弹出，手机顶栏头像弹底部抽屉 ---------- */
 .acct { position: relative; }
