@@ -4,7 +4,7 @@ import { cardDecision, cardReason, computeEnergySummary, normalizeSignals } from
 import { safeUrl } from '../../core/format.js';
 import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
-import { openLaunch } from '../follow/index.js';
+import { openLaunch } from '../follow/actions.js';
 import { RocketIcon } from '../follow/icons.js';
 import {
   decide, openRefine, setCardFace, setReason, skipWild, undoDecide,

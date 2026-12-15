@@ -4,7 +4,7 @@ import { client } from '../../core/api.js';
 import { route } from '../../core/router.js';
 import { applyServerState, patch, setServerState, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
-import { starAfterDecision } from '../star/index.js';
+import { starAfterDecision } from '../star/actions.js';
 import { getTodayDeck, hasTodayActivity, nextUndecidedIndex } from './model.js';
 
 const cur = () => slices.today.peek();

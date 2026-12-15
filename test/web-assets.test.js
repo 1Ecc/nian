@@ -34,29 +34,37 @@ test('首页：importmap 给每个本地模块加版本号，modulepreload 覆�
   assert.ok(modules > 50, `只预加载了 ${modules} 个模块`);
   assert.ok(preloads.includes(map['/features/today/TodayPage.js']));
   assert.ok(!preloads.some(href => href.startsWith('/dev/')));
-  for (const href of html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)) assert.match(href[1], /\?v=[0-9a-f]{12}$/);
+  const bundle = assets.get('/app.css');
+  const styles = /<link rel="stylesheet" href="([^"]+)">/g;
+  assert.deepEqual([...html.matchAll(styles)].map(m => m[1]), ['/app.css?v=' + bundle.version]);
+  const original = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
+  const expected = [...original.matchAll(styles)].map(([, href]) =>
+    assets.get('/' + href).buf.toString().replace('./landscape.svg', '/features/me/landscape.svg')).join('\n');
+  assert.equal(bundle.buf.toString(), expected);
+  assert.deepEqual(zlib.brotliDecompressSync(bundle.br), bundle.buf);
+  assert.deepEqual(zlib.gunzipSync(bundle.gzip), bundle.buf);
 });
 
 test('缓存：当前版本号强缓存一年，其余走 ETag 协商并支持 304', () => {
   const web = createWebAssets(WEB, { watch: false });
   const { assets } = buildWebAssets(WEB);
-  const version = assets.get('/core/api.js').version;
+  const version = assets.get('/app.css').version;
 
   const fresh = fakeRes();
-  assert.ok(web.serve(req(), fresh, new URL(`http://x/core/api.js?v=${version}`)));
+  assert.ok(web.serve(req(), fresh, new URL(`http://x/app.css?v=${version}`)));
   assert.equal(fresh.headers['Cache-Control'], 'public, max-age=31536000, immutable');
 
   const stale = fakeRes();
-  web.serve(req(), stale, new URL('http://x/core/api.js?v=old'));
+  web.serve(req(), stale, new URL('http://x/app.css?v=old'));
   assert.equal(stale.headers['Cache-Control'], 'no-cache');
 
   const home = fakeRes();
-  web.serve(req(), home, new URL('http://x/'));
+  web.serve(req(), home, new URL('http://x/index.html'));
   assert.equal(home.headers['Cache-Control'], 'no-cache');
   assert.match(home.headers['Content-Type'], /text\/html/);
 
   const again = fakeRes();
-  web.serve(req({ 'if-none-match': home.headers.ETag }), again, new URL('http://x/'));
+  web.serve(req({ 'if-none-match': home.headers.ETag }), again, new URL('http://x/index.html'));
   assert.equal(again.status, 304);
   assert.equal(again.body, null);
 });

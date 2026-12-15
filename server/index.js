@@ -11,7 +11,7 @@ import { openDb } from './db.js';
 import { UserError } from './follow.js';
 import { createSwitchableLlm } from './llm/index.js';
 import { releaseHeldLeases, seedSources } from './pipeline/run.js';
-import { publicSignalsResponse } from './signal-cache.js';
+import { publicSignalsResponse, publicSignalsSummary } from './signal-cache.js';
 import { startScheduler } from './scheduler.js';
 import { readGroupQr } from './user-feedback.js';
 import { createWebAssets } from './web-assets.js';
@@ -64,6 +64,25 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
   const api = createApi({ db, config, llm, ctx, now });
   const auth = createAuth({ db, config });
   const web = createWebAssets(config.webDir, { watch: config.webWatch !== false });
+  async function homeBoot(request) {
+    let status;
+    try {
+      Object.assign(request, resolveSession(db, config, request, { touch: true }));
+      status = await auth('GET', '/api/auth/status', {}, request);
+    } catch (err) {
+      log(`首页登录状态读取失败：${err.message}`);
+      return null;
+    }
+    const boot = { v: 1, status };
+    try {
+      if (status.authenticated) boot.state = await api('GET', '/api/state', {}, {}, request);
+      else boot.summary = publicSignalsSummary({ db, config, now });
+    } catch (err) {
+      log(`首页启动数据读取失败：${err.message}`);
+    }
+    return boot;
+  }
+
   const publicOrigins = new Set([config.publicUrl, ...(config.publicUrls ?? [])]
     .filter(value => URL.canParse(value)).map(value => new URL(value))
     .filter(url => ['http:', 'https:'].includes(url.protocol)).map(url => url.origin));
@@ -84,7 +103,8 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
           if (config.requireAuthProof && authProofAssets.has(asset) && serveStatic(authProofAssetRoot, asset, res)) return undefined;
           return send(404, { error: '没有这个页面' });
         }
-        if (web.serve(req, res, url)) return undefined;
+        const boot = url.pathname === '/' ? await homeBoot(requestContext) : null;
+        if (web.serve(req, res, url, { boot, cookies })) return undefined;
         return send(404, { error: '没有这个页面' });
       }
       const method = req.method === 'HEAD' ? 'GET' : req.method;

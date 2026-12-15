@@ -3,7 +3,7 @@ import { cx, html } from '../../core/html.js';
 import { route } from '../../core/router.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
-import { openSettings } from '../settings/index.js';
+import { openSettings } from '../settings/actions.js';
 import { closeRefine, forge, refineTurn } from './actions.js';
 import { getRefineCapsules } from './model.js';
 

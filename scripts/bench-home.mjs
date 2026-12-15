@@ -67,22 +67,10 @@ async function measure(page, url, cache) {
   const tab = page.locator('.deck-slide.is-current .today-face-btn').filter({ hasText: '怎么做' });
   await tab.click({ timeout: 4000 });
   await page.waitForFunction(() => window.bench.switch90 !== undefined, null, { timeout: 4000 });
-  if (cache !== 'demo') {
-    // Wait for logging only, after recording the interaction; the UI need not await the summary.
-    await page.waitForFunction(() => performance.getEntriesByType('resource')
-      .some(e => new URL(e.name).pathname === '/api/public/signals/summary'), null, { timeout: 4000 });
-  }
+  // 首页 `/` 已内联登录态和公开摘要，游客启动不再单独请求这两个接口。
   const metrics = await page.evaluate(() => {
     const nav = performance.getEntriesByType('navigation')[0];
-    const entries = performance.getEntriesByType('resource');
-    const api = path => entries.find(e => new URL(e.name).pathname === path);
-    const status = api('/api/auth/status');
-    const summary = api('/api/public/signals/summary');
-    if (location.search === '?demo=1') return { ttfb: nav.responseStart, ...window.bench };
-    if (!status || !summary || status.responseStatus !== 200 || summary.responseStatus !== 200) {
-      throw Error('Guest API missing or failed');
-    }
-    return { ttfb: nav.responseStart, statusStart: status.startTime, summaryEnd: summary.responseEnd, ...window.bench };
+    return { ttfb: nav.responseStart, ...window.bench };
   });
   samples.push({ cache, ...metrics });
 }
@@ -174,9 +162,28 @@ async function verify(url) {
     page.on('pageerror', e => errors.push(e.message));
     return page;
   };
+  // 首页 `/` 内联登录态与首屏数据：游客启动不再请求登录态和摘要。
+  const inline = await newPage({ viewport: { width: 1360, height: 900 } });
+  const bootCalls = [];
+  inline.on('request', r => { if (/\/api\/(auth\/status|state|public\/signals\/summary)$/.test(new URL(r.url()).pathname)) bootCalls.push(r.url()); });
+  await inline.goto(url);
+  await inline.locator('.deck-slide.is-current .today-card-title').waitFor();
+  assert.deepEqual(bootCalls, []);
+  assert.equal(await inline.locator('#nian-boot').count(), 0);
+  // 离线外壳（无内联数据）+ 上次是游客：登录态未返回前先显示示例预览。
+  const held = Promise.withResolvers();
+  await inline.route('**/api/auth/status', async route => { await held.promise; await route.continue(); });
+  await inline.goto(url + 'index.html');
+  await inline.locator('.deck-slide.is-current .today-card-title').waitFor();
+  held.resolve();
+  await inline.waitForFunction(async () => (await import('/core/store.js')).slices.session.peek().checked);
+  await inline.close();
+  console.log('PASS inline boot data, optimistic guest shell');
+
+  // 以下用不含内联数据的外壳，验证网络失败与慢摘要。
   const page = await newPage({ viewport: { width: 1360, height: 900 } });
   await page.route('**/api/auth/status', route => route.abort(), { times: 1 });
-  await page.goto(url);
+  await page.goto(url + 'index.html');
   await page.getByRole('alert').waitFor();
   assert.equal(await page.locator('.today-card').count(), 0);
   const summary = Promise.withResolvers();
@@ -207,8 +214,15 @@ async function verify(url) {
     const { slices } = await import('/core/store.js');
     return slices.session.peek().checked && slices.session.peek().authenticated && slices.server.peek().bootstrapped;
   });
-  await member.route('**/api/state', route => route.abort(), { times: 1 });
+  const memberCalls = [];
+  member.on('request', r => { if (/\/api\/(auth\/status|state)$/.test(new URL(r.url()).pathname)) memberCalls.push(r.url()); });
   await member.goto(url);
+  await ready();
+  assert.deepEqual(memberCalls, []);
+  assert.equal(await member.locator('.guest-preview-guard').count(), 0);
+  // 外壳启动、上次是已登录：登录态与工作台并行请求。工作台读取失败时显示错误，不当作游客。
+  await member.route('**/api/state', route => route.abort(), { times: 2 });
+  await member.goto(url + 'index.html');
   await member.getByRole('alert').waitFor();
   assert.equal(await member.locator('.guest-preview-guard').count(), 0);
   await member.getByRole('button', { name: '重新打开' }).click();

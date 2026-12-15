@@ -3,7 +3,7 @@ import { COPY } from '../../copy.js';
 import { client } from '../../core/api.js';
 import { applyServerState, patch, setServerState, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
-import { starAfterDecision } from '../star/index.js';
+import { starAfterDecision } from '../star/actions.js';
 import { buildPromptMarkdown, downloadTextFile, slugifyFilename } from '../../share-card.js';
 
 export const FOLLOW_TABS = [

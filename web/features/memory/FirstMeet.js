@@ -9,7 +9,7 @@ import { cx, html } from '../../core/html.js';
 import { applyServerState, patch, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
 import { Button } from '../../ui/Button.js';
-import { openSettings } from '../settings/index.js';
+import { openSettings } from '../settings/actions.js';
 import { addIntent, mergeMe, cancelChat, commitChat, leaveChat, openChat, resumeOpenDialog } from './actions.js';
 import { ChatLog, ConnectGuide, DraftReview, SayBox } from './MemoryChat.js';
 import { Seg } from './Seg.js';

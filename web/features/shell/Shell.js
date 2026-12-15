@@ -5,18 +5,25 @@ import { route } from '../../core/router.js';
 import { slices } from '../../core/store.js';
 import { Svg } from '../../ui/Svg.js';
 import { openAuthDialog } from '../auth/index.js';
-import { closeDrop, openDrop } from '../drop/index.js';
-import { closeFeedback } from '../feedback/index.js';
-import { FollowPage, closeFollowOverlays } from '../follow/index.js';
-import { MePage, closeMeOverlays } from '../me/index.js';
-import { openSettings } from '../settings/index.js';
-import { SignalsPage, closeSignalDialogs } from '../signals/index.js';
-import { GITHUB_ICON, REPO_URL } from '../star/index.js';
+import { lazy } from '../../core/lazy.js';
+import { closeDrop, openDrop } from '../drop/actions.js';
+import { closeFeedback } from '../feedback/actions.js';
+import { closeFollowOverlays } from '../follow/actions.js';
+import { closeMeOverlays } from '../me/actions.js';
+import { openSettings } from '../settings/actions.js';
+import { closeSignalDialogs } from '../signals/actions.js';
+import { GITHUB_ICON } from '../star/StarDialog.js';
+import { REPO_URL } from '../star/actions.js';
 import { AccountMenu } from './AccountMenu.js';
 import {
   RefinePane, TodayPage, closeTodayOverlays, pendingTodayCount, useRefineCard,
 } from '../today/index.js';
 
+// 只有今日随首屏下载，其余页面首次进入或空闲时再取。
+const pageLoading = () => html`<p class="muted">正在打开…</p>`;
+const FollowPage = lazy(() => import('../follow/FollowPage.js'), (m) => m.FollowPage, pageLoading);
+const SignalsPage = lazy(() => import('../signals/SignalsPage.js'), (m) => m.SignalsPage, pageLoading);
+const MePage = lazy(() => import('../me/MePage.js'), (m) => m.MePage, pageLoading);
 const PAGES = { today: TodayPage, follow: FollowPage, signals: SignalsPage, me: MePage };
 /** 个别页面舞台要收窄或换底色。 */
 const STAGE_CLASS = { signals: 'sig-stage', me: 'me-stage' };

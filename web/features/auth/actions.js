@@ -1,5 +1,6 @@
 // 登录、注册、登录失效与无账号浏览初始化。读写 slices.session；登录成功后原地解锁工作台数据。
 import { client } from '../../core/api.js';
+import { isDemoMode } from '../../core/demo.js';
 import { AUTH_HASHES, replaceHash } from '../../core/router.js';
 import {
   applyServerState, createEmptyServerState, patch, resetSession, setServerState, slices,
@@ -27,10 +28,10 @@ function statusFields(status) {
 }
 
 /** 未登录时拉取公共只读信号摘要，并用示例数据填充今日/跟进/我预览，同时应用本机外观偏好。 */
-export async function loadGuestState(version = ++sessionVersion) {
+export async function loadGuestState(version = ++sessionVersion, inlineSummary = null) {
   if (cur().authenticated || version !== sessionVersion) return;
   const fixtures = import('../../dev/fixtures.js');
-  const summaryRequest = client.getPublicSignalsSummary().catch(() => null);
+  const summaryRequest = inlineSummary ? Promise.resolve(inlineSummary) : client.getPublicSignalsSummary().catch(() => null);
   const { createDemoFixtures, rebaseDemoFollow } = await fixtures;
   if (version !== sessionVersion || cur().authenticated) return;
   const base = createEmptyServerState();
@@ -113,17 +114,71 @@ export function closeAuthDialog() {
   }
 }
 
+/**
+ * 首页 `/` 由服务端内联本次请求的登录态与首屏数据，省掉启动时的跨境往返。只读一次，读完即移除。
+ * Service Worker 返回的离线外壳没有这段数据，走普通请求。
+ */
+function takeBootData() {
+  const el = globalThis.document?.getElementById('nian-boot');
+  if (!el) return null;
+  el.remove();
+  try {
+    const boot = JSON.parse(el.textContent);
+    return boot?.v === 1 && typeof boot.status?.authenticated === 'boolean' ? boot : null;
+  } catch {
+    return null;
+  }
+}
+
+// 上次在本浏览器确认过的身份，只记「游客 / 已登录」，不含任何账号信息。
+const LAST_AUTH_KEY = 'nian:last-auth';
+function readLastAuth() {
+  try { return globalThis.localStorage?.getItem(LAST_AUTH_KEY); } catch { return null; }
+}
+function writeLastAuth(authenticated) {
+  try { globalThis.localStorage?.setItem(LAST_AUTH_KEY, authenticated ? 'member' : 'guest'); } catch { /* 隐私模式 */ }
+}
+
 /** 启动：问后端登录态，已登录读完整工作台，未登录进入无账号浏览态并拉公共信号摘要。 */
 export async function bootSession() {
   const version = ++sessionVersion;
   try {
-    const status = await client.getAuthStatus();
-    if (version !== sessionVersion) return;
-    set({ ...statusFields(status), checked: false, error: '' });
-    if (!status.authenticated) {
+    // 演示模式走内存接口：丢弃服务端内联的真实登录态，也不读写身份记录。
+    const demo = isDemoMode();
+    const inline = takeBootData();
+    const boot = demo ? null : inline;
+    const lastAuth = boot || demo ? null : readLastAuth();
+    // 离线外壳启动：上次是已登录就同时请求工作台；上次是游客就先显示标明「示例」的公开预览，同时核验会话。
+    const earlyState = lastAuth === 'member' ? client.getState().catch(err => err) : null;
+    const statusRequest = boot ? Promise.resolve(boot.status) : client.getAuthStatus();
+    let optimisticGuest = false;
+    if (lastAuth === 'guest') {
       await loadGuestState(version);
+      if (version !== sessionVersion) return;
+      if (slices.server.peek().bootstrapped) {
+        optimisticGuest = true;
+        set({ checked: true });
+        syncRouteFromHash();
+      }
+    }
+    const status = await statusRequest;
+    if (version !== sessionVersion) return;
+    if (optimisticGuest && status.authenticated) {
+      // 预览期间确认是已登录：先撤掉示例内容，再读本人工作台，不把示例当成本人数据。
+      resetSession();
+      optimisticGuest = false;
+    }
+    set({ ...statusFields(status), checked: optimisticGuest && !status.authenticated, error: '' });
+    if (!demo) writeLastAuth(status.authenticated);
+    if (!status.authenticated) {
+      if (!optimisticGuest) await loadGuestState(version, boot?.summary);
     } else {
-      const initial = await client.getState();
+      let initial = boot?.state;
+      if (!initial && earlyState) {
+        const early = await earlyState;
+        if (!(early instanceof Error)) initial = early;
+      }
+      initial ??= await client.getState();
       if (version !== sessionVersion) return;
       if (!applyServerState(initial)) throw new Error('工作台加载失败，请刷新重试');
     }
@@ -173,6 +228,7 @@ async function completeSignIn(authRes) {
   // 登录或注册已由服务端确认。后续读取失败时仅重载工作台，不再次提交表单。
   const version = ++sessionVersion;
   resetSession();
+  writeLastAuth(true);
   set({
     checked: false,
     authenticated: true,
@@ -225,6 +281,7 @@ export async function signOut(message = '登录已失效，请重新登录', ref
   const version = ++sessionVersion;
   try {
     resetSession();
+    writeLastAuth(false);
     set({
       checked: false,
       authenticated: false,

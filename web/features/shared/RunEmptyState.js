@@ -4,7 +4,7 @@ import { canScanManually } from '../../core/permissions.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { EmptyState } from '../../ui/EmptyState.js';
-import { openSettings } from '../settings/index.js';
+import { openSettings } from '../settings/actions.js';
 import { refreshState, runNow } from './run.js';
 
 /**

@@ -6,7 +6,7 @@ import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { Svg } from '../../ui/Svg.js';
-import { openSettings } from '../settings/index.js';
+import { openSettings } from '../settings/actions.js';
 import { cancelChat, closeChat, commitChat, leaveChat, sendChat, undoRevision } from './actions.js';
 import { openDirection } from '../me/actions.js';
 import { chatState, dirName, draftRowView, draftSummary } from './model.js';

@@ -1,7 +1,7 @@
 // 前端静态资源：启动时读进内存，按内容哈希加版本号。ADR-0009 零构建，源码原样保留。
 // - importmap 把每个本地模块的绝对路径映射到带 ?v= 的地址，模块之间的相对 import 也走这张表；
 // - <head> 注入全部 modulepreload，浏览器拿到首页就并行拉取，不再逐层发现依赖；
-// - 带当前版本号的请求强缓存一年，其余（首页、Worker 等）用 ETag 协商；
+// - 带当前版本号的请求强缓存一年，其余（静态外壳、Worker 等）用 ETag 协商；
 // - 文本资源预先压好 br / gzip。
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -60,13 +60,43 @@ function moduleGraph(files, imports, entryPath) {
   return [...seen];
 }
 
+function bundleStyles(html, files, versions) {
+  const links = /<link\s+rel=["']stylesheet["']\s+href=["']([^"']+)["']\s*\/?>/gi;
+  const local = new Set();
+  const styles = [];
+  for (const [, href] of html.matchAll(links)) {
+    if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(href)) continue;
+    const base = new URL(href, 'http://x/');
+    const file = files.get(base.pathname);
+    if (!file) continue;
+    local.add(href);
+    styles.push(file.toString('utf8').replace(/\burl\(\s*(["']?)(.*?)\1\s*\)/gi, (all, quote, ref) => {
+      if (!ref || /^(?:[a-z][\w+.-]*:|\/|#)/i.test(ref)) return all;
+      const url = new URL(ref, base);
+      return 'url(' + quote + url.pathname + url.search + url.hash + quote + ')';
+    }));
+  }
+  if (!styles.length) return html;
+  const css = Buffer.from(styles.join('\n'));
+  const version = hashOf(css);
+  files.set('/app.css', css);
+  versions.set('/app.css', version);
+  let first = true;
+  return html.replace(links, (tag, href) => {
+    if (!local.has(href)) return tag;
+    if (!first) return '';
+    first = false;
+    return '<link rel="stylesheet" href="/app.css?v=' + version + '">';
+  });
+}
+
 export function buildWebAssets(webDir) {
   const files = new Map(walk(webDir).map(rel => [rel, fs.readFileSync(path.join(webDir, ...rel.split('/').filter(Boolean)))]));
   const versions = new Map();
   for (const [rel, buf] of files) versions.set(rel, hashOf(buf));
   const versioned = rel => `${rel}?v=${versions.get(rel)}`;
 
-  const html = files.get('/index.html')?.toString('utf8') ?? '';
+  const html = bundleStyles(files.get('/index.html')?.toString('utf8') ?? '', files, versions);
   const mapMatch = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
   const bare = mapMatch ? JSON.parse(mapMatch[1]).imports ?? {} : {};
   const bareAbs = Object.fromEntries(Object.entries(bare).map(([k, v]) => [k, new URL(v, 'http://x/').pathname]));
@@ -78,12 +108,8 @@ export function buildWebAssets(webDir) {
   const preload = moduleGraph(files, bareAbs, '/main.js')
     .map(rel => `<link rel="modulepreload" href="${versioned(rel)}">`).join('\n');
 
-  let page = html
+  const page = html
     .replace(/<script type="importmap">[\s\S]*?<\/script>/, `<script type="importmap">${JSON.stringify(importMap)}</script>\n${preload}`)
-    .replace(/(<link rel="stylesheet" href=")([^"?]+)(")/g, (all, a, href, b) => {
-      const rel = new URL(href, 'http://x/').pathname;
-      return versions.has(rel) ? `${a}${versioned(rel)}${b}` : all;
-    })
     .replace(/(<script type="module" src=")([^"?]+)(")/g, (all, a, src, b) => {
       const rel = new URL(src, 'http://x/').pathname;
       return versions.has(rel) ? `${a}${versioned(rel)}${b}` : all;
@@ -95,11 +121,43 @@ export function buildWebAssets(webDir) {
   return { assets, modules: preload ? preload.split('\n').length : 0 };
 }
 
-function pickEncoding(req, asset) {
-  const accept = String(req.headers['accept-encoding'] || '');
-  if (asset.br && /\bbr\b/.test(accept)) return ['br', asset.br];
-  if (asset.gzip && /\bgzip\b/.test(accept)) return ['gzip', asset.gzip];
-  return [null, asset.buf];
+function pickEncoding(req) {
+  const accept = String(req.headers['accept-encoding'] || '').toLowerCase();
+  let br = 0, gzip = 0;
+  for (const item of accept.split(',')) {
+    const [name, quality = '1'] = item.trim().split(/\s*;\s*q\s*=\s*/);
+    if (name === 'br') br = Number(quality);
+    if (name === 'gzip') gzip = Number(quality);
+  }
+  if (br > 0 && br >= gzip) return 'br';
+  return gzip > 0 ? 'gzip' : null;
+}
+
+// 只在请求内生成导航页，永不改写快照中的离线外壳。
+function serveHome(req, res, asset, boot, cookies) {
+  let body = asset.buf;
+  if (boot) {
+    const json = JSON.stringify(boot).replace(/[<>&\u2028\u2029]/g,
+      char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
+    let script = '<script type="application/json" id="nian-boot">' + json + '</script>\n';
+    const page = body.toString('utf8');
+    // 游客首屏要用示例卡片，提前并行下载，免得等登录判定后再多一次往返。
+    const fixtures = !boot.status?.authenticated && page.match(/"\/dev\/fixtures\.js":"(\/dev\/fixtures\.js\?v=[\w-]+)"/);
+    if (fixtures) script += '<link rel="modulepreload" href="' + fixtures[1] + '">\n';
+    body = Buffer.from(page.replace(/<script type="module" src="\/main\.js(?:\?[^"]*)?">/, match => script + match));
+  }
+  const encoding = pickEncoding(req);
+  if (encoding === 'br') body = zlib.brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } });
+  if (encoding === 'gzip') body = zlib.gzipSync(body);
+  res.writeHead(200, {
+    'Content-Type': asset.type,
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+    Vary: 'Cookie, Accept-Encoding',
+    ...(encoding && { 'Content-Encoding': encoding }),
+    ...(cookies && { 'Set-Cookie': cookies }),
+  });
+  res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 // 同一目录只读一次、只挂一个监视器（测试里会创建很多个服务实例）。
@@ -130,7 +188,7 @@ export function createWebAssets(webDir, { watch = true } = {}) {
   const get = snapshot(path.resolve(webDir), watch);
   return {
     get stats() { return { files: get().assets.size, modules: get().modules }; },
-    serve(req, res, url) {
+    serve(req, res, url, { boot, cookies } = {}) {
       let rel;
       try {
         rel = url.pathname === '/' ? '/index.html' : url.pathname === '/favicon.ico' ? '/icon.svg' : decodeURIComponent(url.pathname);
@@ -139,6 +197,10 @@ export function createWebAssets(webDir, { watch = true } = {}) {
       }
       const asset = get().assets.get(rel);
       if (!asset) return false;
+      if (url.pathname === '/') {
+        serveHome(req, res, asset, boot, cookies);
+        return true;
+      }
       const fresh = asset.version && url.searchParams.get('v') === asset.version;
       const headers = {
         'Content-Type': asset.type,
@@ -151,8 +213,9 @@ export function createWebAssets(webDir, { watch = true } = {}) {
         res.end();
         return true;
       }
-      const [encoding, body] = pickEncoding(req, asset);
-      if (encoding) headers['Content-Encoding'] = encoding;
+      const encoding = pickEncoding(req);
+      const body = asset[encoding] ?? asset.buf;
+      if (asset[encoding]) headers['Content-Encoding'] = encoding;
       headers['Content-Length'] = body.length;
       res.writeHead(200, headers);
       res.end(req.method === 'HEAD' ? undefined : body);

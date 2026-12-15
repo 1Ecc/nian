@@ -32,15 +32,23 @@ export function memberSignals(db, config, day, route, query, compute) {
   return structuredClone(cached(db, config, 'member', key, compute));
 }
 
-export function publicSignalsResponse({ db, config, now = () => new Date() }, match, query, req, res) {
+function publicSignalsEntry({ db, config, now = () => new Date() }, match, query) {
   const date = now();
   const { shared } = db.get('SELECT shared FROM signal_versions WHERE id=1');
   const key = [shared, dayOf(date, config.tz), match[0], query, config.xBridge, config.wechatRssBase];
-  const { body, tag } = cached(db, config, 'shared', key, () => {
+  return cached(db, config, 'shared', key, () => {
     const body = JSON.stringify(readPublicSignals({ db, config, now: () => date }, match, query));
     const tag = '"' + createHash('sha256').update(JSON.stringify(key)).update(body).digest('base64url') + '"';
     return { body, tag };
   });
+}
+
+export function publicSignalsSummary(context) {
+  return JSON.parse(publicSignalsEntry(context, ['/api/public/signals/summary', 'summary'], {}).body);
+}
+
+export function publicSignalsResponse(context, match, query, req, res) {
+  const { body, tag } = publicSignalsEntry(context, match, query);
   const fresh = req.headers['if-none-match']?.split(',').some(v => v.trim() === '*' || v.trim().replace(/^W\//, '') === tag);
   res.writeHead(fresh ? 304 : 200, { 'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'public, no-cache', ETag: tag });
