@@ -13,7 +13,7 @@ export async function serve(port=0) {
     if(!/^\/(watch\.html|stage\.html|brand\/nian-horizontal-lockup-(light|dark)\.svg|src\/[\w-]+\.mjs|release\/[\w.-]+\.(mp4|jpg)|\.cache\/score\.wav)$/.test(route)){
       res.writeHead(404).end(); return
     }
-    const file=fileURLToPath(new URL(route.startsWith('/brand/')?'../../web'+route:'.'+route,import.meta.url))
+    const file=fileURLToPath(new URL(route.startsWith('/brand/')?'../../../web'+route:'.'+route,import.meta.url))
     const stat=statSync(file,{throwIfNoEntry:false})
     if(!stat){ res.writeHead(404).end(); return }
     const range=req.headers.range?.match(/^bytes=(\d+)-(\d*)$/)
