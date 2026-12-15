@@ -205,14 +205,25 @@ uniform float uTime;
 void main() {
   float c = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
   float core = pow(c, 2.2);
-  float rim = pow(1.0 - c, 2.5);
-  vec3 deep = vec3(1.0, 0.5, 0.12);
-  vec3 gold = vec3(1.0, 0.62, 0.2);
-  vec3 hot = vec3(1.0, 0.92, 0.76);
-  vec3 col = mix(deep, gold, smoothstep(0.0, 0.5, c));
-  col = mix(col, hot, core * 0.85);
-  float k = uI * (0.55 + 0.75 * core) + rim * uI * 0.6;
-  gl_FragColor = vec4(col * k, 1.0);
+  // 球心暖白 → 金，单调过渡（中间不能有 G 先降后升的一圈，压缩后会发粉）；橙色只留最外一圈细边
+  vec3 hot = vec3(1.0, 0.93, 0.7);
+  vec3 gold = vec3(1.0, 0.79, 0.33);
+  vec3 deep = vec3(1.0, 0.6, 0.16);
+  vec3 col = mix(gold, hot, smoothstep(0.2, 1.0, c));
+  col = mix(deep, col, smoothstep(0.0, 0.22, c));
+  // 中心最亮、往边缘渐暗（像太阳的临边昏暗），边光只留一点
+  float k = uI * (0.42 + 0.5 * core) + pow(1.0 - c, 3.0) * uI * 0.06;
+  vec3 rgb = col * k;
+  // Bloom 用的是 SCREEN 混合：底色超过 1 的通道会被往下拉、低的（蓝）被往上抬，球上就出一圈粉。
+  // 平时把球按峰值整体软压到 1 以内（保色相）；接住、相撞的闪光时再放开成 HDR。
+  float peak = max(rgb.r, max(rgb.g, rgb.b));
+  float cap = mix(1.0, 8.0, smoothstep(2.2, 4.5, uI));
+  float knee = 0.8 * cap;
+  if (peak > knee) {
+    float soft = knee + (cap - knee) * (1.0 - exp(-(peak - knee) / (cap - knee)));
+    rgb *= soft / peak;
+  }
+  gl_FragColor = vec4(rgb, 1.0);
 }`;
 
 export const makeOrbMaterial = () =>

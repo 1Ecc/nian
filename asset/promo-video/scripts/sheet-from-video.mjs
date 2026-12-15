@@ -13,7 +13,8 @@ mkdirSync(tmp, { recursive: true });
 const files = framesArg.split(',').map(Number).map((fr, i) => {
   const out = path.join(tmp, `${String(i).padStart(3, '0')}.png`);
   const grab = (seek) => execFileSync('npx', ['remotion', 'ffmpeg', '-y', '-loglevel', 'error', ...seek, '-i', video, '-frames:v', '1', '-vf', `scale=${widthArg}:-2`, '-pix_fmt', 'rgb24', out], { cwd: root });
-  grab(['-ss', ((fr + 0.25) / 60).toFixed(4)]);
+  // ffmpeg 精确 seek 会丢掉时间戳早于目标的帧：目标取在本帧之前 1/4 帧，留下的第一帧才正好是第 fr 帧
+  grab(['-ss', (Math.max(0, fr - 0.25) / 60).toFixed(4)]);
   if (!existsSync(out)) grab(['-sseof', '-0.05']); // 末帧：按时间戳 seek 会越界，改从文件尾往前取
   return out;
 });

@@ -2,7 +2,7 @@
 import React from 'react';
 import { AbsoluteFill } from 'remotion';
 import { projector, DOT, W } from '../world/camera.js';
-import { HOOK_SPARKS, INPUT, CARD_Y, COMET_PATH, bezier3, cometU } from '../world/layout.js';
+import { HOOK_SPARKS, INPUT, CARD_Y, COMET_PATH, bezier3, cometU, RELIGHT, relightDrift, hookScreen0 } from '../world/layout.js';
 import { clamp, smooth, expOut, range, hash, backOut } from '../world/math.js';
 import { WORD_PATHS } from '../../shared/brand.jsx';
 import { SRC_COLOR } from '../../shared/theme.js';
@@ -36,6 +36,40 @@ const HookVoices = ({ f }) => {
     return (
       <div key={k} style={style}>
         {beat >= s.die ? <BlowAway text={VOICES[k]} f={f} at={s.die} /> : <Reveal text={VOICES[k]} f={f} at={k === 0 ? -1 : k} stagger={1.6} dur={12} />}
+      </div>
+    );
+  });
+};
+
+// ---------- 51.5–52.6 拍：同样四句话，回到开头的位置，这次是金色的 ----------
+const RelitVoices = ({ f }) => {
+  const beat = f / 30;
+  if (beat < HOOK_SPARKS[3].relight || beat >= RELIGHT.voicesOut + 0.2) return null;
+  const pos = hookScreen0();
+  const d = relightDrift(beat); // 和金点一起往画面中心挪一点、缩 5%
+  return HOOK_SPARKS.map((s, k) => {
+    if (beat < s.relight) return null;
+    const q = pos[k];
+    const right = s.side === 'right';
+    const size = k === 0 ? 72 : 46;
+    const dx = (W / 2 - q.x) * 0.015 * d;
+    const dy = (960 - q.y) * 0.015 * d;
+    const style = abs({
+      top: q.y - size * 0.62,
+      ...(right ? { left: q.x + 36 } : { right: W - q.x + 36 }),
+      transform: `translate(${dx}px, ${dy}px) scale(${1 - 0.05 * d})`,
+      transformOrigin: right ? `${-36}px 50%` : `calc(100% + 36px) 50%`,
+      fontFamily: FONT.serif,
+      fontWeight: k === 0 ? 700 : 500,
+      fontSize: size,
+      color: INK.goldHot,
+      textShadow: '0 0 30px rgba(232,185,92,0.65), 0 2px 12px rgba(0,0,0,0.6)',
+      whiteSpace: 'nowrap',
+    });
+    return (
+      <div key={k} style={style}>
+        {/* 整句一起亮（4 帧），四句同时清楚的时间尽量长；退场压到 4.5 帧 */}
+        <Reveal text={VOICES[k]} f={f} at={s.relight} stagger={0} dur={4} out={RELIGHT.voicesOut} outDur={4.5} rise={0.08} blur={8} />
       </div>
     );
   });
@@ -531,7 +565,7 @@ const Build = ({ f }) => {
   if (beat < 45.9 || beat >= 52.4) return null;
   const termA = env(f, 46.15, 48, 10, 8);
   const phoneIn = beat >= 48 ? expOut(clamp((f - B(48)) / 18)) : 0;
-  const phoneOut = beat >= 51.5 ? smooth((f - B(51.5)) / 10) : 0;
+  const phoneOut = beat >= 51.15 ? smooth((f - B(51.15)) / 10) : 0; // 51.5 拍开头的四个念头要回到画面上，手机先让开
   const notes = TUNE;
   return (
     <>
@@ -542,7 +576,7 @@ const Build = ({ f }) => {
       )}
       {beat >= 48 && (
         <Line y={200}>
-          <Reveal text={BUILD.done} f={f} at={48.1} stagger={1.4} dur={12} out={51.85} outDur={8} accent="做出来了" />
+          <Reveal text={BUILD.done} f={f} at={48.1} stagger={1.4} dur={12} out={51.4} outDur={8} accent="做出来了" />
         </Line>
       )}
       {termA > 0 && (
@@ -607,15 +641,17 @@ const Build = ({ f }) => {
 // ---------- 52–56 拍：让每个念头，都有下文。 ----------
 const Bloom = ({ f }) => {
   const beat = f / 30;
-  if (beat < 51.9 || beat >= 55.9) return null;
+  if (beat < 52.9 || beat >= 55.9) return null;
+  // 字底下的暗晕跟着字一起退（55.2–55.6 拍），否则 55.9 拍组件卸载时中间会突然跳亮
   return (
     <>
-      <AbsoluteFill style={{ background: 'radial-gradient(ellipse 80% 30% at 50% 47%, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0) 70%)' }} />
+      <AbsoluteFill style={{ background: 'radial-gradient(ellipse 80% 30% at 50% 47%, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0) 70%)', opacity: env(f, 52.95, 55.2, 8, 12) }} />
+      {/* 53.1 拍才进：先让四个点飞完、落定，再由标题接管画面 */}
       <Line y={760} size={124} weight={900} spacing="0.04em">
-        <Reveal text={BLOOM[0]} f={f} at={52} stagger={3} dur={14} out={55.2} outDur={6} rise={0.18} blur={18} />
+        <Reveal text={BLOOM[0]} f={f} at={53.1} stagger={1.2} dur={9} out={55.2} outDur={6} rise={0.18} blur={18} />
       </Line>
       <Line y={930} size={124} weight={900} spacing="0.04em" color={INK.gold} style={{ textShadow: '0 0 50px rgba(232,185,92,0.5)' }}>
-        <Reveal text={BLOOM[1]} f={f} at={53.5} stagger={3} dur={14} out={55.2} outDur={6} rise={0.18} blur={18} />
+        <Reveal text={BLOOM[1]} f={f} at={53.7} stagger={1.2} dur={9} out={55.2} outDur={6} rise={0.18} blur={18} />
       </Line>
     </>
   );
@@ -651,6 +687,7 @@ const End = ({ f }) => {
 export const Overlay = ({ f }) => (
   <AbsoluteFill style={{ pointerEvents: 'none' }}>
     <HookVoices f={f} />
+    <RelitVoices f={f} />
     <AshCount f={f} />
     <ThisTime f={f} />
     <InputBar f={f} />

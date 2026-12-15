@@ -154,6 +154,13 @@ function cue({type,beat:b,pitch,pitches,until,count},index) {
       sub(b,hz(root),.086,.47);
       break;
     }
+    case 'relight': {
+      // 开头那四个音倒着回来：同一个音乐盒音色，轻一点、短一点，冲进 52 拍的重击
+      const p = .21*[-.5,1,-1,0][index];
+      bell(b,note(pitch),.19,1.4,p,1.04); // 比开头轻一点，但要压得过 51.5 拍后的滚奏
+      sparks(b,.05,p);
+      break;
+    }
     case 'heartbeat-bed':
       for (let t=b; t<until; t++) heart(t,.083);
       break;

@@ -1,9 +1,9 @@
 // 各个粒子系统：每个都是 (帧, 输出缓冲) → 本帧粒子数 的纯函数。
 // 颜色是线性 HDR（>1 的部分会被 Bloom 吃成光晕）。
-import { DOT } from './camera.js';
+import { DOT, camAt, W, H } from './camera.js';
 import {
   HOOK_SPARKS, GALAXY_IDEAS, galaxyIdea, galaxyDust, sampleArch, unproject,
-  CARD_Y, COMET_PATH, bezier3, cometU,
+  CARD_Y, COMET_PATH, bezier3, cometU, RELIGHT, relightDrift, hookScreen0, pinToScreen,
 } from './layout.js';
 import {
   TAU, clamp, mix, smooth, smoother, range, cubicInOut, hash, gauss, noise3, flow3,
@@ -124,22 +124,24 @@ export const GALAXY_DUST = 16000;
 export const GALAXY_COUNT = GALAXY_IDEAS * 2 + GALAXY_DUST;
 const ideaCache = Array.from({ length: GALAXY_IDEAS }, (_, k) => galaxyIdea(k));
 const dustCache = Array.from({ length: GALAXY_DUST }, (_, i) => galaxyDust(i));
-const litAt = (r, salt) => (r < 12 ? 52.0 + (r / 12) * 1.5 : 54.0 + ((r - 12) / 16) * 1.5) + hash(salt, 77) * 0.12;
+// 52.85 拍起从里往外亮（先让开头那四个点做唯一的运动主体），54 拍重击时外圈接着亮
+const litAt = (r, salt) => (r < 12 ? 52.85 + (r / 12) * 1.15 : 54.0 + ((r - 12) / 16) * 1.5) + hash(salt, 77) * 0.12;
 export const galaxy = (frame, o) => {
   const beat = frame / 30;
   const ash = beat >= 5.0 && beat < 7.5;
-  const bloom = beat >= 51.6;
+  const bloom = beat >= 52.1;
   if (!ash && !bloom) return 0;
-  const appear = ash ? smooth((beat - 5.2) / 1.3) : smooth((beat - 51.6) / 0.9);
+  const appear = ash ? smooth((beat - 5.2) / 1.3) : smooth((beat - 52.1) / 0.9);
   let n = 0;
   for (let k = 0; k < GALAXY_IDEAS; k++) {
-    if (ash && k < HOOK_SPARKS.length) continue;
+    // 开头那四个念头：熄灭时不留灰；结尾由 relight 带着从屏幕上落进来，落定之后才归星系画
+    if (k < HOOK_SPARKS.length && (ash || beat < RELIGHT.land)) continue;
     const { p, r } = ideaCache[k];
     if (ash) {
       put(o, n++, p[0], p[1], p[2], ASH, 1.1, appear * 0.95, 0.14);
       continue;
     }
-    const L = k < HOOK_SPARKS.length ? 52.0 + k * 0.1 : litAt(r, k);
+    const L = k < HOOK_SPARKS.length ? RELIGHT.land : litAt(r, k);
     const dl = beat - L;
     if (dl < 0) {
       put(o, n++, p[0], p[1], p[2], ASH, 0.8, appear * 0.85, 0.1);
@@ -160,6 +162,74 @@ export const galaxy = (frame, o) => {
     const endDim = beat >= 56 ? 0.55 : 1;
     put(o, n++, p[0], p[1], p[2], mixc([0.32, 0.34, 0.4], GOLD, warm), (0.7 + warm * 1.3) * endDim, appear * (0.45 + warm * 0.4), 0.05 + warm * 0.02);
   }
+  return n;
+};
+
+// ---------- 51.5–53.3 拍：开头那四个念头在当初的屏幕位置重新亮起，再被拽进星系中心 ----------
+const RELIGHT_EMBERS = 36;
+const RELIGHT_TRAIL = 24;
+export const RELIGHT_COUNT = HOOK_SPARKS.length * (2 + RELIGHT_EMBERS + RELIGHT_TRAIL);
+const pxPerUnitAt1 = (fov) => H / (2 * Math.tan((fov * Math.PI) / 360));
+// 第 k 个点此刻的位置与「开头的 1 世界单位，现在合多少世界单位」（ks）。
+// 松手前钉在屏幕上、放在对焦面（不被景深糊掉），屏幕上的大小和开头一样；松手后加速滑进星系。
+const relightPos = (frame, k) => {
+  const s = hookScreen0()[k];
+  const c = camAt(frame);
+  const d = relightDrift(frame / 30);
+  const sx = s.x + (W / 2 - s.x) * 0.015 * d;
+  const sy = s.y + (H / 2 - s.y) * 0.015 * d;
+  const pin = pinToScreen(frame, sx, sy, c.focus);
+  const ks0 = ((s.scale * c.focus) / pxPerUnitAt1(c.fov)) * (1 - 0.05 * d);
+  const u = range(frame / 30, RELIGHT.release, RELIGHT.land);
+  const e = u * u * (1.6 - 0.6 * u); // 先慢后快，带着速度落进去
+  const g = ideaCache[k].p;
+  return {
+    p: [mix(pin.p[0], g[0], e), mix(pin.p[1], g[1], e), mix(pin.p[2], g[2], e)],
+    ks: mix(ks0, 1, e),
+    e,
+    pin,
+  };
+};
+export const relight = (frame, o) => {
+  const beat = frame / 30;
+  if (beat < HOOK_SPARKS[3].relight || beat >= RELIGHT.land) return 0;
+  const t = frame / 60;
+  let n = 0;
+  HOOK_SPARKS.forEach((s, k) => {
+    if (beat < s.relight) return;
+    const age = beat - s.relight;
+    const flash = Math.exp(-age * 7);
+    const { p, ks, e, pin } = relightPos(frame, k);
+    const flicker = 0.85 + 0.15 * noise3(t * 4, k, 3);
+    const I = 4.2 * flicker + flash * 12;
+    put(o, n++, p[0], p[1], p[2], GOLD, I, 1, (0.09 + flash * 0.18) * ks);
+    put(o, n++, p[0], p[1], p[2], GOLD, 0.55 * (I / 4.2), 0.45, (0.75 + flash * 0.5) * ks);
+    // 和开头一样的上升火星，贴着屏幕平面；松手时散掉
+    const live = (1 - smooth((beat - RELIGHT.release) / 0.2)) * smooth(age / 0.3);
+    if (live > 0) {
+      const { right: R, up: U } = pin;
+      for (let j = 0; j < RELIGHT_EMBERS; j++) {
+        const r = (0.05 + 0.34 * hash(j, 100 + k)) * ks;
+        const sp = (0.5 + hash(j, 200 + k)) * (hash(j, 300 + k) > 0.5 ? 1 : -1);
+        const a = hash(j, 400 + k) * TAU + t * sp;
+        const rise = (t * (0.22 + 0.2 * hash(j, 500 + k)) + hash(j, 600 + k)) % 1;
+        const dx = Math.cos(a) * r;
+        const dy = (rise * 0.65 - 0.12) * ks + Math.sin(a) * r * 0.25;
+        put(o, n++, p[0] + R[0] * dx + U[0] * dy, p[1] + R[1] * dx + U[1] * dy, p[2] + R[2] * dx + U[2] * dy,
+          GOLD_HOT, 2.0, Math.sin(rise * Math.PI) * 0.85 * live, (0.016 + 0.012 * hash(j, 700 + k)) * ks);
+      }
+    }
+    // 被拽进星系时拖一条金色尾巴
+    if (e > 0) {
+      for (let j = 1; j <= RELIGHT_TRAIL; j++) {
+        const fb = frame - j * 0.5;
+        if (fb / 30 < RELIGHT.release) break;
+        const q = relightPos(fb, k).p;
+        const fade = 1 - j / (RELIGHT_TRAIL + 1);
+        put(o, n++, q[0], q[1], q[2], GOLD_HOT, 3 * fade, fade * 0.85, 0.05 * ks * (0.4 + 0.6 * fade));
+      }
+    }
+  });
   return n;
 };
 
@@ -265,8 +335,9 @@ export const heroGlow = (frame, o, P0) => {
   const beat = frame / 30;
   let n = 0;
   const k = Math.min(h.I, 12);
-  put(o, n++, h.p[0], h.p[1], h.p[2] + 0.02, GOLD, 0.16 * k, 0.55, 0.9 + h.r * 3.2);
-  put(o, n++, h.p[0], h.p[1], h.p[2] + 0.02, GOLD_HOT, 0.08 * k, 0.4, 2.6 + h.r * 5);
+  // 球本身平时压在 1 以内（见 materials.js 金点着色器），外圈的光晕靠这两层补回来
+  put(o, n++, h.p[0], h.p[1], h.p[2] + 0.02, GOLD, 0.22 * k, 0.6, 0.9 + h.r * 3.2);
+  put(o, n++, h.p[0], h.p[1], h.p[2] + 0.02, GOLD_HOT, 0.11 * k, 0.42, 2.6 + h.r * 5);
   if (h.falling !== undefined || (beat >= 12 && beat < 12.1)) {
     const land = beat >= 12 ? clamp(1 - (beat - 12) / 0.1) : 1;
     for (let j = 0; j < 70; j++) {
@@ -328,7 +399,8 @@ export const river = (frame, o) => {
   let vis = smooth((beat - 13.5) / 2.5);
   vis *= 1 - 0.72 * quiet(beat);
   if (beat >= 40) vis *= mix(1, 0.35, smooth((beat - 40) / 1.5));
-  if (beat >= 52) vis *= clamp(1 - (beat - 52) / 1.3);
+  // 51.25 拍起河压到两成，给开头四个念头的回声腾出干净的底；52.1 拍前退净
+  if (beat >= 51.25) vis *= beat < 51.75 ? mix(1, 0.2, smooth((beat - 51.25) / 0.5)) : 0.2 * clamp(1 - (beat - 51.75) / 0.35);
   const boom = beat >= 36 ? Math.exp(-(beat - 36) * 1.5) : 0;
   const targets = getCardTargets();
   const p = [0, 0, 0];
@@ -380,7 +452,8 @@ export const riverStreaks = (frame, emit) => {
   let vis = smooth((beat - 13.5) / 2.5);
   vis *= 1 - 0.88 * quiet(beat);
   if (beat >= 40) vis *= mix(1, 0.2, smooth((beat - 40) / 1.5));
-  if (beat >= 52) vis *= clamp(1 - (beat - 52) / 1.3);
+  // 51.25 拍起河压到两成，给开头四个念头的回声腾出干净的底；52.1 拍前退净
+  if (beat >= 51.25) vis *= beat < 51.75 ? mix(1, 0.2, smooth((beat - 51.25) / 0.5)) : 0.2 * clamp(1 - (beat - 51.75) / 0.35);
   const p = [0, 0, 0];
   const q = [0, 0, 0];
   for (let j = 0; j < RIVER_STREAKS; j++) {

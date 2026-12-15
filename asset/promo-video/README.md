@@ -43,7 +43,9 @@ Remotion 对个人和 3 人以内的公司免费；团队变大后商用需要�
 
 `audio/vN/out/stems/` 生成后有四条分轨，想在剪映里重新调平衡可以直接用（第二支的分轨直接相加前先把总线降 4 dB，见 `audio/v2/README.md`）。
 
-第二支的画面评审也派给了 Codex（带联系表图片，从用户、产品负责人、动态设计师三个角度挑毛病），派单在 `src/v2/REVIEW-codex.md`（第一轮）和 `src/v2/REVIEW-codex-r2.md`（改完后复核）。
+第二支的画面评审也派给了 Codex（带联系表图片，从用户、产品负责人、动态设计师三个角度挑毛病），派单在 `src/v2/REVIEW-codex.md`（第一轮）、`REVIEW-codex-r2.md`（改完后复核）、`REVIEW-codex-r3.md`（结尾回扣开头四个念头、拱门与金点材质）、`REVIEW-codex-r4.md`（第三轮 blocker 复核）。
+
+第二支的 Bloom 用的是 postprocessing 默认的 SCREEN 混合：底色超过 1 的通道会被往下拉、低的通道被往上抬，大块的 HDR 亮面会出彩色色环。金点因此平时按峰值软压到 1 以内（`materials.js` 金点着色器），新加大块亮面时也要注意。
 
 ## 改片子
 

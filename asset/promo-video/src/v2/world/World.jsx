@@ -186,30 +186,50 @@ const Environment = () => {
   return null;
 };
 
+// 拱门正面不是一块平的灰米色：左上迎光略亮、右下略暗偏暖（约 15% 的明暗差）
+const shadeArch = (shader) => {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vArchPos;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvArchPos = position;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vArchPos;')
+    .replace(
+      'vec4 diffuseColor = vec4( diffuse, opacity );',
+      `vec4 diffuseColor = vec4( diffuse, opacity );
+      {
+        float gx = clamp((vArchPos.x + ${(ARCH.r1 + 0.05).toFixed(2)}) / ${(2 * ARCH.r1 + 0.1).toFixed(2)}, 0.0, 1.0);
+        float gy = clamp(1.0 - vArchPos.y / ${(ARCH.cy + ARCH.r1 + 0.05).toFixed(2)}, 0.0, 1.0);
+        float g = smoothstep(0.0, 1.0, (gx + gy) * 0.5); // 0 = 左上，1 = 右下
+        diffuseColor.rgb *= mix(vec3(1.13, 1.12, 1.1), vec3(0.87, 0.84, 0.79), g); // 漫反射差 ~25%，叠上环境反射后看起来约 15%
+      }`
+    );
+};
+
 const Arch = ({ P0 }) => {
   const frame = useCurrentFrame();
   const beat = frame / 30;
   const geo = useMemo(() => archGeometry(), []);
-  const mat = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#D8D3C9'),
-        roughness: 0.46,
-        metalness: 0,
-        clearcoat: 0.35,
-        clearcoatRoughness: 0.18,
-        sheen: 0.4,
-        sheenColor: new THREE.Color('#ffe7c2'),
-        transparent: true,
-      }),
-    []
-  );
+  const mat = useMemo(() => {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#D8D3C9'),
+      roughness: 0.46,
+      metalness: 0,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.18,
+      sheen: 0.4,
+      sheenColor: new THREE.Color('#ffe7c2'),
+      transparent: true,
+    });
+    m.onBeforeCompile = shadeArch;
+    return m;
+  }, []);
   const dotMat = useMemo(() => makeOrbMaterial(), []);
   const hero = S.heroAt(frame, P0);
   // 拱门在接住的那一刻（12 拍）由粒子凝成实体
   const solid = beat < 11.9 ? 0 : smooth((beat - 11.9) / 0.35);
-  // 40–52 拍蓝图与开工时拱门退场，把画面让给界面；52 拍随星系回来
-  const presence = beat < 52 ? 1 - smooth((beat - 39.4) / 1.2) : smooth((beat - 52) / 0.45);
+  // 40–52 拍蓝图与开工时拱门退场，把画面让给界面；52.6 拍随星系回来
+  // （晚于 52 拍：拉远时拱门会往上滑，正好穿过重新亮起的「这个，我也能做。」，等那句话退了再出来）
+  const presence = beat < 52 ? 1 - smooth((beat - 39.4) / 1.2) : smooth((beat - 52.6) / 0.45);
   const op = solid * presence;
   mat.opacity = op;
   mat.visible = op > 0.001;
@@ -222,7 +242,8 @@ const Arch = ({ P0 }) => {
   const dotI = hero ? hero.I : 0;
   dotMat.uniforms.uI.value = Math.min(1.0 + dotI * 0.14, 5.5);
   // 金点照亮拱门内侧
-  const lightI = hero && beat >= 11.9 ? clamp(dotI, 0, 7) * 9 : 0; // 封顶：36 拍相撞时别把整座拱门照成白板
+  // 封顶：36 拍相撞时别把整座拱门照成白板；衰减更快，只照亮离金点近的一圈内沿
+  const lightI = hero && beat >= 11.9 ? clamp(dotI, 0, 7) * 4 : 0;
   return (
     <group>
       <mesh geometry={geo} material={mat} renderOrder={1} />
@@ -231,9 +252,9 @@ const Arch = ({ P0 }) => {
           <sphereGeometry args={[hero.r, 48, 32]} />
         </mesh>
       )}
-      <pointLight position={[DOT[0], DOT[1], DOT[2] + 0.35]} color={new THREE.Color(1, 0.7, 0.35)} intensity={lightI} distance={6} decay={1.6} />
-      <directionalLight position={[-5, 7, 4]} intensity={0.45 * op} color={new THREE.Color('#fff1de')} />
-      <directionalLight position={[6, 3, -5]} intensity={1.0 * op} color={new THREE.Color('#8fb0ff')} />
+      <pointLight position={[DOT[0], DOT[1], DOT[2] + 0.35]} color={new THREE.Color(1, 0.76, 0.42)} intensity={lightI} distance={4} decay={2} />
+      <directionalLight position={[-5, 7, 4]} intensity={0.55 * op} color={new THREE.Color('#fff1de')} />
+      <directionalLight position={[6, 3, -5]} intensity={0.5 * op} color={new THREE.Color('#9db4ee')} />
     </group>
   );
 };
@@ -312,6 +333,7 @@ const Scene = () => {
       <Cloud count={S.STORM_BITS} compute={S.stormBits} />
       <Ribbons count={S.RIVER_STREAKS} compute={S.riverStreaks} />
       <Cloud count={S.HOOK_COUNT} compute={S.hookSparks} order={5} />
+      <Cloud count={S.RELIGHT_COUNT} compute={S.relight} order={5} />
       <Arch P0={P0} />
       <Cloud count={S.ARCH_SWARM} compute={S.archSwarm} order={6} />
       <Cloud count={S.TEXT_MAX} compute={text} order={7} />
