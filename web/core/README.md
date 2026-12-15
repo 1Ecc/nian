@@ -13,7 +13,7 @@
 | `dev/` | 演示模式：`fixtures.js` 种子数据、`demo-api.js` 内存版接口。 |
 | `copy.js` | 跨板块共用的文案与图标路径。`share-card.js`：开工指令 Markdown 与分享长图。 |
 
-板块：`shell`（导航栏、手机顶栏与标签栏、页面舞台、对话栏、hash 路由同步）、`auth`（登录屏、登录态、登录失效）、`today`（卡组、拍板、「先聊两句」）、`onboarding`（首次建档）、`drop`（丢给小念）、`follow`、`signals`、`me`、`settings`、`shared`（空状态与「现在扫描」、扫描进度轮询）。
+板块：`shell`（导航栏、手机顶栏与标签栏、页面舞台、对话栏、hash 路由同步）、`auth`（登录屏、登录态、登录失效）、`today`（卡组、拍板、「先聊两句」）、`onboarding`（首次建档）、`drop`（丢给小念）、`star`（GitHub 入口与只弹一次的 Star 请求）、`follow`、`signals`、`me`、`settings`、`shared`（空状态与「现在扫描」、扫描进度轮询）。
 
 ## core/
 

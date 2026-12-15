@@ -53,6 +53,8 @@ export function createInitialState() {
       feedback: null,
       /** 管理员：上次看过之后的新反馈条数。 */
       feedbackUnseen: 0,
+      /** 「去 GitHub 点 Star」弹窗，全程只弹一次。 */
+      starOpen: false,
       runningNow: false,
     },
     /** 今日卡组。 */

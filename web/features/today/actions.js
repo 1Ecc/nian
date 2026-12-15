@@ -4,6 +4,7 @@ import { client } from '../../core/api.js';
 import { route } from '../../core/router.js';
 import { applyServerState, patch, setServerState, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
+import { starAfterDecision } from '../star/index.js';
 import { getTodayDeck, hasTodayActivity, nextUndecidedIndex } from './model.js';
 
 const cur = () => slices.today.peek();
@@ -126,6 +127,7 @@ export async function decide(id, v) {
     set({ freshStampId: id, ...(cur().todayRefineId === id ? { todayRefineId: null } : {}) });
     toast(DECIDE_TOAST[v] || '已记录拍板');
     scheduleAutoAdvance(id);
+    starAfterDecision();
   } catch (err) { report(err); }
 }
 
@@ -151,6 +153,7 @@ export async function decideBacklog(id, v) {
   try {
     applyServerState(await client.decideCard(id, v));
     toast('已记录拍板');
+    starAfterDecision();
   } catch (err) { report(err); }
 }
 

@@ -23,6 +23,13 @@
 - **交流群**：先放 Ecc 个人微信二维码，提示备注「小念」后拉群；手机上提供保存二维码、微信内长按识别提示。微信号未定时不显示「复制微信号」，填在 `web/features/feedback/actions.js` 的 `GROUP.wechatId`。
 - 原型：[prototype/feedback/](../../../prototype/feedback/index.html)。
 
+## GitHub 入口与 Star 请求（2026-12-15）
+
+- **常驻入口**：桌面侧栏左下角，账号旁一个圆形 GitHub 图标，新标签页打开 `https://github.com/1Ecc/nian`；手机没有侧栏，放在账号菜单里（「GitHub 上点个 Star」）。暂不显示 Star 数。
+- **一次性弹窗**：两个触发点谁先到算谁，**全程只弹一次**：① 第三次打开小念（同一标签页刷新不重复计数，打开后约 6 秒再弹）；② 完成一次拍板（今日或收尾页补拍）或复盘（在试结果选「成了 / 停掉」，「再试几天」不算），等印章动画和轻提示走完再弹。别的弹窗开着就稍后再试，最多等 1 分钟。
+- **按钮**：「去 GitHub 点 Star」（新标签页打开仓库）/「不再提示」；点哪个、关掉都不再出现。Star 必须用户自己在 GitHub 点：站内代点要走 OAuth 授权，不做；也不拿 Star 换功能或额度（GitHub 条款禁止）。
+- 记录只存在本浏览器 `localStorage`（`nian.star.v1`），不上报；演示模式（`?demo=1`）不计数也不弹。代码在 `web/features/star/`。
+
 ## 后续子文档规划
 
 - [ ] `design-system.md`：视觉层级、留白韵律、排版与动效克制边界（基于 v1 与 Muse 风格重塑）

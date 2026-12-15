@@ -3,6 +3,7 @@ import { COPY } from '../../copy.js';
 import { client } from '../../core/api.js';
 import { applyServerState, patch, setServerState, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
+import { starAfterDecision } from '../star/index.js';
 import { buildPromptMarkdown, downloadTextFile, slugifyFilename } from '../../share-card.js';
 
 export const FOLLOW_TABS = [
@@ -143,6 +144,7 @@ export async function settleTrial(id, r, impact = '') {
       detail: f.detail?.id === id ? null : f.detail,
       calFilter: r !== 'extend' && f.calFilter?.id === id ? null : f.calFilter,
     });
+    if (r !== 'extend') starAfterDecision();
     toast(r === 'go' ? COPY.winCongrats : r === 'stop' ? COPY.stopComfort : '已延长几天，继续在「跟进」里盯着');
     return true;
   } catch (err) {

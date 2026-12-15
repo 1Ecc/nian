@@ -11,6 +11,7 @@ import { FollowPage, closeFollowOverlays } from '../follow/index.js';
 import { MePage, closeMeOverlays } from '../me/index.js';
 import { openSettings } from '../settings/index.js';
 import { SignalsPage, closeSignalDialogs } from '../signals/index.js';
+import { GITHUB_ICON, REPO_URL } from '../star/index.js';
 import { AccountMenu } from './AccountMenu.js';
 import {
   RefinePane, TodayPage, closeTodayOverlays, pendingTodayCount, useRefineCard,
@@ -76,7 +77,12 @@ function Rail({ current, badges }) {
         <button class="rail-btn primary-soft" type="button" onClick=${handleDropClick}>
           <${Svg} paths=${DROP_ICON} stroke=${1.8} /><span>丢给小念</span>
         </button>
-        <${AccountMenu} variant="rail" />
+        <div class="rail-acct-row">
+          <${AccountMenu} variant="rail" />
+          <a class="rail-gh" href=${REPO_URL} target="_blank" rel="noopener" aria-label="小念的 GitHub 仓库（新标签页打开）" title="GitHub · 给小念点个 Star">
+            <${Svg} paths=${GITHUB_ICON} stroke=${1.8} />
+          </a>
+        </div>
       </div>
     </aside>
   `;

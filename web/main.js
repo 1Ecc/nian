@@ -11,6 +11,7 @@ import { DropDialog } from './features/drop/index.js';
 import { FeedbackDialogs } from './features/feedback/index.js';
 import { FollowDialogs } from './features/follow/index.js';
 import { SettingsDialog } from './features/settings/index.js';
+import { StarDialog, countStarVisit } from './features/star/index.js';
 import { startRunPolling } from './features/shared/run.js';
 import { Shell, syncRouteFromHash } from './features/shell/index.js';
 import { startTodaySeenSync } from './features/today/index.js';
@@ -25,6 +26,7 @@ function Screen() {
     <${FollowDialogs} />
     <${DropDialog} />
     <${FeedbackDialogs} />
+    <${StarDialog} />
     <${GuestPreviewDialog} />
     <${AuthDialog} />
   `;
@@ -46,6 +48,7 @@ if (demo) {
 startThemeSync();
 startRunPolling();
 startTodaySeenSync();
+countStarVisit();
 setUnauthorizedHandler((message) => {
   if (slices.session.peek().authenticated) signOut(message || '登录已失效，请重新登录', true);
 });

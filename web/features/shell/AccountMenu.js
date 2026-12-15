@@ -5,6 +5,7 @@ import { Svg } from '../../ui/Svg.js';
 import { openAuthDialog } from '../auth/index.js';
 import { loadFeedbackUnseen, openFeedback, openFeedbackRecords, openGroup } from '../feedback/index.js';
 import { logout, openSettings } from '../settings/index.js';
+import { GITHUB_ICON, REPO_URL } from '../star/index.js';
 
 const ICONS = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>',
@@ -15,6 +16,7 @@ const ICONS = {
   logout: '<path d="M10 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h4M15 8l4 4-4 4M19 12H9"/>',
   login: '<path d="M14 5h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-4M10 8l4 4-4 4M14 12H4"/>',
   chev: '<path d="M7 14l5-5 5 5"/>',
+  github: GITHUB_ICON,
 };
 const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '');
 
@@ -30,7 +32,7 @@ function Avatar({ user, badge }) {
   return html`<span class="acct-av" aria-hidden="true">${initials(user)}${badge ? html`<i class="acct-dot"></i>` : null}</span>`;
 }
 
-function menuItems({ authenticated, owner, unseen }) {
+function menuItems({ authenticated, owner, unseen, variant }) {
   const items = [];
   if (!authenticated) items.push({ id: 'login', icon: 'login', label: '登录 / 注册', strong: true, run: () => openAuthDialog() }, 'sep');
   items.push({ id: 'settings', icon: 'settings', label: '设置', kbd: isMac ? '⌘ ,' : 'Ctrl ,', run: () => openSettings() });
@@ -38,6 +40,8 @@ function menuItems({ authenticated, owner, unseen }) {
   items.push('sep',
     { id: 'feedback', icon: 'feedback', label: '反馈', run: openFeedback },
     { id: 'group', icon: 'group', label: '加交流群', run: openGroup });
+  // 桌面侧栏旁边已有常驻的 GitHub 按钮，手机没有侧栏，放进菜单。
+  if (variant === 'mobile') items.push({ id: 'github', icon: 'github', label: 'GitHub 上点个 Star', run: () => globalThis.open?.(REPO_URL, '_blank', 'noopener') });
   if (owner) items.push({ id: 'records', icon: 'records', label: '反馈记录', count: unseen, run: openFeedbackRecords });
   if (authenticated) items.push('sep', { id: 'logout', icon: 'logout', label: '退出登录', run: logout });
   return items;
@@ -110,7 +114,7 @@ export function AccountMenu({ variant = 'rail' }) {
             </div>
             <hr />
           ` : null}
-          ${menuItems({ authenticated, owner, unseen }).map((item, i) => (item === 'sep'
+          ${menuItems({ authenticated, owner, unseen, variant }).map((item, i) => (item === 'sep'
             ? html`<hr key=${`sep-${i}`} />`
             : html`
               <button key=${item.id} type="button" role="menuitem" tabindex="-1" class=${cx('acct-item', item.strong && 'is-strong')} onClick=${() => pick(item)}>

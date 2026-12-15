@@ -1,0 +1,15 @@
+/* 去 GitHub 点 Star：一次性弹窗。侧栏入口的样式在 shell.css。 */
+.star-dialog .ui-dialog-body { display: grid; gap: 10px; justify-items: center; text-align: center; }
+.star-hero {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.star-hero svg { width: 28px; height: 28px; }
+.star-lede { font-size: var(--fs-md); color: var(--ink); line-height: var(--lh-loose); }
+.star-hint { font-size: var(--fs-xs); color: var(--ink-3); }
+.star-dialog .ui-dialog-foot .btn svg { width: 16px; height: 16px; }
