@@ -60,6 +60,8 @@ export function loadConfig(overrides = {}) {
     fxtwitterBase: env.NIAN_FXTWITTER_BASE?.trim().replace(/\/+$/, '') || 'https://api.fxtwitter.com',
     // 丢给小念读链接的兜底：Jina Reader（免费、有频率限制）。
     jinaReader: env.NIAN_JINA_READER?.trim() !== 'off',
+    // 用户接入或检查模型 Key 时按需从 models.dev 刷新模型目录。
+    catalogRefresh: env.NIAN_CATALOG_REFRESH?.trim() !== 'off',
     jinaKey: env.NIAN_JINA_KEY?.trim() || '',
     wechatRssBase: env.NIAN_WECHAT_RSS_BASE?.trim().replace(/\/+$/, '') || '',
     tz: env.NIAN_TZ || 'Asia/Shanghai',

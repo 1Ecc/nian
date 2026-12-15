@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createAuth, isPublicAuth, resolveSession } from './auth.js';
 import { createApi, RAW_RESPONSE } from './api.js';
 import { loadConfig, requestHost, requestProtocol } from './config.js';
+import { initCatalog } from './llm/providers.js';
 import { openDb } from './db.js';
 import { UserError } from './follow.js';
 import { createSwitchableLlm } from './llm/index.js';
@@ -154,6 +155,7 @@ export function validateBindSafety({ config, db }) {
 // 直接运行本文件时启动服务；被测试引用时不启动。
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const config = loadConfig();
+  initCatalog(config);
   if (!config.allowRemote) validateBindSafety({ config });
   const host = config.host === '[::1]' ? '::1' : config.host;
   const db = openDb(path.join(config.dataDir, 'nian.db'));

@@ -5,6 +5,7 @@ import { UserError } from '../follow.js';
 import { readSecret, secretsRoot, writeSecret } from '../secrets.js';
 import { PROVIDERS, catalogSyncedAt, getProvider } from './providers.js';
 import { endpoint, listProviderModels, mergeCatalog, modelFailure } from './model-list.js';
+import { refreshCatalogIfNeeded } from './catalog-refresh.js';
 
 const location = config => path.join(secretsRoot(config), 'llm-connections.json');
 export const hasConnectionsFile = config => fs.existsSync(location(config));
@@ -162,7 +163,7 @@ function applyCheck(c, result, started) {
 }
 
 export async function connect(config, input, deps) {
-  const provider = PROVIDERS.find(p => p.id === input.providerId);
+  let provider = PROVIDERS.find(p => p.id === input.providerId);
   if (!provider) return modelFailure('unknown');
   const apiKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
   let baseUrl;
@@ -172,6 +173,7 @@ export async function connect(config, input, deps) {
   const started = performance.now();
   const result = await listProviderModels(config, provider, baseUrl, apiKey, deps);
   if (!result.ok) return result;
+  if (await refreshCatalogIfNeeded(config, provider, result.models, deps)) provider = getProvider(provider.id);
   // 网络请求之后再读取当前状态，保留等待期间其他连接和分工的修改。
   const state = readConnections(config);
   const prev = state.connections.find(c => c.providerId === provider.id);
@@ -204,6 +206,7 @@ export async function checkConnection(config, id, deps) {
   let base;
   try { base = endpoint(original.baseUrl, !!config.user); } catch { /* 旧地址可能已不可用。 */ }
   const result = base ? await listProviderModels(config, getProvider(original.providerId), base, key, deps) : modelFailure('bad_endpoint');
+  if (result.ok) await refreshCatalogIfNeeded(config, getProvider(original.providerId), result.models, deps);
   const state = readConnections(config);
   const c = connection(state, id);
   if (c.baseUrl !== original.baseUrl || (state.credentials[id]?.apiKey || '') !== key) throw new UserError('连接已更改，请重新检查', 409);

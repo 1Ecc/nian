@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { createAdmin, createMember, grantAdmin } from './auth.js';
 import path from 'node:path';
 import { loadConfig } from './config.js';
+import { initCatalog } from './llm/providers.js';
 import { openDb } from './db.js';
 import { createSwitchableLlm } from './llm/index.js';
 import { userContext } from './user-context.js';
@@ -20,6 +21,7 @@ const flag = (name) => args.includes(`--${name}`);
 const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
 
 const baseConfig = loadConfig();
+initCatalog(baseConfig);
 const systemDb = openDb(path.join(baseConfig.dataDir, 'nian.db'));
 if (['admin:create', 'admin:grant', 'member:create'].includes(cmd)) {
   try {

@@ -47,7 +47,7 @@ export function setup(overrides = {}) {
   after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const config = { ...loadConfig({ root: dataDir, webDir: path.join(ROOT, 'web') }), dataDir,
     llm: { provider: 'fixture', siftModel: 'm', translateModel: 'm', fallbacks: 'off' },
-    push: { serverchanKey: '', wecomWebhook: '' }, ...overrides };
+    push: { serverchanKey: '', wecomWebhook: '' }, catalogRefresh: false, ...overrides };
   const db = testOwner(openDb(':memory:'));
   if (overrides.push) writeSecret(path.join(userSecretsRoot(config, db.userId), 'push.json'), overrides.push);
   // 测试不联网：默认信号源写进去再全部关掉，条目由各个测试自己塞。

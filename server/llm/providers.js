@@ -1,7 +1,8 @@
 // 服务商目录只描述能力；不持有用户凭据或连接。
-// 预设模型来自 catalog.json（scripts/sync-model-catalog.mjs 从 models.dev 同步的快照）；
-// 快照缺失或损坏时回退到下面手写的清单。运行时从不联网取目录。
+// 预设模型来自模型目录：随代码发布的 catalog.json，或运行时按需刷新后写进数据目录的 model-catalog.json（取较新的一份）。
+// 目录缺失或损坏时回退到下面手写的清单。
 import fs from 'node:fs';
+import path from 'node:path';
 
 const PRESET_COUNT = 8;
 const BASE_PROVIDERS = [
@@ -65,9 +66,27 @@ export function buildProviders(catalog = loadCatalog(), base = BASE_PROVIDERS) {
   });
 }
 
-export const PROVIDERS = buildProviders();
+const bundled = loadCatalog();
+// 同一个数组对象原地更新，各模块 import 到的引用都能看到刷新后的目录。
+export const PROVIDERS = buildProviders(bundled);
+export let catalogSyncedAt = bundled?.syncedAt || null;
 
-export const catalogSyncedAt = loadCatalog()?.syncedAt || null;
+export const runtimeCatalogFile = config => path.join(config.dataDir, 'model-catalog.json');
+
+/** 换上新目录，立即生效。 */
+export function applyCatalog(catalog) {
+  PROVIDERS.splice(0, PROVIDERS.length, ...buildProviders(catalog));
+  catalogSyncedAt = catalog?.syncedAt || null;
+}
+
+const syncedTime = catalog => Date.parse(catalog?.syncedAt) || 0;
+
+/** 启动时：数据目录里的运行时目录比内置的新就用它；损坏或没有服务商时保持内置。 */
+export function initCatalog(config) {
+  const runtime = loadCatalog(runtimeCatalogFile(config));
+  const usable = runtime && Object.keys(runtime.providers).length > 0;
+  applyCatalog(usable && syncedTime(runtime) > syncedTime(bundled) ? runtime : bundled);
+}
 
 export function getProvider(id) {
   const provider = PROVIDERS.find((p) => p.id === id);

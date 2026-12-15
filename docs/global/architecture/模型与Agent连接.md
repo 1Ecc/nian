@@ -21,6 +21,8 @@
 
 近七天用量按实际调用时刻和配置时区归入自然日，从 `llm_calls` 读取当前用户的非公共调用。费用使用 `server/llm/catalog.json` 的美元单价。模型或所需缓存费率未知的调用只计次数，返回 `partial: true`。目录由 `npm run catalog:sync` 更新。
 
+模型目录有两份：随代码发布的 `server/llm/catalog.json`，和运行时写在数据目录的 `model-catalog.json`，启动时取 `syncedAt` 较新的一份。没有定时刷新，用户接入或检查 Key 时按需刷新：服务商实时返回的模型 ID 有目录里没有的，或目录已超过 24 小时，就从 models.dev 拉一次，原子写入数据目录并立即生效，本次返回的模型名称、价格和日期已是新的。第二个条件用来发现 `deepseek-flash` 这类别名 ID 不变、背后版本变了的情况。刷新多个请求共用一次，10 分钟内最多尝试一次，等待最多 10 秒；失败时保留旧目录，不影响连接结果。`NIAN_CATALOG_REFRESH=off` 关闭。实现见 `server/llm/catalog-refresh.js`。
+
 旧客户端仍可读取 `GET /api/llm`，首次使用旧 PUT 会写入用户的 v3 文件；连接文件已存在时返回 409。
 
 ## 外部 Agent 连接器规划

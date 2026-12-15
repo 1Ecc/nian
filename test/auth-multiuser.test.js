@@ -29,7 +29,7 @@ function fixture(t, { legacy, config: patch, ctx } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nian-auth-test-'));
   const file = path.join(root, 'nian.db');
   if (legacy) legacy(file, root);
-  const config = loadConfig({ root, dataDir: root, tz: 'UTC', pushEnabled: true, scheduler: false, publicUrl: 'http://localhost:4180',
+  const config = loadConfig({ root, dataDir: root, tz: 'UTC', pushEnabled: true, scheduler: false, catalogRefresh: false, publicUrl: 'http://localhost:4180',
     publicUrls: [], allowRemote: false, trustProxy: false, llm: { provider: 'none', fallbacks: 'off' }, ...patch });
   const db = openDb(file);
   seedSources(db);

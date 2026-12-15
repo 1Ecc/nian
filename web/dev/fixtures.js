@@ -1569,7 +1569,7 @@ export const DEMO_MODELS = {
   ],
   deepseek: [
     {"id":"deepseek-v4-pro","name":"DeepSeek V4 Pro","contextWindow":1048576,"inputCostPerM":0.66,"outputCostPerM":1.98,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-08-13","inCatalog":true},
-    {"id":"deepseek-flash","name":"DeepSeek V4.1 Flash 1017","contextWindow":1048576,"inputCostPerM":0.15,"outputCostPerM":0.6,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-10-17","inCatalog":true},
+    {"id":"deepseek-flash","name":"DeepSeek V4.1 Flash 1214","contextWindow":1048576,"inputCostPerM":0.15,"outputCostPerM":0.6,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-12-14","inCatalog":true},
     {"id":"deepseek-v4-flash","name":"DeepSeek V4 Flash","contextWindow":1048576,"inputCostPerM":0.15,"outputCostPerM":0.6,"structuredOutput":true,"toolCall":true,"releaseDate":"2026-10-17","inCatalog":true}
   ],
   qwen: [

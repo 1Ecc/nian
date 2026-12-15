@@ -212,7 +212,8 @@ test('慢检查遇到换 Key 或删除时只影响原连接，其他账号用量
   add('2026-12-10T16:00:00Z', 'unlisted', 'private');
   add('2026-12-10T16:00:00Z', models[0], 'private', db.userId, 10);
   const partial = await send('GET', '/usage');
-  assert.deepEqual([partial.calls, partial.cost, partial.partial], [3, 0.75, true]);
+  // 目录给了缓存价时，缓存命中那行也计价；unlisted 模型让结果标为不完整。
+  assert.deepEqual([partial.calls, Math.round(partial.cost * 100) / 100, partial.partial], [3, 1.5, true]);
 });
 
 test('换接口地址清掉旧 Key，保留分工到新 Key 检查通过', async () => {
