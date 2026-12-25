@@ -41,7 +41,8 @@ export function firstRoundStatus({ db, config, llm, day, ctx = {} }) {
   if (llm.identity?.('translate') || (llm.live && (!llm.identity || llm.name === 'fixture'))) return deny('has_model', '你已经有可用的写卡模型');
   if (!platformKeyAvailable({ config, ctx })) return deny('no_platform_key', '平台暂未开放首次写卡');
   const system = db.systemDb();
-  if (welcomeRemaining(db, config) <= reserveForMeet(db) || !welcomeDailyAvailable(db, config, day)) return deny('daily_cap', '今天的首次写卡名额已用完');
+  if (welcomeRemaining(db, config) <= reserveForMeet(db)) return deny('token_budget', '平台可代付的用量不足，可以接入自己的模型继续写卡。');
+  if (!welcomeDailyAvailable(db, config, day)) return deny('daily_cap', '今天的首次写卡名额已用完');
   const run = getRun(db, day);
   if (run?.stage === 'done' && !canRetryEmpty(entry, run)) return deny('already_ran_today', '今天已经写过卡了');
   const snapshot = system.get("SELECT json_extract(v,'$.ready') AS ready, json_extract(v,'$.degraded') AS degraded FROM kv WHERE k=?", 'public_sift:' + day);
@@ -132,10 +133,11 @@ export async function startFirstRound(scope) {
   if (!reserved) throw new UserError('今天的写卡正在进行', 409);
   const limited = budget.stopped || welcomeRemaining(db, config) <= reserveForMeet(db);
   const cards = db.get('SELECT COUNT(*) AS n FROM cards WHERE user_id=$user AND day=?', day).n;
-  const failed = !cards && (limited || budget.error || run?.stage !== 'done');
+  const noShifts = run?.stats.translate?.emptyReason === 'no_shifts';
+  const failed = !cards && (limited || budget.error || run?.stage !== 'done' || noShifts);
   const attempts = reserved.attempts - Number(failed);
   const used = cards > 0 || attempts >= MAX_ATTEMPTS;
-  const emptyReason = cards ? null : limited ? 'daily_token_limit' : failed ? 'run_failed'
+  const emptyReason = cards ? null : limited ? 'daily_token_limit' : noShifts ? 'no_shifts' : failed ? 'run_failed'
     : run.stats.translate?.emptyReason ?? 'no_match';
   const notes = {
     daily_token_limit: '这次写卡的用量到了上限，没有写完。首次写卡机会还在。',
@@ -154,5 +156,5 @@ export async function startFirstRound(scope) {
     db.kvSet('empty:' + day, result.emptyNote);
     db.kvSet(ACCOUNT, { ...result, failed });
   });
-  return { ...result, retryable: !used && firstRoundStatus(scope).eligible };
+  return { ...result, retryable: !used && firstRoundStatus(scope).reason === 'ok' };
 }

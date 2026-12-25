@@ -331,7 +331,14 @@ export async function translateDay({ db, llm, config, day, includePublic = true,
         throw err;
       }
     };
-    out = ranked ? await writeRanked([...ranked.picks.values()], write, stats) : await write([...byKey.keys()]);
+    if (ranked) out = await writeRanked([...ranked.picks.values()], write, stats);
+    else {
+      try { out = await write([...byKey.keys()]); }
+      catch (err) {
+        if (llm.name !== 'first-round' || err.code !== 'truncated' || llm.limited) throw err;
+        out = await write([...byKey.keys()], '上次输出过长，只写最合适的一张卡，保留完整 JSON 结构。');
+      }
+    }
   }
   const waitChecks = ranked?.waitChecks ?? new Map(out.waitChecks.map(check => [check.waitId, check]));
   const carded = new Set();

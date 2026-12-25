@@ -4,7 +4,7 @@ import test from 'node:test';
 import { cardDraft, createApi, createServer, item, requestInProcess, seedItems, setup } from './helpers.js';
 import { modelUsage } from '../server/llm/usage.js';
 import { startScheduler } from '../server/scheduler.js';
-import { createFixtureLlm } from '../server/llm/index.js';
+import { createFixtureLlm, LlmError } from '../server/llm/index.js';
 import { firstRoundStatus } from '../server/first-round.js';
 
 const day = '2026-12-12';
@@ -386,4 +386,37 @@ test('成员首轮 HTTP 断开后仍能轮询读取、挑选、写卡和完成�
   assert.ok(state.run.finishedAt);
   assert.equal(state.today.cards.length, 1);
   assert.equal(state.firstRound.used, true);
+});
+
+test('首次代付截断后缩短输出重试，预算失败不锁定当天重试', async t => {
+  const { api, ctx, publicLlm, member } = fixture(t);
+  const requests = [];
+  ctx.publicLlm = { async json(req) {
+    requests.push(req);
+    if (requests.length === 1) throw new LlmError('截断', { code: 'truncated', meta: { usage: { input: 500, output: 6000 } } });
+    if (requests.length === 3) throw new LlmError('超限', { code: 'token_budget' });
+    return publicLlm.json(req);
+  } };
+  const first = await api()('POST', route);
+  assert.equal(first.cards, 1);
+  assert.equal(first.tokens, 6500);
+  assert.equal(requests[0].effort, 'low');
+  assert.ok(requests[0].maxTokens <= 6000);
+  assert.match(requests[1].user, /只写最合适的一张/);
+  const call = api(member);
+  const empty = await call('POST', route);
+  assert.deepEqual([empty.emptyReason, empty.used, empty.retryable, empty.attempts], ['daily_token_limit', false, true, 0]);
+  const state = await call('GET', '/api/state');
+  assert.equal(state.today.emptyReason, empty.emptyReason);
+  assert.equal(state.today.emptyNote, empty.emptyNote);
+  assert.equal((await call('POST', route)).cards, 1);
+});
+
+test('公共池没有候选时保留首次机会', async t => {
+  const { api, db } = fixture(t);
+  db.run('DELETE FROM shifts');
+  for (let i = 0; i < 2; i++) {
+    const result = await api()('POST', route);
+    assert.deepEqual([result.emptyReason, result.used, result.attempts], ['no_shifts', false, 0]);
+  }
 });
