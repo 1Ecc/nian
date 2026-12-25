@@ -579,3 +579,70 @@ test('模型漏掉明确底线时仍交用户确认，后续同名字段可新�
   assert.equal(end.draft.filter(r => r.field === '背景').length, 2);
   assert.equal(end.draft.filter(r => r.field === '底线').length, 2);
 });
+
+test('首次认识区分正面兴趣、软回避和明确拒绝，旧兴趣也不会显示为回避', async t => {
+  const interest = '关注开源智能体框架、MCP';
+  const avoid = '不太想露脸';
+  const a = app(t, { 'me-dialog': output([row('偏好', interest, interest), row('偏好', avoid, avoid, '+2'),
+    row('偏好', '不想碰直播带货', '我不想碰直播带货', '+3')]) });
+  const { session } = await a.run(interest + '，' + avoid + '。我不想碰直播带货，不碰赌博，我不想搞营销。', { scene: 'first' });
+  const { me } = await a.commit(session);
+  assert.deepEqual(me.memory.facts.filter(f => f.kind === 'preference').map(f => f.text), [avoid]);
+  assert.equal(me.memory.facts.find(f => f.text === interest).kind, 'background');
+  assert.deepEqual(me.conditions.wont.map(f => f.text).sort(), ['我不想碰直播带货', '不碰赌博', '我不想搞营销'].sort());
+  assert.equal(factView({ kind: 'preference', text: interest, source_refs_json: '[{"field":"偏好"}]' }, day).kind, 'background');
+});
+
+test('首次认识零预算只通过确认的投入行生效，允许便宜的方案不推断为零', async t => {
+  for (const message of ['预算最好是 0', '尽量用免费', '免费', '尽量用免费或很便宜的方案']) {
+    const a = app(t, { 'me-dialog': output(message === '免费' ? [] : [row('偏好', message, message)]) });
+    const { session, me } = await a.run(message, { scene: 'first' });
+    assert.equal(me.conditions.invest.budgetPerMonth, undefined);
+    const flexible = message.includes('或');
+    assert.deepEqual(session.draft.map(r => r.field), [flexible ? '背景' : '每月元']);
+    assert.equal((await a.commit(session)).me.conditions.invest.budgetPerMonth, flexible ? undefined : 0);
+  }
+});
+
+test('对话和手写拒绝连续键盘乱敲，手写提示区分隐私和空话，保留正常英文', async t => {
+  const a = app(t, { 'me-dialog': req => {
+    const text = JSON.parse(req.user).messages.at(-1).content;
+    return output([row('念头', '开发一个工具', text)]);
+  } });
+  for (const text of ['asdkjhqwe zxcmnb', 'asdf qwer zxcv']) {
+    assert.deepEqual((await a.run(text)).session.draft, []);
+    for (const kind of ['card', 'stage_limit', 'bottom_line']) {
+      await assert.rejects(a.post('/api/me/facts', { kind, text }), /换个说法/);
+    }
+    await assert.rejects(a.post('/api/me/intents', { text }), /换个说法/);
+  }
+  await assert.rejects(a.post('/api/me/intents', { text: '随便' }), /换个说法/);
+  await assert.rejects(a.post('/api/me/intents', { text: '手机号 13800138000' }), /不能记手机号/);
+  for (const text of ['Claude Code', 'OpenAI', 'React Native', 'MCP SDK', 'Build a keyboard app']) {
+    await a.post('/api/me/facts', { kind: 'card', text });
+  }
+});
+
+test('平台首次认识追问后空手收尾或取消退回机会，已用 token 仍计费', async t => {
+  for (const ending of ['都行', '都行，你看着办', '取消']) {
+    let calls = 0;
+    const publicLlm = { name: 'fixture', async json() {
+      calls++;
+      return { data: output(), usage: { input: 100, output: 50 } };
+    } };
+    const a = app(t, {}, { config: { firstRoundDaily: 1 }, ctx: { publicLlm } });
+    const { session } = await a.post(route, { scene: 'first', message: '嗯' });
+    const sessionId = session.id;
+    await a.post(route, { sessionId, message: '随便' });
+    const end = ending === '取消' ? await a.post(route + '/cancel', { sessionId })
+      : await a.post(route, { sessionId, message: ending });
+    assert.equal(end.session.status, ending === '取消' ? 'cancelled' : 'finished');
+    assert.deepEqual(end.session.draft, []);
+    assert.equal(end.state.firstMeet.used, false);
+    assert.equal(end.state.firstMeet.eligible, true);
+    assert.equal(a.db.systemDb().kvGet('first_round:attempts:' + day, 0), 0);
+    assert.equal(calls, ending === '都行，你看着办' ? 1 : 0);
+    assert.equal(welcomeRemaining(a.db, a.config), a.config.firstRoundTokens - calls * 150);
+    assert.notEqual((await a.post(route, { scene: 'first' })).session.id, sessionId);
+  }
+});

@@ -1,3 +1,4 @@
+import { negativePreference } from './memory-text.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { UserError } from './follow.js';
 import { goalProgress } from './goal-progress.js';
@@ -92,7 +93,10 @@ export function intentView(row) {
 }
 
 export function factView(row, day, at = nowIso()) {
-  return { id: row.id, kind: row.kind, text: row.text, intentId: row.intent_id, strength: row.strength,
+  // 兼容旧对话把正面兴趣存成软回避的记录，不改变手动切换的底线。
+  const interest = row.kind === 'preference' && !negativePreference.test(row.text) &&
+    parse(row.source_refs_json ?? '[]').some(ref => ref.field === '偏好');
+  return { id: row.id, kind: interest ? 'background' : row.kind, text: row.text, intentId: row.intent_id, strength: interest ? 'desc' : row.strength,
     capability: Boolean(row.capability), sourceType: row.source_type,
     state: row.state === 'active' && expired(row, day, at) ? 'expired' : row.state,
     validUntil: row.valid_until, updatedAt: row.updated_at,

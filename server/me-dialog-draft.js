@@ -1,4 +1,4 @@
-import { injection, sensitive, filler, safeText } from './memory-text.js';
+import { injection, sensitive, filler, safeText, negativePreference } from './memory-text.js';
 import { UserError } from './follow.js';
 import { directionId, directions } from './memory-directions.js';
 import { effectiveMemory, forgetMemory, intentStages, memoryKey, memoryRows, retireMemory, saveFact, saveIntent } from './memory.js';
@@ -25,7 +25,10 @@ const thirdParty = /(?:^|[，。；、\n])\s*(?:我(?:的)?(?:朋友|同事|家�
 const hypothetical = /(?:如果|假如|假设|比如说|举个例子).{0,24}(?:我|本人)|(?:就好了|只是举例)/u;
 const capabilities = /(?:不会|不懂|不擅长|没(?:有)?学过|没(?:有)?做过|未做过|做不来|没(?:有)?[^。！？]{0,16}经验|(?:从未|尚未|从来没)(?:做|学))/u;
 const temporary = /(?:最近|暂时|现阶段|这段时间|目前|现在|才有空|之前|以前|年底前|[月日号]前|这次)/u;
-const absolute = /(?:绝不|绝对不|坚决不|从不|一律不|不碰|不想做|不做|不接受|不能碰|拒绝|必须|底线|只(?:能|做|用|接受))/u;
+const refusal = /^(?:我)?(?:绝对|绝|坚决)?不想?(?:做|碰|搞).{1,60}$/u;
+const freeBudget = text => !/这次|一次性|单次|或|也可以|不想用免费|不免费/u.test(text) &&
+  /(?:^(?:我)?免费(?:的)?$|(?:只|尽量|最好)(?:做|用|选|接受)免费|不花钱|预算\s*(?:最好|尽量)?(?:是|为)?\s*(?:0(?![.\d])|零))/u.test(text);
+const absolute = /(?:绝不|绝对不|坚决不|从不|一律不|不想?(?:碰|做|搞)|不接受|不能碰|拒绝|必须|底线|只(?:能|做|用|接受))/u;
 const unknown = /^(?:还|暂时|目前|我|也|真|真是|先)?(?:不知道|不清楚|没想好|还没想|说不清|不确定|不了解)(?:.*)?$/u;
 const placeholder = /^(?:未知|待定|不详|unknown|null|n\/a|无|没有|暂无|没有限制|不限|不碰(?:无|暂无|没有))$/iu;
 const stopAsking = /^(?:(?:就|那就)?先这样|不用问了|别问了|不想聊了|到这吧|就这些)[。！!\s]*$/u;
@@ -76,7 +79,7 @@ export function numericValue(field, value, quote) {
   const expected = match.slice(1).filter(Boolean).map(Number);
   if (expected.some(n => n < 0 || n > max) || (expected.length === 2 && expected[1] <= expected[0])) fail('投入超出可用范围');
   if (quote != null) {
-    const free = !hours && /(?:只(?:做|用|选|接受)免费|不花钱|预算(?:是|为)?\s*(?:0|零)(?!\d))/u.test(quote);
+    const free = !hours && freeBudget(quote);
     const recurring = hours ? /(?:每|一|按)(?:周|星期|礼拜)|周投入|\/周/u : /(?:每|一|按)(?:个)?月|月预算|\/月/u;
     const range = /(?:\d|[零一二两三四五六七八九十百千])\s*(?:到|至|~|～|—|－|–|-)\s*(?:\d|[零一二两三四五六七八九十百千])/u.test(quote);
     const periodic = quote.replace(/(?<=\d),(?=\d{3}(?!\d))/gu, '').split(/[，,；;、]/u)
@@ -126,7 +129,7 @@ function checkedValue(field, value, quote, day, direction) {
   if (field === '给谁' && quote != null && /(?:认识|接触到|能问到|请教).{0,40}(?:护士|医生|朋友|同事|用户|客户)/u.test(quote) &&
       !/(?:给|服务|帮|用的人).{0,12}(?:是|做|用|护士|医生|客户)/u.test(quote)) fail('能联系的人不能当作目标用户');
   if (field === '背景' && quote != null && /(?:想做|兴趣|感兴趣|想试|希望做)/u.test(quote) &&
-      !(/(?:兴趣|喜欢|爱好)/u.test(value) && quote.includes(value)) &&
+      !(/(?:兴趣|喜欢|爱好|关注|偏好|更想)/u.test(value) && quote.includes(value)) &&
       !/(?:我是|我在|从事|做过|担任|本职)/u.test(quote)) fail('兴趣和想法不能当作职业');
   if (field === '阶段' && quote != null && !quote.includes(value) && !(direction === 'far' && value === '在等') &&
       !({ 找切口: /刚(?:想|开始)|没开始|切入/u, 做验证: /验证|试做|原型|测试/u, 打磨中: /打磨|优化|已经(?:发布|上线)/u, 在等: /暂时|等|搁/u }[value]).test(quote)) fail('原话没有明确阶段');
@@ -139,7 +142,7 @@ function checkLenses(groups, rows, intents, facts) {
   const seen = new Set();
   const hardFor = id => facts.filter(f => (!f.intent_id || f.intent_id === id) && f.strength === 'hard' && !rows.some(r => r.id === f.id)).map(f => f.text)
     .concat(rows.filter(r => (!r.scope || r.scope === id) && r.kind === 'fact' && r.strength === 'hard').map(r => r.value))
-    .map(text => normalize(text.replace(/^(?:我)?(?:绝对|绝|坚决)?(?:不碰|不做|不想|不能碰|不考虑|不接受|不)/u, '').replace(/(?:的(?:项目|东西|内容|事情))$/u, '')));
+    .map(text => normalize(text.replace(/^(?:我)?(?:绝对|绝|坚决)?(?:不想?(?:碰|做|搞)|不想|不能碰|不考虑|不接受|不)/u, '').replace(/(?:的(?:项目|东西|内容|事情))$/u, '')));
   for (const group of groups) {
     const old = intents.get(group.id);
     const hard = hardFor(group.id);
@@ -193,10 +196,32 @@ export function validateTurn(out, { db, day, scene, direction, focus, messages, 
     used.add(id);
     return id;
   };
+  const monthlyAmount = /(?:每月|月预算|预算)[^，。；]{0,10}[1-9]\d*\s*(?:元|块|以内|左右|$)/u;
+  for (const r of out.draft) {
+    if (r.field !== '偏好' || !temp.test(r.id)) continue;
+    const source = users.get(r.source) ?? '';
+    if (scene === 'first' && !r.scope && freeBudget(r.quote) && !monthlyAmount.test(source) &&
+        source.split(/[，,。；;！!？?\n]/u).some(part => part.includes(r.quote) && freeBudget(part.trim()))) {
+      r.field = '每月元';
+      r.value = '0';
+    } else if (scene === 'first' && refusal.test(r.quote)) {
+      r.field = '底线';
+      r.value = r.quote;
+    } else if (negativePreference.test(r.quote)) {
+      if (!negativePreference.test(r.value)) r.value = r.quote;
+    } else if (!/绝不|绝对不|坚决不/u.test(r.quote)) {
+      r.field = '背景';
+      r.value = r.quote;
+    }
+  }
   // 首次认识中明确且独立的底线，即使模型漏提也交给用户确认，仍经过下方证据校验。
   if (scene === 'first' && !injection.test(latest) && !thirdParty.test(latest) && !hypothetical.test(latest)) {
     for (const quote of latest.split(/[，,。；;！!？?\n]/u).map(s => s.trim())) {
-      if (!/^(?:我)?(?:不想做|绝不碰|绝对不做|坚决不碰).{1,60}$/u.test(quote) || /但是|如果|除非|比如|可能|暂时|不代表/u.test(quote)) continue;
+      if (/但是|如果|除非|比如|可能|暂时|不代表/u.test(quote)) continue;
+      if (freeBudget(quote) && !out.draft.some(r => r.field === '每月元') && !monthlyAmount.test(latest)) {
+        out.draft.push({ id: allocate(), source: [...users.keys()].at(-1), field: '每月元', value: '0', quote });
+      }
+      if (!refusal.test(quote)) continue;
       if ([...previous, ...out.draft].some(r => r.field === '底线' && (r.quote.includes(quote) || quote.includes(r.quote)))) continue;
       out.draft.push({ id: allocate(), source: [...users.keys()].at(-1), field: '底线', value: quote, quote });
     }
