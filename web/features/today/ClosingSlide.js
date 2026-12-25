@@ -4,7 +4,7 @@ import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { Button } from '../../ui/Button.js';
 import { decideBacklog, goToSlide } from './actions.js';
-import { elapsedText } from './model.js';
+import { elapsedText, settledOf } from './model.js';
 import { undoRevision } from '../memory/actions.js';
 
 function BacklogRow({ item }) {
@@ -41,7 +41,7 @@ export function ClosingSlide({ deck }) {
     <article class="today-card today-closing-card">
       <p class="today-closing-k"><em class="today-en" aria-hidden="true">THAT'S ALL</em>收尾</p>
       <h2 class="today-card-title">${COPY.closingBanner(deck.coreCards.length, elapsedText(server) || '片刻')}</h2>
-      <p class="today-closing-sub">所有决定已同步进「跟进」。点一件回去看看，还能改主意。</p>
+      <p class="today-closing-sub">所有决定已同步进「跟进」。点一件回去看看，还没结算的还能改主意。</p>
       <ul class="today-summary">
         ${rows.map(({ s, i }) => {
           const dec = cardDecision(s.card);
@@ -50,7 +50,7 @@ export function ClosingSlide({ deck }) {
               <button type="button" onClick=${() => goToSlide(i)}>
                 <span class=${cx('today-mini-seal', dec && `v-${dec}`)} aria-hidden="true">${dec ? COPY.decisionMark[dec] : String(i + 1).padStart(2, '0')}</span>
                 <span class="today-summary-t">${s.card.title}</span>
-                <span class="today-summary-v">${dec ? COPY.decisionLabel[dec] : '未拍'}</span>
+                <span class="today-summary-v">${settledOf(s.card, server) === 'win' ? '试成了' : settledOf(s.card, server) === 'stop' ? '停掉了' : dec ? COPY.decisionLabel[dec] : '未拍'}</span>
               </button>
             </li>
           `;

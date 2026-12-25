@@ -173,12 +173,22 @@ export function cardMetaLabel(card) {
   return card.goal || '';
 }
 
-export function afterDecisionText(card) {
+/** 试做在跟进里结算了（成了 / 停掉）：返回 'win' | 'stop'，没结算返回 null。结算后不能再改主意（后端会 409）。 */
+export function settledOf(card, server) {
+  if (cardDecision(card) !== 'try') return null;
+  const rec = (server?.follow?.records || []).find((r) => r.cardId === card.id && (r.kind === 'win' || r.kind === 'stop'));
+  return rec ? rec.kind : null;
+}
+
+export function afterDecisionText(card, { hasModel = true, settled = null } = {}) {
   const dec = cardDecision(card);
+  if (settled) return settled === 'win' ? '试成了，结果已记进战绩。' : '已经停掉，结果记在战绩里。';
   if (dec === 'try') return `已放进跟进，${card.test?.days || 7} 天后来问你结果。`;
   if (dec === 'wait') {
+    // 没接模型时没人替你扫条件：如实说先记在「在等」里。
+    if (!hasModel) return `先记在「跟进 → 在等」里${card.waitFor ? `（等：${card.waitFor}）` : ''}。接上你自己的模型后，小念才会替你盯着。`;
     if (card.slot === 'awaken') return '好，继续替你盯着，有新动静再叫你。';
-    return `等到“${card.waitFor || '条件更成熟'}”再叫你。`;
+    return card.waitFor ? `等到“${card.waitFor}”再叫你。` : '先放进「在等」，有新动静再叫你。';
   }
   return '一个月后告诉你后来怎样了。';
 }

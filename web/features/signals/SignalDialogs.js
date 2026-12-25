@@ -86,7 +86,7 @@ function ShiftBody({ shift, loading }) {
         <p>写成了你的卡 <b>《${shift.cardTitle || '查看卡片'}》</b></p>
         <${Button} size="sm" variant="primary" onClick=${() => openCardFromSignal(shift.cardId, isTodayCard)}>${isTodayCard ? '去今日看这张卡 →' : '去看这张卡 →'}</${Button}>
       ` : html`
-        <p>${shift.prioritized ? '你标了想看：明天写卡时排在前面。' : `今天没写成卡：${humanReason(shift.reason) || '排在后面'}`}</p>
+        <p>${shift.prioritized ? (slices.server.value.llm?.live ? '你标了想看：明天写卡时排在前面。' : '你标了想看：接上你自己的模型后，写卡时排在前面。') : `今天没写成卡：${humanReason(shift.reason) || '排在后面'}`}</p>
         <${Button} size="sm" variant=${shift.prioritized ? 'primary' : undefined} onClick=${() => prioritizeShift(shift.id)}>
           ${shift.prioritized ? '✓ 明天先看它' : '这条我想看，明天优先'}
         </${Button}>

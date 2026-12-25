@@ -119,7 +119,10 @@ function StepChat({ server }) {
 
   const onCommit = async (accept, edits) => {
     const ok = await commitChat(accept, edits);
-    if (ok && !chat?.guide) setFirst({ step: 'calib' });
+    if (ok && !chat?.guide) {
+      closeChat();
+      setFirst({ step: 'calib' });
+    }
   };
   const toManual = () => {
     if (chat?.id && st.open) cancelChat();
@@ -132,7 +135,7 @@ function StepChat({ server }) {
       ${st.hasDraft ? html`<${DraftReview} chat=${chat} busy=${busy} onCommit=${onCommit} commitLabel="就这样，下一步" />` : null}
       ${st.collected ? html`<p class="fm-note" role="status">已经整理了 ${st.collected} 条，聊完一起给你确认。</p>` : null}
       ${chat?.guide === 'connect_model' ? html`<${ConnectGuide} />` : null}
-      ${chat?.status === 'committed' ? html`<div class="ob-foot"><span></span><${Button} variant="primary" onClick=${() => setFirst({ step: 'calib' })}>下一步</${Button}></div>` : null}
+      ${chat?.status === 'committed' ? html`<div class="ob-foot"><span></span><${Button} variant="primary" onClick=${() => { closeChat(); setFirst({ step: 'calib' }); }}>下一步</${Button}></div>` : null}
       ${st.open && !st.hasDraft ? html`
         <${SayBox} disabled=${busy || !chat?.id} placeholder="想到什么说什么，比如：我是产品经理，最近想做个医疗产品" />
         ${st.userSaid ? html`<div class="ob-foot"><span class="faint">小念最多再问两句</span><${Button} size="sm" busy=${busy} onClick=${leaveChat}>先这样，整理一下</${Button}></div>` : null}
@@ -264,6 +267,7 @@ function StepInvest({ server }) {
       <div class="fm-pick">
         <label class="fm-pick-k" for="fm-daily">每天几点写好今天的卡</label>
         <input id="fm-daily" class="input ob-narrow-input" type="time" value=${dailyTime} onInput=${(e) => setFirst({ dailyTime: e.currentTarget.value })} />
+        ${server.llm?.live ? null : html`<p class="mem-hint">到点自动写卡要用你自己的模型。${server.firstRound?.eligible && !server.firstRound?.used ? '新账号那一次免费写卡，进今日就能用。' : ''}</p>`}
       </div>
       <div class="ob-foot">
         <button type="button" class="me-link" onClick=${() => setFirst({ step: 'calib' })}>上一步</button>

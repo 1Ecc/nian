@@ -1164,7 +1164,7 @@ test('写卡轮询覆盖成员写卡阶段', async () => {
 
 test('丢给小念：去掉链接只交文字', async () => {
   const { stripUrls } = await web('features/drop/actions.js');
-  assert.equal(stripUrls('这段话很好 https://example.com/a?b=1 值得记下'), '这段话很好  值得记下');
+  assert.equal(stripUrls('这段话很好 https://example.com/a?b=1 值得记下'), '这段话很好 值得记下');
   assert.equal(stripUrls('https://example.com'), '');
 });
 
@@ -1196,4 +1196,32 @@ test('我·最近从你的决定里学到：一句人话、来自哪张卡、可
   assert.ok(out.includes('最近从你的决定里学到') && out.includes('你更想先做不用写代码的事') && out.includes('来自「用 AI 批量写口播稿」 · 不做'));
   assert.equal((out.match(/学错了，撤销/g) || []).length, 1, '只有可撤销的那条给撤销');
   assert.ok(!/ style=/.test(out), '「我」页不带内联样式');
+});
+
+test('我·没让小念写画像时的标题：自述改第二人称、长句引用原话，不再拼出「一个想我是…的人」', async () => {
+  const { intentHeadline } = await web('features/me/portrait.js');
+  assert.equal(intentHeadline('我是一个独立开发者，白天上班'), '你是一个独立开发者，白天上班。');
+  assert.equal(intentHeadline('最近想做个医疗产品'), '一个想做个医疗产品的人。');
+  assert.equal(intentHeadline('做个记账小工具'), '一个想做个记账小工具的人。');
+  assert.ok(intentHeadline('用 AI 帮自己做美妆和 vlog 的选题、文案和视频剪辑，还想顺便试试直播').startsWith('最近在琢磨：「'));
+  assert.ok(!/一个想我/.test(intentHeadline('我想做小红书')));
+});
+
+test('今日·已结算的试做不再给「改主意」，说明结果在战绩里', () => {
+  const fx = seed();
+  const card = server().today.cards.find((c) => c.slot !== 'wild');
+  const cards = server().today.cards.map((c) => (c.id === card.id ? { ...c, decision: { v: 'try', reason: '', at: '' } } : c));
+  const follow = { ...server().follow, records: [{ id: 'r1', cardId: card.id, kind: 'win', title: card.title, date: '2026-12-25' }] };
+  store.setServerState({ ...server(), today: { ...server().today, cards }, follow });
+  const settled = today.settledOf(cards.find((c) => c.id === card.id), server());
+  assert.equal(settled, 'win');
+  assert.equal(today.afterDecisionText(card, { settled }), '试成了，结果已记进战绩。');
+  assert.ok(fx);
+});
+
+test('今日·没接模型时「再等等」如实说先记在在等里', () => {
+  const card = { id: 'c', decision: { v: 'wait' }, waitFor: '官方开放 API' };
+  assert.ok(today.afterDecisionText(card, { hasModel: false }).includes('接上你自己的模型后'));
+  assert.equal(today.afterDecisionText(card), '等到“官方开放 API”再叫你。');
+  assert.ok(!today.afterDecisionText({ ...card, waitFor: '' }).includes('条件更成熟'));
 });

@@ -146,6 +146,7 @@ html[data-theme="dark"] .sig-page {
 }
 @keyframes sig-tip-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .sig-source-entry.sig-tip[data-tip]::before { left: auto; right: 0; top: calc(100% + 8px); bottom: auto; }
+.sig-tip.tip-flip[data-tip]::before { left: auto; right: 0; }
 
 .sig-seal {
   --c: var(--seal-red);

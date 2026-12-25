@@ -1341,6 +1341,8 @@ html[data-theme="dark"] .today-card {
   .deck-dock .today-card-foot { padding: 10px 12px 12px; gap: 6px; }
   .deck-dock .today-verdicts { width: auto; }
   .today-refine-btn { margin-left: 0; padding: 9px 8px; }
+  /* 手机上拍板按钮要占满一行：「接模型后可用」的标签收起，按钮宽度与有模型时一致（点了照样去接模型）。 */
+  .today-refine-lock { display: none; }
   .today-card.is-decided .today-card-title { padding-right: 64px; font-size: 21px; }
   .stamp { width: 56px; height: 56px; font-size: 28px; top: 16px; right: 16px; }
   .scan-sheet { padding: 24px 20px 0; }

@@ -51,7 +51,7 @@ function RecentDrops() {
 }
 
 function statusText(status) {
-  if (!status || status === 'new' || status.startsWith('收到。')) return '等明早筛选';
+  if (!status || status === 'new' || status.startsWith('收到。')) return slices.server.peek().llm?.live ? '等明早筛选' : '已记下，接模型后筛';
   if (status === 'queued' || status === '正在读。') return '正在读';
   return status.replace(/。$/, '');
 }
@@ -160,7 +160,7 @@ function DropForm() {
     <form onSubmit=${onSubmit} class=${cx('drop-form', wide && 'is-wide')}>
       <div class="ui-dialog-body drop-body">
         <div class="drop-l">
-          <p class="drop-guide">${COPY.dropGuide}</p>
+          <p class="drop-guide">${slices.server.value.llm?.live ? COPY.dropGuide : COPY.dropGuideNoModel}</p>
           <textarea class="input" rows="4" required data-autofocus aria-label="链接或念头"
             placeholder=${reader ? '贴一个链接（会当场读全文），或者记下一句一闪而过的念头…' : '贴一段你看到的话，或者记下一句一闪而过的念头…'}
             value=${text} onInput=${(e) => setText(e.currentTarget.value)}></textarea>

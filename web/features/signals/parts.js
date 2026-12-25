@@ -3,6 +3,16 @@ import { COPY } from '../../copy.js';
 import { cx, html } from '../../core/html.js';
 
 export const KINDS = COPY.signalKinds;
+
+// 悬停提示默认从标签左边往右展开；靠近视口右边的标签改成往左展开，不被裁掉、也不撑出横向滚动。
+const TIP_WIDTH = 260;
+if (typeof document !== 'undefined') {
+  document.addEventListener('mouseover', (e) => {
+    const el = e.target?.closest?.('.sig-tip[data-tip]');
+    if (!el) return;
+    el.classList.toggle('tip-flip', el.getBoundingClientRect().left + TIP_WIDTH > (globalThis.innerWidth || 0));
+  }, { passive: true });
+}
 export const kindMeta = (k) => KINDS.find((x) => x.id === k) || null;
 
 /** 类别的小几何符号（颜色跟随 .sig-k-* 上的 --kc）。 */

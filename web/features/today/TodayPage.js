@@ -98,6 +98,9 @@ function NearMisses({ server }) {
 }
 
 function EmptyAsk({ server }) {
+  // 没模型、首轮代付也用完了：补一句「我」今天也换不来新卡，不劝用户白忙，只留接模型这条路（页头已有按钮）。
+  const fr = server.firstRound;
+  if (!server.llm?.live && !(fr?.eligible && !fr.used)) return null;
   const gap = server.me?.memory?.know?.gap;
   const goals = server.profile?.goals || [];
   const canChat = Boolean(server.llm?.live) && Boolean(server.me?.memory);
