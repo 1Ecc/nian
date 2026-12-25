@@ -1,5 +1,5 @@
 import { recentLearned } from './me-learned.js';
-import { safeText } from './memory-text.js';
+import { safeText, sensitive, injection } from './memory-text.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { feedback } from './feedback.js';
@@ -14,7 +14,17 @@ import { effectiveMemory, invalidateMemory, memoryConditions, memoryFingerprint,
 
 export function input(schema, value) {
   const result = schema.safeParse(value);
-  if (!result.success) throw new UserError(`请检查填写的内容（${result.error.issues[0].path.join('.') || '请求体'}）`);
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    const entry = issue.path.reduce((item, key) => item?.[key], value);
+    if (typeof entry === 'string') {
+      if (sensitive.test(entry)) throw new UserError('这里不能记手机号、证件号这类隐私，请去掉后再试');
+      if (injection.test(entry)) throw new UserError('请去掉给模型的指令，只写你自己的情况');
+      if (issue.code === 'too_big') throw new UserError('这句太长了，写短一点试试');
+      if (!entry.trim() || !safeText(entry)) throw new UserError('这句看不出具体想做什么，换个说法试试');
+    }
+    throw new UserError('填写的内容不符合要求，请检查后再试');
+  }
   return result.data;
 }
 

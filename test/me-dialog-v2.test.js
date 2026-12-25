@@ -603,3 +603,22 @@ test('首次认识零预算只通过确认的投入行生效，允许便宜的�
     assert.equal((await a.commit(session)).me.conditions.invest.budgetPerMonth, flexible ? undefined : 0);
   }
 });
+
+test('对话和手写拒绝连续键盘乱敲，手写提示区分隐私和空话，保留正常英文', async t => {
+  const a = app(t, { 'me-dialog': req => {
+    const text = JSON.parse(req.user).messages.at(-1).content;
+    return output([row('念头', '开发一个工具', text)]);
+  } });
+  for (const text of ['asdkjhqwe zxcmnb', 'asdf qwer zxcv']) {
+    assert.deepEqual((await a.run(text)).session.draft, []);
+    for (const kind of ['card', 'stage_limit', 'bottom_line']) {
+      await assert.rejects(a.post('/api/me/facts', { kind, text }), /换个说法/);
+    }
+    await assert.rejects(a.post('/api/me/intents', { text }), /换个说法/);
+  }
+  await assert.rejects(a.post('/api/me/intents', { text: '随便' }), /换个说法/);
+  await assert.rejects(a.post('/api/me/intents', { text: '手机号 13800138000' }), /不能记手机号/);
+  for (const text of ['Claude Code', 'OpenAI', 'React Native', 'MCP SDK', 'Build a keyboard app']) {
+    await a.post('/api/me/facts', { kind: 'card', text });
+  }
+});
