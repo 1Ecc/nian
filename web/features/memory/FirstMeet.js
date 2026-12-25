@@ -10,7 +10,7 @@ import { applyServerState, patch, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
 import { Button } from '../../ui/Button.js';
 import { openSettings } from '../settings/actions.js';
-import { addIntent, mergeMe, cancelChat, commitChat, leaveChat, openChat, resumeOpenDialog } from './actions.js';
+import { addIntent, mergeMe, cancelChat, closeChat, commitChat, leaveChat, openChat, resumeOpenDialog } from './actions.js';
 import { ChatLog, ConnectGuide, DraftReview, SayBox } from './MemoryChat.js';
 import { Seg } from './Seg.js';
 import { MODES, activeIntents, chatState, memoryOf, modeOf, parseInvestInput } from './model.js';
@@ -223,9 +223,16 @@ function StepInvest({ server }) {
     try {
       await client.putConditions({ invest: { hoursPerWeek: hours, budgetPerMonth: budget ?? null } });
       let next = await client.putProfile({ confirmed: true });
-      next = await client.putSettings({ autoDaily: true, dailyTime }).catch(() => next);
+      let timeNote = '';
+      next = await client.putSettings({ autoDaily: true, dailyTime }).catch((err) => {
+        // 写卡时间没存上（例如早于公共整理时刻）不挡住进今日，但要说清楚，去设置里还能改。
+        timeNote = `写卡时间没存上：${err.message}。可以在设置里再改。`;
+        return next;
+      });
+      // 进今日前收起「认识一下」抽屉，不然遮罩会挡住今日页的所有点击。
+      closeChat();
       applyServerState(next);
-      toast('认识好了，欢迎来到小念');
+      toast(timeNote || '认识好了，欢迎来到小念');
     } catch (err) {
       toast(err.message);
     } finally {

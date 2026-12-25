@@ -108,12 +108,24 @@ export async function cancelChat() {
   closeChat();
 }
 
-/** 被动离开留下的会话：打开「我」或首次认识页时自动收尾，草稿摆出来让用户确认。 */
+/** 服务端 30 分钟没动静的会话不再接收新消息（me-dialog.js 的 timeout），只能收尾。 */
+const RESUME_MINUTES = 25;
+
+/**
+ * 被动离开留下的会话（刷新、切后台、重新登录）：
+ * 还在有效期内就原样接着聊（取回消息、追问和草稿）；已过期才按已聊内容收尾，草稿摆出来让用户确认。
+ */
 export async function resumeOpenDialog() {
   const open = slices.server.peek().me?.openDialog;
   if (!open?.sessionId || cur().chatOpen || cur().busy) return;
   set({ chatOpen: true, busy: true, ctx: { scene: open.scene }, chat: null });
   try {
+    if ((open.idleMinutes ?? 0) < RESUME_MINUTES) {
+      const session = afterSession(await client.sendMeDialog({ sessionId: open.sessionId }));
+      if (session && (session.status === 'open' || session.status === 'drafted')) return;
+      if (!(session?.draft || []).length) closeChat();
+      return;
+    }
     const session = afterSession(await client.finishMeDialog(open.sessionId));
     if (!(session?.draft || []).length) closeChat();
   } catch {

@@ -13,6 +13,8 @@ export const closeDrop = () => {
 export const canReadLinks = () => slices.session.peek().user?.role === 'owner';
 
 export const firstUrl = (text) => String(text || '').match(/https?:\/\/[^\s"'<>）)]+/i)?.[0] || '';
+/** 去掉文本里的所有链接（链接读取没开放的成员，可以只交剩下的文字）。 */
+export const stripUrls = (text) => String(text || '').replace(/https?:\/\/[^\s"'<>）)]+/gi, '').replace(/[ \t]+\n/g, '\n').trim();
 
 /** 当场读一个链接；失败时返回 { error }。 */
 export async function readLink(url) {

@@ -319,7 +319,8 @@ test('跟进·在试：没有在试的事时用统一空状态说明原因', () 
   store.setServerState({ ...server(), follow: { ...server().follow, trials: [], history: [] }, llm: { live: false } });
   const out = renderFollow('trials');
   assert.match(out, /data-empty-kind="idle"/);
-  assert.ok(out.includes('还没连上大模型') && out.includes('去配置模型'));
+  assert.ok(out.includes('手头还没有在试的事') && out.includes('去今日看看') && out.includes('接上我的模型'));
+  assert.ok(!out.includes('大模型'), '空态不提「大模型」这种说法');
 });
 
 test('跟进·在等：便签、筛选条、搜索框、种念头入口、当初为什么等', () => {
@@ -453,7 +454,7 @@ test('信号·变化：没有数据时按原因给空状态与下一步', () => 
   assert.match(out, /data-empty-kind="idle"/);
   assert.ok(out.includes('去配置模型'));
   const direct = renderToString(html`<${RunEmptyState} scope="signals" />`);
-  assert.ok(direct.includes('还没连上大模型'));
+  assert.ok(direct.includes('还没接上你自己的模型'));
 });
 
 test('信号·来稿登记簿：去向筛选带数量、搜索框、去向印与人话理由、捞回和加载更多', () => {
@@ -806,7 +807,7 @@ test('今日·「先聊两句」对话栏：预览、快捷切口、消息与定
 
   store.setServerState({ ...server(), llm: { live: false } });
   out = renderToString(html`<${RefinePane} />`);
-  assert.ok(out.includes('「先聊两句」需要先连上大模型'));
+  assert.ok(out.includes('「先聊两句」要用你自己的模型'));
   assert.match(out, /class="chat-input"[^>]*disabled/);
 });
 
@@ -1132,4 +1133,54 @@ test('今日·空卡原因：按 emptyReason 说清楚为什么没卡；缺口�
   assert.match(today.emptyReasonLead('no_match', 42).lead, /42 条/);
   const { gapFocus } = await web('features/memory/model.js');
   assert.deepEqual(gapFocus({ key: 'capability_review', intentId: null, factId: 'f3', question: 'q' }), { key: 'capability_review', factId: 'f3' });
+});
+
+/* ---------- 12-25 异常场景测试修复 ---------- */
+
+test('今日·没接模型时「先聊两句」不装作可用：标出接模型后可用', () => {
+  seed();
+  store.setServerState({ ...server(), llm: { live: false } });
+  let out = renderToday();
+  assert.ok(out.includes('接模型后可用'), '没模型时入口标明要先接模型');
+  store.setServerState({ ...server(), llm: { live: true } });
+  out = renderToday();
+  assert.ok(!out.includes('接模型后可用'));
+});
+
+test('空状态：成员私人写卡阶段按写卡说明，并给出真实预计时长', () => {
+  for (const stage of ['reading', 'ranking', 'writing']) {
+    const s = describeEmptyState({ run: { stage }, llm: { live: true } }, {}, { scope: 'signals' });
+    assert.equal(s.kind, 'running');
+    assert.ok(s.title.includes('写今天的卡') && s.body.includes('1~2 分钟'), stage);
+  }
+  const fetch = describeEmptyState({ run: { stage: 'fetching' }, llm: { live: true } }, {}, { scope: 'signals' });
+  assert.ok(fetch.title.includes('翻今天的信源'));
+});
+
+test('写卡轮询覆盖成员写卡阶段', async () => {
+  const { RUNNING_STAGES } = await web('features/shared/run.js');
+  for (const stage of ['fetching', 'sifting', 'translating', 'reading', 'ranking', 'writing']) assert.ok(RUNNING_STAGES.includes(stage), stage);
+});
+
+test('丢给小念：去掉链接只交文字', async () => {
+  const { stripUrls } = await web('features/drop/actions.js');
+  assert.equal(stripUrls('这段话很好 https://example.com/a?b=1 值得记下'), '这段话很好  值得记下');
+  assert.equal(stripUrls('https://example.com'), '');
+});
+
+test('网关错误页不把 HTML 原文给用户看；成功状态拿到 HTML 也按失败处理', async () => {
+  const { api, setTransport } = await web('core/api.js');
+  setTransport(null);
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response('<html><head><title>502 Bad Gateway</title></head><body><center><h1>502</h1></center></body></html>',
+      { status: 502, headers: { 'content-type': 'text/html' } });
+    await assert.rejects(api('POST', '/api/first-round'), (err) => !err.message.includes('<') && err.message.includes('暂时没响应'));
+    globalThis.fetch = async () => new Response('<!doctype html><p>请先登录 Wi-Fi</p>', { status: 200, headers: { 'content-type': 'text/html' } });
+    await assert.rejects(api('GET', '/api/state'), (err) => !err.message.includes('<'));
+    globalThis.fetch = async () => new Response('用户名已被占用', { status: 409, headers: { 'content-type': 'text/plain' } });
+    await assert.rejects(api('POST', '/api/x'), (err) => err.message === '用户名已被占用');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

@@ -236,16 +236,25 @@ function patchConditions(partial) {
   setServerState({ ...server, me: { ...server.me, conditions: { ...cond, ...partial } } });
 }
 
-/** 发给后端的投入：自己拆过一周才带 days，否则只带总时长（后端据此清掉旧的拆分）。 */
-function investPayload(invest, custom) {
-  const out = { hoursPerWeek: numOrNull(invest.hoursPerWeek), budgetPerMonth: numOrNull(invest.budgetPerMonth) };
-  if (custom && Array.isArray(invest.days)) out.days = invest.days;
-  if (typeof invest.allowOverCap === 'boolean') out.allowOverCap = invest.allowOverCap;
+/**
+ * 发给后端的投入：只带这次改过的字段。另一个标签页或设备刚存的值不会被这页的旧值（或空值）盖掉。
+ * 改了时长时：自己拆过一周才带 days，否则只带总时长（后端据此清掉旧的拆分）。
+ */
+function investPayload(invest, custom, keys) {
+  const out = {};
+  if (keys.has('hoursPerWeek') || keys.has('days')) {
+    out.hoursPerWeek = numOrNull(invest.hoursPerWeek);
+    if (custom && Array.isArray(invest.days)) out.days = invest.days;
+  }
+  if (keys.has('budgetPerMonth')) out.budgetPerMonth = numOrNull(invest.budgetPerMonth);
+  if (keys.has('allowOverCap') && typeof invest.allowOverCap === 'boolean') out.allowOverCap = invest.allowOverCap;
   return out;
 }
 
-/** 先改页面，停手 600ms 后再存。 */
+/** 先改页面，停手 600ms 后再存。停手前连改的几个字段合成一次保存。 */
 let investTimer;
+let investKeys = new Set();
+let investCustom = false;
 function setInvest(next, { custom, now = false } = {}) {
   const cond = condOf();
   if (!cond) return undefined;
@@ -253,8 +262,15 @@ function setInvest(next, { custom, now = false } = {}) {
   if (!custom) delete invest.days;
   patchConditions({ invest });
   clearTimeout(investTimer);
+  for (const k of Object.keys(next)) investKeys.add(k);
+  if ('hoursPerWeek' in next || 'days' in next) investCustom = Boolean(custom);
   const save = async () => {
-    try { mergeMe(await client.putConditions({ invest: investPayload(condOf()?.invest || invest, custom) })); } catch (err) { report(err); }
+    const keys = investKeys;
+    const wasCustom = investCustom;
+    investKeys = new Set();
+    const payload = investPayload(condOf()?.invest || invest, wasCustom, keys);
+    if (!Object.keys(payload).length) return;
+    try { mergeMe(await client.putConditions({ invest: payload })); } catch (err) { report(err); }
   };
   if (now) return save();
   investTimer = setTimeout(save, 600);
@@ -289,7 +305,8 @@ export function tapDay(index) {
 
 /** 不按自己拆的了，回到按总时长自动分。 */
 export function resetWeek() {
-  return setInvest({}, { custom: false, now: true });
+  // 只带总时长、不带 days，后端据此清掉自己拆的一周。
+  return setInvest({ hoursPerWeek: condOf()?.invest?.hoursPerWeek ?? null }, { custom: false, now: true });
 }
 
 export function nudgeBudget(delta) {

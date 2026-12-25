@@ -5,6 +5,7 @@ import { safeUrl } from '../../core/format.js';
 import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { openLaunch } from '../follow/actions.js';
+import { openSettings } from '../settings/actions.js';
 import { RocketIcon } from '../follow/icons.js';
 import {
   decide, openRefine, setCardFace, setReason, skipWild, undoDecide,
@@ -62,12 +63,19 @@ export function CardFoot({ card }) {
   const refining = todayRefineId === card.id;
   const submitting = pending?.id === card.id;
   const isFixed = card.tier === 'blueprint';
+  // 没接自己的模型时聊不了：入口不装作可用，点了直接去接模型。
+  const hasModel = Boolean(slices.server.value.llm?.live);
   return html`
     <div class="today-card-foot">
-      ${isFixed ? html`<${LaunchButton} id=${card.id} />` : html`
+      ${isFixed ? html`<${LaunchButton} id=${card.id} />` : hasModel ? html`
         <button type="button" class=${cx('today-refine-btn', refining && 'is-active')} aria-pressed=${refining ? 'true' : 'false'}
           disabled=${Boolean(pending)} title="拍板前先和小念把这件事改得更合你" onClick=${() => openRefine(card.id)}>
           <${ChatIcon} /><span>先聊两句</span>
+        </button>
+      ` : html`
+        <button type="button" class="today-refine-btn is-locked" disabled=${Boolean(pending)}
+          title="「先聊两句」要用你自己的模型，接上后就能和小念把这件事改得更合你" onClick=${() => openSettings('models')}>
+          <${ChatIcon} /><span>先聊两句</span><small class="today-refine-lock">接模型后可用</small>
         </button>
       `}
       <div class="today-verdicts" role="group" aria-label="拍板" aria-busy=${submitting ? 'true' : 'false'}>

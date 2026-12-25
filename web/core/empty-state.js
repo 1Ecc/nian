@@ -3,7 +3,7 @@
 /** 空状态属于哪一种：还没跑 / 正在跑 / 跑失败 / 确实没有。 */
 export function emptyStateKind(state, ui = {}) {
   const run = state.run;
-  if (ui.runningNow || (run && ['fetching', 'sifting', 'translating'].includes(run.stage))) return 'running';
+  if (ui.runningNow || (run && ['fetching', 'sifting', 'translating', 'reading', 'ranking', 'writing'].includes(run.stage))) return 'running';
   if (run?.stage === 'failed') return 'failed';
   if (!run || !state.llm?.live) return 'idle';
   return 'nothing';
@@ -21,10 +21,18 @@ export function describeEmptyState(state, ui = {}, { scope = 'signals', kind = e
   const run = state.run;
   const what = scope === 'follow' ? '在试的事' : '变化';
   if (kind === 'running') {
+    if (['reading', 'ranking', 'writing'].includes(run?.stage)) {
+      return {
+        kind,
+        title: '小念正在按你的情况写今天的卡…',
+        body: '一般要 1~2 分钟。不用守着，写好会自动出现在今日。',
+        actions: [{ label: '去今日看进度', action: 'link', href: '#/today' }],
+      };
+    }
     return {
       kind,
       title: '小念正在翻今天的信源…',
-      body: `抓完、归并后，${scope === 'follow' ? '值得动手的事会出现在今日卡片里' : '这里就会出现归并出的变化'}，稍候几十秒。`,
+      body: `抓完、归并后，${scope === 'follow' ? '值得动手的事会出现在今日卡片里' : '这里就会出现归并出的变化'}，一般要 1~2 分钟。`,
       actions: [{ label: '刷新状态', action: 'refresh-state' }],
     };
   }
@@ -38,12 +46,23 @@ export function describeEmptyState(state, ui = {}, { scope = 'signals', kind = e
         : { label: '刷新状态', action: 'refresh-state' }],
     };
   }
+  if (kind === 'idle' && !hasModel && scope === 'follow') {
+    return {
+      kind,
+      title: `手头还没有${what}。`,
+      body: '在今日卡片里点“试一下”，就会出现在这里。想每天都有新卡，接上你自己的模型。',
+      actions: [
+        { label: '去今日看看', action: 'link', href: '#/today', primary: true },
+        { label: '接上我的模型', action: 'open-settings-tab', tab: 'models' },
+      ],
+    };
+  }
   if (kind === 'idle') {
     return {
       kind,
-      title: hasModel ? '今天还没开始扫描。' : '还没连上大模型，所以没有可看的。',
+      title: hasModel ? '今天还没开始扫描。' : '还没接上你自己的模型。',
       body: !hasModel
-        ? '连上模型后，小念才能替你归并变化、写卡。'
+        ? '公共信号每天照常更新；接上模型后，小念才能按你的情况挑选、写卡。'
         : canScan
           ? `点一下“现在扫描”，小念会去翻信源并归并出${what === '变化' ? '今天的变化' : '值得动手的事'}。`
           : `每天 ${dailyTime} 小念会自动翻信源，归并出${what === '变化' ? '今天的变化' : '值得动手的事'}。`,
