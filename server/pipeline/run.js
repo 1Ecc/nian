@@ -510,6 +510,7 @@ async function executeDaily({ db, config, llm, day, ctx = {}, force = false, bac
       run.stats.pending = err.detail;
     } else {
       run.stage = 'failed';
+      run.finished_at = nowIso();
       run.error = clip(err.message || String(err), 300);
     }
   }

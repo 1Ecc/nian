@@ -40,12 +40,13 @@ test('官方 DeepSeek 对筛选、挑卡、档案对话、人设、归纳和建�
   const other = createOpenAiLlm({ llm: { baseUrl: 'https://other.example/v1' } }, { fetchImpl });
   const steps = ['rank', 'sift', 'me-dialog', 'portrait', 'learn', 'profile-draft'];
   for (const step of steps) await official.json({ ...req, step, model: step === 'sift' ? 'deepseek-flash' : req.model });
+  await official.json({ ...req, step: 'translate', scope: 'first-round', effort: 'low' });
   await official.json({ ...req, step: 'translate', effort: 'high' });
   await official.json({ ...req, step: 'refine', effort: 'low' });
   await official.json({ ...req, step: 'portrait', model: 'deepseek-reasoner' });
   await other.json(req);
   assert.deepEqual(bodies.map(body => body.thinking),
-    [...steps.map(() => ({ type: 'disabled' })), undefined, undefined, undefined, undefined]);
+    [...steps.map(() => ({ type: 'disabled' })), { type: 'disabled' }, undefined, undefined, undefined, undefined]);
 });
 
 test('结构修正携带校验错误与前 4000 字原文，记账累加两轮用量及缓存命中', async t => {

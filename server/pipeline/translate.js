@@ -1,3 +1,4 @@
+import { ignoredActions } from '../me-learned.js';
 import { DailyTokenLimit } from '../llm/budget.js';
 import { visibleItems, visibleShifts, signalShifts, shiftEvidence, saveShiftState } from '../visibility.js';
 // 译：对照用户档案，把当天的变化写成主卡、叫醒卡和野卡。
@@ -83,7 +84,7 @@ function userBlock(db, day, profile, context, invest, waiting, summary = false) 
   }) : ['（没有）']));
 
   const recent = db.all(
-    `SELECT COALESCE(l.day,c.day) AS day, c.shift_id, json_extract(c.body,'$.title') AS title, d.verdict, d.reason
+    `SELECT COALESCE(l.day,c.day) AS day, c.id, c.shift_id, json_extract(c.body,'$.title') AS title, d.verdict, d.reason
      FROM cards c LEFT JOIN decisions d ON d.card_id = c.id AND d.user_id=c.user_id
      LEFT JOIN ledger l ON l.id='l-'||c.id AND l.user_id=c.user_id
      WHERE c.user_id = $user AND c.day >= ? AND c.day < ? ORDER BY c.day DESC, c.rank LIMIT 84`,
@@ -92,6 +93,9 @@ function userBlock(db, day, profile, context, invest, waiting, summary = false) 
   const seen = new Set();
   const lines = [];
   for (const row of recent) {
+    const ignored = ignoredActions(db, row.id);
+    if (ignored.includes(row.verdict)) continue;
+    if (ignored.includes('reason')) row.reason = '';
     if (summary && !row.verdict) continue;
     const key = memoryKey(row.title);
     if (seen.has(key) || (row.shift_id && seen.has(row.shift_id))) continue;
@@ -134,6 +138,23 @@ const checked = (checks, waitId, shiftKey) => {
   return check?.hit && (!check.shiftKey || check.shiftKey === shiftKey);
 };
 
+// 同一发布经常被不同来源拆成多个变化。保留版本号，避免误合并不同代产品。
+function eventKey(shift, card) {
+  const title = memoryKey(shift.title);
+  const text = [title, shift.shift, card?.title, card?.hook].join(' ').normalize('NFKC').toLowerCase();
+  const version = text.match(/\b[a-z]{2,}(?:[- ](?:opus|sonnet|haiku|pro|flash))?[- ]?v?\d+(?:\.\d+)*(?:[- ]?(?:flash|pro|mini|max))?\b/u);
+  if (version) return version[0].replace(/[- ]/gu, '');
+  const product = title.match(/(?:发布|推出|开源|上线)\s*([a-z][a-z-]{2,})\b|\b([a-z][a-z-]{2,})\s*(?:正式|新版本)?(?:发布|推出|开源|上线)/u);
+  return product?.[1] ?? product?.[2] ?? title;
+}
+
+function plainLanguage(memory) {
+  const background = memory.facts.filter(f => f.kind === 'background' || f.kind === 'card').map(f => f.text).join(' ');
+  if (/开发者|工程师|程序员|会写代码|软件开发/u.test(background) && !/不会写代码|没写过代码/u.test(background)) return text => text;
+  const words = { api: '软件接口', glb: '三维模型文件', pbr: '真实材质渲染', sdk: '开发工具包', llm: '大语言模型' };
+  return text => text.replace(/\b(api|glb|pbr|sdk|llm)\b/giu, term => words[term.toLowerCase()]);
+}
+
 async function rankShifts({ db, llm, config, day, profile, context, memory, waits, candidates, limits, stats }) {
   const result = await requestRank({ llm, day, model: config.llm.siftModel, candidates,
     user: userBlock(db, day, profile, context, memory.invest, waits, true) });
@@ -155,9 +176,16 @@ async function rankShifts({ db, llm, config, day, profile, context, memory, wait
   for (const pick of ordered) if (!pickedIntents.has(pick.shiftKey)) pickedIntents.set(pick.shiftKey, pick.refs.intentId);
   const blocked = reportedRuleHits(result.data.wontHits, memory, keys, pickedIntents);
   const picks = new Map();
+  const events = new Set();
+  const shifts = new Map(candidates.map(s => [s.key, s]));
   const counts = { main: 0, awaken: 0, wild: 0 };
   for (const pick of ordered) {
     if (blocked.has(pick.shiftKey) || picks.has(pick.shiftKey) || counts[pick.slot] >= limits[pick.slot]) continue;
+    if (pick.slot === 'main') {
+      const event = eventKey(shifts.get(pick.shiftKey));
+      if (events.has(event)) continue;
+      events.add(event);
+    }
     picks.set(pick.shiftKey, pick);
     counts[pick.slot] += 1;
   }
@@ -303,7 +331,14 @@ export async function translateDay({ db, llm, config, day, includePublic = true,
         throw err;
       }
     };
-    out = ranked ? await writeRanked([...ranked.picks.values()], write, stats) : await write([...byKey.keys()]);
+    if (ranked) out = await writeRanked([...ranked.picks.values()], write, stats);
+    else {
+      try { out = await write([...byKey.keys()]); }
+      catch (err) {
+        if (llm.name !== 'first-round' || err.code !== 'truncated' || llm.limited) throw err;
+        out = await write([...byKey.keys()], '上次输出过长，只写最合适的一张卡，保留完整 JSON 结构。');
+      }
+    }
   }
   const waitChecks = ranked?.waitChecks ?? new Map(out.waitChecks.map(check => [check.waitId, check]));
   const carded = new Set();
@@ -351,15 +386,25 @@ export async function translateDay({ db, llm, config, day, includePublic = true,
     const verificationFailures = new Map();
     const counts = { main: 0, awaken: 0, wild: 0 };
     const awakened = new Set();
+    const events = new Set();
+    const plain = plainLanguage(current);
     let rank = 0;
     for (const row of db.all('SELECT rank, shift_id, body FROM cards WHERE user_id = $user AND day = ? ORDER BY rank', day)) {
-      const { slot = 'main', waitId } = JSON.parse(row.body);
+      const body = JSON.parse(row.body);
+      const { slot = 'main', waitId } = body;
+      if (slot === 'main') events.add(eventKey(db.get('SELECT title,shift FROM shifts WHERE id=?', row.shift_id) ?? body, body));
       counts[slot] += 1;
       if (slot === 'awaken' && waitId) awakened.add(waitId);
       carded.add(row.shift_id);
       rank = row.rank;
     }
     for (const { c, s, slot, wait, refs } of prioritizeMain(vetted, current, entry => entry.refs.intentId)) {
+      const event = eventKey(s, c);
+      if (slot === 'main' && events.has(event)) continue;
+      if (c.suggest === 'try' && c.against.some(line => /(?:价值很?低|没有(?:实际|新增|额外)?价值|不值得(?:做|试|投入)|只是复刻|照搬官方教程|增量有限)/u.test(line))) {
+        c.suggest = 'pass';
+        c.suggestWhy = '能带来的新收益有限，先把时间留给更有用的事。';
+      }
       const result = blocked.get(c.shiftKey);
       const blockedForGoal = result && (!result.intent_id || result.intent_id === refs.intentId);
       if (blockedForGoal || carded.has(s.id) || counts[slot] >= limits[slot] || (wait && (awakened.has(wait.id) || wait.pending_card))) {
@@ -378,11 +423,12 @@ export async function translateDay({ db, llm, config, day, includePublic = true,
       const cited = wait && c.waitEvidence ? [...c.waitEvidence.map(row => row.signal), ...c.signals] : c.signals;
       let evidence = [...new Set(cited)].map((n) => own.get(byNumber.get(n))).filter(Boolean).slice(0, 4);
       if (!evidence.length) evidence = s.items.slice(0, 3);
-      const signals = evidence.map((it) => ({ src: shortSrc(it.author), from: it.author, text: clip(it.title, 120), url: evidenceUrl(it.url), at: it.published_at || it.fetched_at }));
+      const signals = evidence.map((it) => ({ src: shortSrc(it.author), from: it.author, text: clip(plain(it.title), 120), url: evidenceUrl(it.url), at: it.published_at || it.fetched_at }));
       if (!signals.some((it) => Boolean(it.url))) {
         stats.invalid += 1;
         continue;
       }
+      if (slot === 'main') events.add(event);
       rank += 1;
       counts[slot] += 1;
       const { tools = [], effort = '', cost = '' } = JSON.parse(s.recipe_json);
@@ -394,13 +440,13 @@ export async function translateDay({ db, llm, config, day, includePublic = true,
         recipe: { tools, effort, cost, references: signals.filter((it) => it.url).slice(0, 3).map(({ text, url }) => ({ title: text, url })) },
         goal: slot === 'main' && !refs.intentId ? '探索' : clip(c.goal, 30),
         flag: clip(c.flag, 16),
-        title: clip(c.title, 60),
-        hook: clip(c.hook, 240),
-        cost: clip(verificationCostText(c, capNote), 60),
+        title: clip(plain(c.title), 60),
+        hook: clip(plain(c.hook), 240),
+        cost: verificationCostText(c, capNote, current.invest.budgetPerMonth),
         suggest: c.suggest,
         suggestWhy: clip(c.suggestWhy, 100),
         signals,
-        shift: clip(c.shift, 400),
+        shift: clip(plain(c.shift), 400),
         yoursTitle: clip(c.yoursTitle, 20) || '你的版本',
         yours: clip(c.yours, 500),
         fitTitle: clip(c.fitTitle, 24) || '为什么是你',

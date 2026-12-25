@@ -1,3 +1,4 @@
+import { filler } from './memory-text.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { z } from 'zod';
@@ -10,7 +11,7 @@ import { input, ensureMe, updateMe } from './me.js';
 import { acknowledgeCapabilityReview, effectiveMemory, forgetEpoch, intentView, memoryRow, memoryVersion, memoryView, rejectedInferences } from './memory.js';
 import { goalProgress } from './goal-progress.js';
 import { directions, directionIds } from './memory-directions.js';
-import { FIRST_MEET_RESERVE, claimWelcomeDay, firstMeetStatus, hasDialogModel, meetModel, welcomeRemaining } from './platform-welcome.js';
+import { FIRST_MEET_RESERVE, beginMeet, settleMeet, releaseWelcome, firstMeetStatus, hasDialogModel, meetModel, welcomeRemaining } from './platform-welcome.js';
 import { MeDialogOutputV2 } from './pipeline/schemas.js';
 import { notePortraitCorrection, writePortrait } from './me-portrait.js';
 
@@ -146,7 +147,7 @@ function modelPayload({ db, day }, s, left, importText) {
   const memory = effectiveMemory(db, day);
   const progress = goalProgress(db, day);
   return {
-    scene: s.scene, direction: directions.find(d => d.id === s.direction)?.name ?? null, day, left,
+    scene: s.scene, draft: s.draft.map(({ id, field, value }) => ({ id, field, value })), direction: directions.find(d => d.id === s.direction)?.name ?? null, day, left,
     focus: s.focus ? { id: s.focus.intentId ?? s.focus.factId, field: s.focus.field, question: s.focus.question } : null,
     memory: {
       intents: memory.intents.map(row => {
@@ -164,9 +165,19 @@ function modelPayload({ db, day }, s, left, importText) {
   };
 }
 
+function parseTurn(raw) {
+  if (!Array.isArray(raw?.draft) || !Array.isArray(raw?.lenses)) return MeDialogOutputV2.parse(raw);
+  const clean = key => raw[key].filter(row => {
+    const parsed = MeDialogOutputV2.shape[key].element.safeParse(row);
+    if (!parsed.success) console.warn('对话略过格式错误的行', key, parsed.error.issues.map(i => i.path));
+    return parsed.success;
+  });
+  return MeDialogOutputV2.parse({ ...raw, draft: clean('draft'), lenses: clean('lenses') });
+}
+
 function modelRequest({ config, day }, payload, maxTokens, validation) {
   return { day, step: 'me-dialog', model: config.llm.refineModel || config.llm.translateModel,
-    system: prompt, effort: 'low', maxTokens, schema: MeDialogOutputV2, retryFormat: false, skipCache: true,
+    system: prompt, effort: 'low', maxTokens, schema: MeDialogOutputV2, parse: parseTurn, retryFormat: false, skipCache: true,
     user: JSON.stringify(validation ? { ...payload, validation } : payload) };
 }
 
@@ -175,6 +186,11 @@ async function modelTurn(scope, s, force, importText) {
   const latest = s.messages.findLast(m => m.role === 'user');
   if (latest && cancelMessage.test(latest.content)) return { cancelled: true, reply: '好，这次不用记。', ask: '', options: [], draft: [], lenses: [] };
   const platform = s.platform && !hasDialogModel(scope.llm);
+  if (s.scene === 'first' && !force && latest && filler(latest.content) && s.left) {
+    const ask = s.asked.includes('念头') ? '背景' : '念头';
+    return { left: s.left, ask, draft: s.draft, lenses: s.lenses, options: [],
+      reply: ask === '念头' ? '最近有什么事想省点时间？' : '那从日常聊起吧，你平时主要忙什么？' };
+  }
   let left = force || (latest && noMoreQuestions(latest.content)) ? 0 : s.left;
   let maxTokens = platform ? 900 : 2200;
   if (platform) {
@@ -191,16 +207,23 @@ async function modelTurn(scope, s, force, importText) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const req = modelRequest(scope, payload, maxTokens, validation);
-      const out = MeDialogOutputV2.parse((await llm.json(req)).data);
-      return { ...validateTurn(out, checked), left };
+      const out = parseTurn((await llm.json(req)).data);
+      const result = validateTurn(out, checked);
+      if (!result.issue) return { ...result, left };
+      if (attempt && !result.ask && !result.draft.length && !result.options.length && !/[？?]\s*$/u.test(result.reply)) {
+        return { ...result, left };
+      }
+      checked.draft = result.draft;
+      checked.lenses = result.lenses;
+      validation = result.issue + '。只返回修正后的完整 JSON。';
     } catch (err) {
       if (err.code === 'token_budget' || err.code === 'daily_token_budget' || err.status === 409) break;
       validation = err instanceof UserError && err.status === 400
         ? `上次输出未通过校验：${err.message}。只返回修正后的完整 JSON。`
-        : '上次输出未通过结构校验。只返回符合规则的完整 JSON。';
+        : '请按结构返回完整 JSON，reply 为非空短句，ask 为字段名或空字符串，options、draft、lenses 都是数组。';
     }
   }
-  return { reply: fallback, ask: '', options: [], draft: s.draft, lenses: s.lenses, left: 0, failed: true };
+  return { reply: fallback, ask: '', options: [], draft: checked.draft, lenses: checked.lenses, left: 0, failed: true };
 }
 
 function resultOf(s) {
@@ -254,8 +277,7 @@ function claimTurn(scope, row, { message, force = false, importText } = {}) {
   if (!platform && !hasDialogModel(scope.llm) && !force) throw noModel();
   if (platform && !db.kvGet('first_meet') && !cancelMessage.test(message ?? '')) {
     if (!firstMeetStatus(scope).eligible) throw noModel();
-    claimWelcomeDay(db, scope.day);
-    db.kvSet('first_meet', { sessionId: s.id, day: scope.day, tokens: 0 });
+    beginMeet(db, s.id, scope.day);
   }
   const token = (force ? 'finish:' : '') + randomUUID();
   const at = time(scope);
@@ -274,6 +296,12 @@ async function finishTurn(scope, claim, { force, importText } = {}) {
   return updateMe(db, config, () => {
     const current = rowOf(db, s.id);
     if (current.status !== 'open' || current.round !== s.round || current.turn_token !== token) throw busy();
+    settleMeet(db, s.id, epoch === forgetEpoch(db) && !out.failed && Boolean(out.ask || out.draft.length));
+    if (out.failed && !out.draft.length && db.kvGet('first_meet')?.sessionId === s.id) {
+      const meet = db.kvGet('first_meet');
+      db.kvDelete('first_meet');
+      releaseWelcome(db, meet.day, db.kvGet('first_round')?.day !== meet.day);
+    }
     if (epoch !== forgetEpoch(db)) {
       s.messages = []; s.status = 'cancelled'; s.left = 0; s.ask = null; s.options = []; s.draft = []; s.lenses = [];
       saveSession(scope, s);
@@ -288,7 +316,7 @@ async function finishTurn(scope, claim, { force, importText } = {}) {
     s.draft = out.draft.map((r, i) => ({ ...r, row: `${s.round}:${i + 1}` }));
     s.lenses = out.lenses;
     s.status = out.cancelled ? 'cancelled' : out.ask ? 'open' : s.draft.length ? 'drafted' : 'finished';
-    if (!out.ask && !out.cancelled && s.platform && (out.left === 0 || force) && !hasDialogModel(scope.llm)) s.guide = 'connect_model';
+    if (db.kvGet('first_meet')?.sessionId === s.id && !out.failed && !out.ask && !out.cancelled && s.platform && (out.left === 0 || force) && !hasDialogModel(scope.llm)) s.guide = 'connect_model';
     if (!out.failed && s.memoryVersion === memoryVersion(db) && canAutoCommit(db, s, out, day)) {
       const [r] = s.draft;
       applyDraft(db, s, s.draft, [], day);
@@ -345,6 +373,7 @@ export function cancelDialog(scope, body) {
     if (!row.scene) throw new UserError('旧对话请按原方式提交', 409);
     const s = sessionOf(row);
     if (s.status !== 'committed' && !s.autoCommitted.length) {
+      settleMeet(db, s.id, false);
       Object.assign(s, { status: 'cancelled', left: 0, ask: null, options: [], draft: [], lenses: [], guide: null });
       saveSession(scope, s);
     }
@@ -378,6 +407,11 @@ export async function commitDialog(scope, body) {
     const selected = selectedRows({ ...s, day }, accept, edits);
     const forgotten = selected.some(r => r.kind === 'forget');
     if (forgotten && selected.length !== 1) throw new UserError('请单独勾选一条要彻底忘掉的记忆', 409);
+    if (selected.length && s.platform && !db.kvGet('first_meet')) {
+      if (!firstMeetStatus(scope).eligible) throw noModel();
+      beginMeet(db, s.id, day);
+      settleMeet(db, s.id, true);
+    }
     applyDraft(db, s, selected, s.lenses, day);
     s.status = 'committed';
     s.memoryVersion = memoryVersion(db);

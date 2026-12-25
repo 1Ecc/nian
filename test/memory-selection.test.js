@@ -84,7 +84,7 @@ for (const count of [8, 9]) {
       cardDraft('S3', { intentId: watch.id, title: '高价验证', cost: '约 ¥1,200', verification: verification(1, 0) }),
       cardDraft('S4', { intentId: '', slot: 'wild', title: '超时验证', cost: '三至四小时' }),
     ]);
-    assert.deepEqual(stored(db).map(card => [card.title, card.cost]), [['做免费验证', '约 0.5 小时，¥0']]);
+    assert.deepEqual(stored(db).map(card => [card.title, card.cost]), [['做免费验证', '约 0.5 小时，¥0，每月预算 ¥0']]);
     const reason = n => db.get('SELECT fate_reason FROM user_shift_states WHERE shift_id=?', `shift-${n}`)?.fate_reason;
     assert.equal(reason(2), '还不能确认可以零费用验证');
     assert.equal(reason(3), '最小验证超过每月预算');
@@ -158,3 +158,28 @@ test('写卡回包不能把挑中的主卡改写成另一推进目标', async t 
   assert.equal((await translateDay({ ...context, llm })).cards, 0);
   assert.deepEqual(llm.calls.map(call => call.step), ['rank', 'translate']);
 });
+
+for (const count of [8, 9]) {
+  test(`${count} 条候选合并同一模型发布，保留其他产品，低价值建议不做`, async t => {
+    const context = fixture(t, count);
+    const { db } = context;
+    const intent = saveIntent(db, null, { text: '做美妆视频' });
+    saveFact(db, null, { kind: 'background', text: '没写过代码的美妆博主' });
+    for (const [i, title] of ['混元 Hy4.1 Flash 开源', '用 HY4.1-flash 做表格', '字幕工具上线'].entries()) {
+      db.run('UPDATE shifts SET title=? WHERE id=?', title, 'shift-' + (i + 1));
+    }
+    db.run("UPDATE items SET title='用 GLB 和 PBR 展示商品' WHERE id='aihot:e1'");
+    const base = { intentId: intent.id, verification: verification(1, 15), cost: '$2' };
+    await replay(context, [
+      cardDraft('S1', { ...base, title: '用 API 做商品展示' }),
+      cardDraft('S2', { ...base, title: '做表格' }),
+      cardDraft('S3', { ...base, title: '做字幕', against: ['只是复刻官方教程，价值很低'] }),
+    ]);
+    const cards = stored(db);
+    assert.deepEqual(cards.map(c => c.title), ['用 软件接口 做商品展示', '做字幕']);
+    assert.doesNotMatch(cards[0].signals[0].text, /GLB|PBR/);
+    assert.match(cards[0].cost, /¥15.*预算 ¥300/);
+    assert.equal(cards[1].suggest, 'pass');
+    assert.doesNotMatch(cards[1].cost, /\$/);
+  });
+}

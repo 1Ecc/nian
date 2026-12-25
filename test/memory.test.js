@@ -251,6 +251,10 @@ test('镜头后台生成，保留删除标记及反馈降权，同时防止忘�
   assert.equal(raw.find(l => l.text === lens).weight, 0.125);
   assert.ok(!(await get('/me')).memory.intents.find(i => i.id === id).lenses.some(l => l.text === lens));
 
+  const [learned] = (await get('/me')).learned;
+  await post('/me/revisions/' + learned.revisionId + '/undo');
+  const restored = JSON.parse(db.get("SELECT lenses_json FROM me_intents WHERE user_id=$user AND id=?", id).lenses_json);
+  assert.equal(restored.find(l => l.text === lens).weight, 0.25);
   const wait = Promise.withResolvers();
   const racing = app({ lenses: () => wait.promise });
   const added = await racing.post('/me/intents', { text: '不想留下的事' });
