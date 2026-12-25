@@ -167,14 +167,18 @@ export function verificationCost(card, { hoursPerWeek, budgetPerMonth }) {
 }
 
 export function verificationCostText(card, capNote, budget) {
-  const limit = budget == null ? '' : '，每月预算 ¥' + budget;
+  const withBudget = text => {
+    if (budget == null || (text.includes('预算') && [...text.matchAll(/(?:¥|￥)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*元/gu)]
+      .some(match => Number(match[1] ?? match[2]) === budget))) return text;
+    return [text.replace(/[\s。；，,.;]+$/u, ''), '每月预算 ¥' + budget].filter(Boolean).join('，');
+  };
   if (!card.verification || card.suggest !== 'try') {
-    if (!/\$|美元|USD/iu.test(card.cost)) return clip(card.cost, 160) + limit;
+    if (!/\$|美元|USD/iu.test(card.cost)) return withBudget(clip(card.cost, 160));
     const yuan = estimate(card.verification?.yuan);
-    return (yuan == null ? '人民币费用待核实' : '约 ¥' + yuan) + limit;
+    return withBudget(yuan == null ? '人民币费用待核实' : '约 ¥' + yuan);
   }
   const hours = estimate(card.verification.hours);
   const yuan = estimate(card.verification.yuan);
-  return [hours == null ? '时间待核实' : `约 ${hours} 小时`,
-    yuan == null ? '费用待核实' : yuan ? `约 ¥${yuan}` : '¥0', capNote].filter(Boolean).join('，') + limit;
+  return withBudget([hours == null ? '时间待核实' : `约 ${hours} 小时`,
+    yuan == null ? '费用待核实' : yuan ? `约 ¥${yuan}` : '¥0', capNote].filter(Boolean).join('，'));
 }

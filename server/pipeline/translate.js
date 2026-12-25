@@ -256,6 +256,20 @@ function failedUsage(err) {
   };
 }
 
+const lowValue = /价值很?低|(?:没有|无)(?:直接|实际|新增|额外)?价值|(?:没有|无|缺乏)(?:可|能)(?:直接|实际)?落地的?(?:动作|行动|步骤|做法)|(?:不(?:会|能)?|无法|很难)(?:直接)?(?:带来|增加|产生|提升)[^，。；！？]{0,20}(?:收入|收益|价值)|不值得(?:做|试|投入)|只是复刻|照搬官方教程|增量有限/u;
+
+// 只清理模型写的文案，保留关联键、证据链接和用户原话。
+function cleanCardCopy(card) {
+  const clean = text => text.replace(/(?<![A-Za-z0-9_])S\d+(?![A-Za-z0-9_])/gu, '这条变化');
+  for (const key of ['cheaper', 'goal', 'flag', 'title', 'hook', 'cost', 'suggestWhy', 'shift', 'yoursTitle', 'yours', 'fitTitle', 'waitFor']) {
+    card[key] = clean(card[key]);
+  }
+  for (const key of ['title', 'pass', 'stop']) card.test[key] = clean(card.test[key]);
+  card.test.steps = card.test.steps.map(clean);
+  card.against = card.against.map(clean);
+  card.fit = card.fit.map(clean);
+}
+
 export async function translateDay({ db, llm, config, day, includePublic = true, retryEmpty = false, onStage }) {
   const stats = { cards: 0, skipped: 0, invalid: 0, waitHits: 0, usage: null, ranked: false, rankUsage: null };
   const shifts = db.all(`SELECT * FROM ${signalShifts} WHERE (day = ? OR (prioritized = 1 AND day < ?))
@@ -399,9 +413,10 @@ export async function translateDay({ db, llm, config, day, includePublic = true,
       rank = row.rank;
     }
     for (const { c, s, slot, wait, refs } of prioritizeMain(vetted, current, entry => entry.refs.intentId)) {
+      cleanCardCopy(c);
       const event = eventKey(s, c);
       if (slot === 'main' && events.has(event)) continue;
-      if (c.suggest === 'try' && c.against.some(line => /(?:价值很?低|没有(?:实际|新增|额外)?价值|不值得(?:做|试|投入)|只是复刻|照搬官方教程|增量有限)/u.test(line))) {
+      if (c.suggest === 'try' && [...c.against, c.suggestWhy].some(line => lowValue.test(line))) {
         c.suggest = 'pass';
         c.suggestWhy = '能带来的新收益有限，先把时间留给更有用的事。';
       }

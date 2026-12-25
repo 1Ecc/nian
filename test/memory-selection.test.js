@@ -183,3 +183,19 @@ for (const count of [8, 9]) {
     assert.doesNotMatch(cards[1].cost, /\$/);
   });
 }
+
+test('反方否认行动或收益时不建议试，正文和验证标准不露变化编号，预算不重复', async t => {
+  const context = fixture(t, 3);
+  const intent = saveIntent(context.db, null, { text: '做记账产品' });
+  const base = { intentId: intent.id };
+  const first = cardDraft('S1', { ...base, title: '理解变化', cost: '费用待核实。',
+    against: ['对个人没有可落地的动作，主要影响的是对 S12 的解读'] });
+  first.test.pass = '说出它改变了你对S12的哪句判断';
+  await replay(context, [first,
+    cardDraft('S2', { ...base, title: '减少打扰', cost: '在每月 ¥300 预算内。', against: ['不会直接带来记账产品的收入'] }),
+    cardDraft('S3', { ...base, title: '查账', suggestWhy: '没有直接价值' })]);
+  const cards = stored(context.db);
+  assert.deepEqual(cards.map(c => c.suggest), ['pass', 'pass', 'pass']);
+  assert.doesNotMatch(JSON.stringify(cards), /S12/);
+  assert.deepEqual(cards.slice(0, 2).map(c => c.cost), ['费用待核实，每月预算 ¥300', '在每月 ¥300 预算内。']);
+});
