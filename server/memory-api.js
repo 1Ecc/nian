@@ -4,7 +4,7 @@ import { input, updateMe } from './me.js';
 import { factKinds, forgetMemory, intentStages, intentStates, recordsNoBottomLine, recordNoBottomLine, removeLens, retireMemory, saveFact, saveIntent, undoRevision } from './memory.js';
 import { directionIds } from './memory-directions.js';
 import { lensInputs, refreshChangedLenses } from './memory-lenses.js';
-import { UserError } from './follow.js';
+import { UserError, undoLearned } from './follow.js';
 
 const text = max => z.string().trim().min(1).max(max).refine(safeText);
 const nullableText = z.string().trim().max(300).refine(safeText).transform(v => v || null).nullable().optional();
@@ -58,5 +58,5 @@ export function removeMemory(ctx, type, id, operation) {
 }
 
 export function reverseMemory(ctx, id) {
-  mutateMemory(ctx, () => undoRevision(ctx.db, id), { confirm: false });
+  mutateMemory(ctx, () => id.startsWith('learn-') ? undoLearned(ctx.db, id) : undoRevision(ctx.db, id), { confirm: false });
 }

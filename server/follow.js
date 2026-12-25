@@ -1,3 +1,4 @@
+import { clearLearned, recordLearned, dismissLearned } from './me-learned.js';
 // 拍板和跟：用户的三种拍板，以及拍板之后的去向（在试、在等、对账）。
 import { randomUUID } from 'node:crypto';
 import { numberWorks } from './db.js';
@@ -75,6 +76,7 @@ export function decide(db, cardId, verdict, today) {
     const trial = db.get('SELECT result FROM trials WHERE user_id = $user AND id = ?', trialId);
     if (trial && trial.result !== null) throw new UserError('该试做已结算，不能重新打开', 409);
     const keepTrial = verdict === 'try' && Boolean(trial);
+    if (!keepTrial) clearLearned(db, cardId);
     clearOutcome(db, cardId, keepTrial);
     db.run(
       `INSERT INTO decisions (user_id, card_id, verdict, reason, decided_at) VALUES ($user,?, ?, '', ?)
@@ -104,6 +106,7 @@ export function decide(db, cardId, verdict, today) {
       if (waitId) db.run("UPDATE waits SET closed_at = ?, status = '这次不做了', status_day = ? WHERE user_id = $user AND (id = ? AND (awakened_card_id = ? OR awakened_card_id IS NULL))", nowIso(), today, waitId, cardId);
     }
     if (memoryWait) decideMemoryWait(db, memoryWait, cardId, verdict, today);
+    if (!keepTrial) recordLearned(db, cardId, verdict);
     feedback(db, 'decide', 'card', cardId, { verdict });
   });
 }
@@ -114,6 +117,7 @@ export function undo(db, cardId, today) {
     if (db.get('SELECT 1 FROM trials WHERE user_id=$user AND card_id=? AND result IS NOT NULL', cardId)) {
       throw new UserError('这次试做已经结算，不能撤销拍板。可以在战绩里查看结果。', 409);
     }
+    clearLearned(db, cardId);
     clearOutcome(db, cardId);
     const removed = db.run('DELETE FROM decisions WHERE user_id = $user AND card_id = ?', cardId);
     if (removed.changes && card.body.slot === 'awaken' && card.body.waitId) {
@@ -157,12 +161,20 @@ function restoreLensFeedback(db, cardId) {
   invalidateMemory(db);
 }
 
+export function undoLearned(db, id) {
+  const row = dismissLearned(db, id);
+  if (!row) throw new UserError('这条回写已更新，请刷新后再试', 409);
+  if (row.action === 'reason') restoreLensFeedback(db, row.cardId);
+  invalidateMemory(db);
+}
+
 export function setReason(db, cardId, reason, day = nowIso().slice(0, 10)) {
   db.tx(() => {
     const text = clip(reason, 120);
     if (!wrongDirection(text)) restoreLensFeedback(db, cardId);
     const changed = db.run('UPDATE decisions SET reason = ? WHERE user_id = $user AND card_id = ?', text, cardId);
     if (!changed.changes) throw new UserError('这张卡还没拍板', 409);
+    recordLearned(db, cardId, 'reason');
     feedback(db, 'reason', 'card', cardId, { reason: text });
     if (wrongDirection(text) && db.get('SELECT verdict FROM decisions WHERE user_id=$user AND card_id=?', cardId)?.verdict === 'pass') {
       const { refs_json } = cardOf(db, cardId);
@@ -211,6 +223,7 @@ export function setTrialResult(db, trialId, result, today, submittedImpact) {
       entry?.svg_icon || '', win ? 0 : Math.max(1, Number(trial.weekly_hours) || 3), entry?.evidence_url || '',
     );
     if (win) numberWorks(db, true);
+    recordLearned(db, trial.card_id, result, trialId);
     feedback(db, win ? 'ledger_win' : 'ledger_stop', 'trial', trialId, { title: trial.title });
   });
 }
@@ -304,6 +317,7 @@ export function addTrialNote(db, trialId, { text, kind = 'progress' }, today) {
     const notes = [{ id: randomUUID().slice(0, 8), at: today, kind, text }, ...JSON.parse(trial.notes_json)];
     trial.notes_json = JSON.stringify(notes);
     db.run('UPDATE trials SET notes_json = ? WHERE user_id = $user AND id = ?', trial.notes_json, trialId);
+    if (kind === 'blocker') recordLearned(db, trial.card_id, kind, trialId);
     return { ...trialView(trial, today), result: trial.result };
   });
 }

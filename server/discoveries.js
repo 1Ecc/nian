@@ -1,3 +1,4 @@
+import { ignoredActions } from './me-learned.js';
 import { visibleItems } from './visibility.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -49,17 +50,26 @@ export async function learnAfterWriting(scope) {
 function learningEvidence(db) {
   const rows = [
     ...db.all("SELECT * FROM feedback_events WHERE user_id = $user AND entity_type NOT IN ('discovery','memory') ORDER BY created_at DESC LIMIT 30")
+      .filter(e => {
+        const card = e.entity_type === 'trial' ? db.get('SELECT card_id FROM trials WHERE user_id=$user AND id=?', e.entity_id)?.card_id : e.entity_id;
+        const action = e.event_type === 'decide' ? JSON.parse(e.payload_json).verdict
+          : ({ ledger_win: 'go', ledger_stop: 'stop' })[e.event_type] ?? e.event_type;
+        return !ignoredActions(db, card).includes(action);
+      })
       .map(e => [`event:${e.id}`, `${e.event_type} · ${e.entity_id} · ${e.payload_json}`]),
     ...db.all('SELECT d.*,c.body FROM decisions d LEFT JOIN cards c ON c.id=d.card_id AND c.user_id=d.user_id WHERE d.user_id = $user ORDER BY decided_at DESC LIMIT 30')
-      .map(d => [`decision:${d.card_id}`, `${d.verdict}《${JSON.parse(d.body)?.title || d.card_id}》${d.reason}`]),
+      .filter(d => !ignoredActions(db, d.card_id).includes(d.verdict))
+      .map(d => [`decision:${d.card_id}`, `${d.verdict}《${JSON.parse(d.body)?.title || d.card_id}》${ignoredActions(db, d.card_id).includes('reason') ? '' : d.reason}`]),
     ...db.all(`SELECT l.*,json_extract(c.refs_json,'$.intentId') AS intent FROM ledger l
       LEFT JOIN cards c ON c.id=l.card_id AND c.user_id=l.user_id
       WHERE l.user_id=$user ORDER BY l.day DESC,l.rowid DESC LIMIT 30`)
+      .filter(e => !ignoredActions(db, e.card_id).includes(e.verdict === 'try' ? (e.tag === '试过，成了' ? 'go' : 'stop') : e.verdict))
       .map(e => [`ledger:${e.id}`, `${e.intent ? '[' + e.intent + '] ' : ''}《${e.title}》${e.tag} · ${e.impact || e.outcome}`]),
-    ...db.all(`SELECT t.id,json_extract(t.notes_json,'$[0].text') AS note,json_extract(c.refs_json,'$.intentId') AS intent
+    ...db.all(`SELECT t.id,t.card_id,json_extract(t.notes_json,'$[0].text') AS note,json_extract(c.refs_json,'$.intentId') AS intent
       FROM trials t JOIN cards c ON c.user_id=t.user_id AND c.id=t.card_id
       WHERE t.user_id=$user AND json_extract(t.notes_json,'$[0].kind')='blocker'
       AND json_extract(c.refs_json,'$.intentId')<>'' ORDER BY json_extract(t.notes_json,'$[0].at') DESC LIMIT 5`)
+      .filter(t => !ignoredActions(db, t.card_id).includes('blocker'))
       .map(t => [`blocker:${t.id}`, `[${t.intent}] 用户记录的卡点：${t.note}`]),
     ...db.all(`SELECT id,title FROM ${visibleItems} WHERE rescued=1 ORDER BY day DESC,rowid DESC LIMIT 30`)
       .map(it => [`item:${it.id}`, `捞回《${it.title}》`]),

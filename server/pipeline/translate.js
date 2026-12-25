@@ -1,3 +1,4 @@
+import { ignoredActions } from '../me-learned.js';
 import { DailyTokenLimit } from '../llm/budget.js';
 import { visibleItems, visibleShifts, signalShifts, shiftEvidence, saveShiftState } from '../visibility.js';
 // 译：对照用户档案，把当天的变化写成主卡、叫醒卡和野卡。
@@ -83,7 +84,7 @@ function userBlock(db, day, profile, context, invest, waiting, summary = false) 
   }) : ['（没有）']));
 
   const recent = db.all(
-    `SELECT COALESCE(l.day,c.day) AS day, c.shift_id, json_extract(c.body,'$.title') AS title, d.verdict, d.reason
+    `SELECT COALESCE(l.day,c.day) AS day, c.id, c.shift_id, json_extract(c.body,'$.title') AS title, d.verdict, d.reason
      FROM cards c LEFT JOIN decisions d ON d.card_id = c.id AND d.user_id=c.user_id
      LEFT JOIN ledger l ON l.id='l-'||c.id AND l.user_id=c.user_id
      WHERE c.user_id = $user AND c.day >= ? AND c.day < ? ORDER BY c.day DESC, c.rank LIMIT 84`,
@@ -92,6 +93,9 @@ function userBlock(db, day, profile, context, invest, waiting, summary = false) 
   const seen = new Set();
   const lines = [];
   for (const row of recent) {
+    const ignored = ignoredActions(db, row.id);
+    if (ignored.includes(row.verdict)) continue;
+    if (ignored.includes('reason')) row.reason = '';
     if (summary && !row.verdict) continue;
     const key = memoryKey(row.title);
     if (seen.has(key) || (row.shift_id && seen.has(row.shift_id))) continue;

@@ -1,3 +1,4 @@
+import { recentLearned } from './me-learned.js';
 import { safeText } from './memory-text.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -74,7 +75,7 @@ export function getMe(db, config, day = dayOf(new Date(), config.tz)) {
   return {
     dimensions,
     conditions: { ...conditions, wont: conditions.wont.map(row => ({ ...row, blocked: byText.get(row.text.trim()) ?? 0 })) },
-    pendingDiscoveries,
+    pendingDiscoveries, learned: recentLearned(db),
     portrait: portraitView(db.kvGet('me_portrait'), portraitFingerprint(effective)),
     stats: { ...meStats(db), blockedWeek },
     memory: memoryView(db, day),
