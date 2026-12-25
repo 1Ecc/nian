@@ -4,3 +4,5 @@ export const sensitive = /(?:身份证|社保号|银行卡号|病历(?:号|编�
 export const filler = value => /^(?:嗯+|哦+|啊+|随便|都行|不知道|没想好|随意|无所谓|都可以|不知道啊|还不知道)$/u.test(value.trim().replace(/[\s\p{P}]/gu, ''));
 export const safeText = value => !filler(value) && !injection.test(value) && !sensitive.test(value) &&
   !/(?:�|锟斤拷|烫烫烫|屯屯屯|Ã.|â€|ðŸ|[?？]{3,})/u.test(value);
+
+export const negativePreference = /不(?:太|大|怎么)?(?:想|愿|爱|喜欢|做|碰|搞|要|接受|考虑|用|看|选|露脸|出镜)|尽量不|最好不|避免|避开|排斥|拒绝|少做|少看|别推荐/u;

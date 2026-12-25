@@ -70,7 +70,7 @@ export function reportedRuleHits(hits, memory, keys, pickedIntents) {
   return blocked;
 }
 
-const protectedAction = /^(?:(?:本周|最近|暂时|这次|这件事|我|请|以后|任何情况都)\s*)*(?:绝对?不|一律不|不能|不得|别|不准|不碰|不接受|不考虑|禁止|不)\s*/u;
+const protectedAction = /^(?:(?:本周|最近|暂时|这次|这件事|我|请|以后|任何情况都)\s*)*(?:绝对?不|一律不|不能|不得|别|不准|不想?(?:碰|做|搞)|不接受|不考虑|禁止|不)\s*/u;
 const activity = /^(?:做|搞|进行|开展|尝试|从事)\s*/u;
 const deniedUse = /^(?:使用|采用|依赖|用)\s*/u;
 
