@@ -38,7 +38,7 @@ function app(t, handlers = {}, options = {}) {
 const failures = [
   ['想做医疗产品不等于医生', '我想做医疗产品', output([row('背景', '医生', '想做医疗产品')]),
     output([row('念头', '想做医疗产品', '想做医疗产品')]), 'intent'],
-  ['能问到的护士是资源，不是目标用户', '我认识两个护士', output([row('念头', '做医疗产品', '认识两个护士'), row('给谁', '护士', '我认识两个护士')]),
+  ['能问到的护士是资源，不是目标用户', '我认识两个护士', output([row('给谁', '护士', '我认识两个护士', 'i1')]),
     output([row('资源', '认识两个护士', '我认识两个护士')]), 'resource'],
   ['金融兴趣不写成金融从业', '我对金融感兴趣', output([row('背景', '金融从业者', '对金融感兴趣')]), output()],
   ['不太想露脸是软偏好', '我不太想露脸', output([row('底线', '不露脸', '不太想露脸')]),
@@ -122,13 +122,12 @@ test('不用记这次说的只取消本段；取消接口幂等', async t => {
   assert.equal(cancelled.me.openDialog, null);
 });
 
-test('校验证据归属、连续原话、字段、轮数和草稿互斥并同轮重试', async t => {
+test('校验证据归属、连续原话、字段、轮数和收尾选项并同轮重试', async t => {
   for (const wrong of [
     output([row('念头', '安排产品', '最近有什么新念头', '+1', 'a1')]),
     output([row('念头', '做产品', '想做一个产品')]),
     output([row('目标用户', '护士', '做产品')]),
     output([row('给谁', '前台', '做产品')]),
-    { ...question('给谁'), draft: [row('念头', '做产品', '做产品')] },
     { ...output(), options: ['继续'] },
   ]) {
     let count = 0;
@@ -205,7 +204,8 @@ test('镜头过滤底线和删掉的条目，不能挂到普通事实', async t 
   await a.post('/api/me/facts', { kind: 'bottom_line', text: '绝不露脸' });
   a.db.run('UPDATE me_intents SET lenses_json=? WHERE id=?', JSON.stringify([{ text: items[1], weight: 1, removed: true }]), 'i1');
   const invalid = await a.run('偏好文本');
-  assert.deepEqual(invalid.session.draft, []);
+  assert.equal(invalid.session.draft.length, 1);
+  assert.deepEqual(invalid.session.lenses, []);
   target = true;
   const valid = await a.run('资料太乱');
   assert.deepEqual(valid.session.lenses[0].items, items.slice(2));
@@ -520,4 +520,46 @@ test('首次认识的人设卡模型失败时，已确认的记忆仍可用且�
   assert.equal(a.db.kvGet('me_portrait'), null);
   await a.commit(session);
   assert.deepEqual(publicLlm.calls.map(call => call.step), ['me-dialog', 'portrait']);
+});
+
+test('首次认识边问边记，坏行与重复 ID 不影响恢复、收尾和确认', async t => {
+  const goal = '想用 AI 帮我剪视频';
+  const a = app(t, { 'me-dialog': req => {
+    if (JSON.parse(req.user).messages.length > 2) throw new Error('timeout');
+    return { ...question('卡点'), draft: [
+      row('念头', goal, goal), row('意愿', '想推进', goal), row('背景', '美妆博主', '我是美妆博主'),
+      row('底线', '不想做直播', '不想做直播'), row('每月元', '50', '一个月几十块以内'),
+      row('阶段性限制', '只有碎片时间', '只有碎片时间'), { field: '无效' },
+    ], lenses: [{ id: '+1', items: ['字幕批量校对', '自动剪辑素材', '视频配色工具'] }] };
+  } });
+  const { session } = await a.run('我是美妆博主，' + goal + '，不想做直播，一个月几十块以内，只有碎片时间', { scene: 'first' });
+  assert.equal(session.status, 'open');
+  assert.equal(session.draft.length, 5);
+  assert.equal(session.lenses.length, 1);
+  const sessionId = session.id;
+  assert.deepEqual((await a.post(route, { sessionId })).session, session);
+  const end = (await a.post(route, { sessionId, message: '字幕很慢' })).session;
+  assert.equal(end.status, 'drafted');
+  assert.equal(end.draft.length, 5);
+  assert.deepEqual((await a.post(route, { sessionId })).session, end);
+  const { me } = await a.commit(end);
+  assert.equal(me.conditions.wont[0].text, '不想做直播');
+  assert.deepEqual(me.memory.intents[0].tags, ['tools']);
+  assert.equal(me.memory.intents[0].lenses.length, 3);
+});
+
+test('首次认识失败释放额度，短答继续追问且不存成目标', async t => {
+  const a = app(t, {}, { config: { firstRoundDaily: 1 }, ctx: { publicLlm: { async json() { throw new Error('timeout'); } } } });
+  const failed = await a.post(route, { scene: 'first', message: '我想做字幕工具' });
+  assert.equal(failed.state.firstMeet.used, false);
+  assert.equal(failed.state.firstMeet.eligible, true);
+  assert.equal(a.db.systemDb().kvGet('first_round:attempts:' + day), 0);
+  assert.equal(welcomeRemaining(a.db, a.config), a.config.firstRoundTokens);
+  for (const message of ['嗯', '随便', '都行', '不知道']) {
+    const b = app(t, { 'me-dialog': output([row('念头', message, message)]) });
+    const { session } = await b.post(route, { scene: 'first', message });
+    assert.equal(session.status, 'open');
+    assert.equal(session.left, 1);
+    assert.deepEqual((await b.finish(session)).session.draft, []);
+  }
 });

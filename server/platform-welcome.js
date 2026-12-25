@@ -46,6 +46,34 @@ export function claimWelcomeDay(db, day) {
   } else save(db, entry);
 }
 
+// Reserve the shared daily slot while the model runs. Only a useful result owns it.
+export function beginMeet(db, sessionId, day) {
+  if (db.kvGet('pending_meet')) return;
+  const claimed = !welcome(db).days.includes(day);
+  claimWelcomeDay(db, day);
+  db.kvSet('pending_meet', { sessionId, day, tokens: 0, claimed });
+}
+
+export function releaseWelcome(db, day, tokens, claimed) {
+  const entry = welcome(db);
+  entry.spent = Math.max(0, entry.spent - tokens);
+  if (claimed && entry.days.includes(day)) {
+    entry.days = entry.days.filter(d => d !== day);
+    const system = db.systemDb();
+    system.kvSet(dailyKey(day), Math.max(0, system.kvGet(dailyKey(day), 0) - 1));
+  }
+  save(db, entry);
+}
+
+export function settleMeet(db, id, success) {
+  const pending = db.kvGet('pending_meet');
+  if (pending?.sessionId !== id) return;
+  const { claimed, ...entry } = pending;
+  db.kvDelete('pending_meet');
+  if (success) db.kvSet('first_meet', entry);
+  else releaseWelcome(db, entry.day, entry.tokens, claimed && db.kvGet('first_round')?.day !== entry.day);
+}
+
 export function reserveWelcomeCall(db, config, req, reserve = () => 0) {
   const key = randomUUID();
   const limit = db.tx(() => {
@@ -114,7 +142,8 @@ export function meetModel(scope, sessionId) {
   const { adapter, model } = welcomeAdapter(scope);
   const logged = withCallLog(adapter, db);
   return { async json(req) {
-    if (db.kvGet('first_meet')?.sessionId !== sessionId) throw new UserError('首次认识的模型额度不足', 409);
+    const key = db.kvGet('first_meet') ? 'first_meet' : 'pending_meet';
+    if (db.kvGet(key)?.sessionId !== sessionId) throw new UserError('首次认识的模型额度不足', 409);
     const { limit, settle } = reserveWelcomeCall(db, config, req);
     if (!limit) throw new UserError('首次认识的模型额度不足', 409);
     let charged = limit;
@@ -127,8 +156,8 @@ export function meetModel(scope, sessionId) {
       throw err;
     } finally {
       settle(charged, () => {
-        const meet = db.kvGet('first_meet');
-        db.kvSet('first_meet', { ...meet, tokens: meet.tokens + charged });
+        const meet = db.kvGet(key);
+        if (meet?.sessionId === sessionId) db.kvSet(key, { ...meet, tokens: meet.tokens + charged });
       });
     }
   } };
