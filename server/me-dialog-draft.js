@@ -81,6 +81,7 @@ export function numericValue(field, value, quote) {
     const range = /(?:\d|[零一二两三四五六七八九十百千])\s*(?:到|至|~|～|—|－|–|-)\s*(?:\d|[零一二两三四五六七八九十百千])/u.test(quote);
     const periodic = quote.replace(/(?<=\d),(?=\d{3}(?!\d))/gu, '').split(/[，,；;、]/u)
       .filter(clause => recurring.test(clause) && !/这次|一次性|单次/u.test(clause));
+    if (/几十|几百|几千|碎片时间/u.test(quote)) fail('投入只有大致描述，请保留文字限制，不要猜数字');
     const stated = numbersIn(periodic.join('，'));
     if (/(?:负|[-−])\s*\d/u.test(quote) && expected.length === 1 && !range) fail('投入不能是负数');
     if ((expected.length === 2) !== range || (!expected.every(n => stated.includes(n)) &&
@@ -143,7 +144,6 @@ function checkLenses(groups, rows, intents, facts) {
     const old = intents.get(group.id);
     const hard = hardFor(group.id);
     if (seen.has(group.id) || !rows.some(r => r.id === group.id && r.kind === 'intent' && r.field !== '标签')) continue;
-    seen.add(group.id);
     if (group.items.length < 3 || group.items.length > 6) continue;
     const removed = new Set(JSON.parse(old?.lenses_json ?? '[]').filter(l => l.removed).map(l => normalize(l.text)));
     const distinct = new Map();
@@ -154,7 +154,10 @@ function checkLenses(groups, rows, intents, facts) {
           !key.includes('不' + term) && !key.includes('免' + term) && !key.includes('无需' + term))) continue;
       distinct.set(key, text);
     }
-    if (distinct.size >= 3) lenses.push({ id: group.id, items: [...distinct.values()] });
+    if (distinct.size >= 3) {
+      seen.add(group.id);
+      lenses.push({ id: group.id, items: [...distinct.values()] });
+    }
   }
   return lenses;
 }
@@ -162,9 +165,9 @@ function checkLenses(groups, rows, intents, facts) {
 export function validateTurn(out, { db, day, scene, direction, focus, messages, left, asked, rejected, importText, draft: previous = [], lenses: oldLenses = [] }) {
   const reply = out.reply.trim();
   const ask = out.ask.trim();
-  const options = out.options.map(s => s.trim());
-  if (!reply || reply.length > 1000 || options.length > 3 || options.some(s => !s || s.length > 80) ||
-      out.draft.length > 30 || out.lenses.length > 10) fail('回复或草稿超出长度');
+  const options = out.options.map(s => s.trim()).filter(s => s && s.length <= 80).slice(0, 3);
+  if (!reply || reply.length > 1000) fail('reply 需要 1 至 1000 字，请压缩成一句话');
+  out = { ...out, draft: out.draft.slice(0, 30), lenses: out.lenses.slice(0, 10) };
   const users = new Map(messages.filter(m => m.role === 'user').map(m => [m.id, m.content]));
   const latest = [...users.values()].at(-1) ?? '';
   if (cancelMessage.test(latest) && scene !== 'import') return { reply: '好，这次不用记。', cancelled: true, ask: '', options: [], draft: [], lenses: [] };
@@ -190,9 +193,18 @@ export function validateTurn(out, { db, day, scene, direction, focus, messages, 
     used.add(id);
     return id;
   };
+  // 首次认识中明确且独立的底线，即使模型漏提也交给用户确认，仍经过下方证据校验。
+  if (scene === 'first' && !injection.test(latest) && !thirdParty.test(latest) && !hypothetical.test(latest)) {
+    for (const quote of latest.split(/[，,。；;！!？?\n]/u).map(s => s.trim())) {
+      if (!/^(?:我)?(?:不想做|绝不碰|绝对不做|坚决不碰).{1,60}$/u.test(quote) || /但是|如果|除非|比如|可能|暂时|不代表/u.test(quote)) continue;
+      if ([...previous, ...out.draft].some(r => r.field === '底线' && (r.quote.includes(quote) || quote.includes(r.quote)))) continue;
+      out.draft.push({ id: allocate(), source: [...users.keys()].at(-1), field: '底线', value: quote, quote });
+    }
+  }
   const intentIds = new Set([...previous, ...out.draft].filter(r => typeOf(r.field) === 'intent').map(r => r.id));
   const intentKey = value => normalize(value).replace(/^(?:最近|我|想|做|个|一)+/u, '');
   const existing = new Map(effective.intents.map(r => [intentKey(r.text), r.id]));
+  for (const r of previous) if (r.field === '念头') existing.set(intentKey(r.value), r.id);
   for (const row of out.draft.filter(r => r.field === '念头' && temp.test(r.id) && concrete(r.value))) {
     const key = intentKey(row.value);
     const duplicate = existing.get(key);
@@ -264,7 +276,7 @@ export function validateTurn(out, { db, day, scene, direction, focus, messages, 
     }
   }
   for (const old of previous) {
-    if (draft.some(r => r.field === old.field && (r.id === old.id || r.kind === 'invest' ||
+    if (draft.some(r => r.field === old.field && ((r.id === old.id && (r.kind !== 'fact' || r.target || r.source === old.source)) || r.kind === 'invest' ||
         (r.kind === 'fact' && r.value === old.value && r.scope === old.scope)))) continue;
     draft.push(old.kind !== 'intent' && temp.test(old.id) && draft.some(r => r.id === old.id) ? { ...old, id: allocate() } : old);
   }

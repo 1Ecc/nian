@@ -11,7 +11,7 @@ import { input, ensureMe, updateMe } from './me.js';
 import { acknowledgeCapabilityReview, effectiveMemory, forgetEpoch, intentView, memoryRow, memoryVersion, memoryView, rejectedInferences } from './memory.js';
 import { goalProgress } from './goal-progress.js';
 import { directions, directionIds } from './memory-directions.js';
-import { FIRST_MEET_RESERVE, beginMeet, settleMeet, firstMeetStatus, hasDialogModel, meetModel, welcomeRemaining } from './platform-welcome.js';
+import { FIRST_MEET_RESERVE, beginMeet, settleMeet, releaseWelcome, firstMeetStatus, hasDialogModel, meetModel, welcomeRemaining } from './platform-welcome.js';
 import { MeDialogOutputV2 } from './pipeline/schemas.js';
 import { notePortraitCorrection, writePortrait } from './me-portrait.js';
 
@@ -210,6 +210,9 @@ async function modelTurn(scope, s, force, importText) {
       const out = parseTurn((await llm.json(req)).data);
       const result = validateTurn(out, checked);
       if (!result.issue) return { ...result, left };
+      if (attempt && !result.ask && !result.draft.length && !result.options.length && !/[？?]\s*$/u.test(result.reply)) {
+        return { ...result, left };
+      }
       checked.draft = result.draft;
       checked.lenses = result.lenses;
       validation = result.issue + '。只返回修正后的完整 JSON。';
@@ -294,6 +297,11 @@ async function finishTurn(scope, claim, { force, importText } = {}) {
     const current = rowOf(db, s.id);
     if (current.status !== 'open' || current.round !== s.round || current.turn_token !== token) throw busy();
     settleMeet(db, s.id, epoch === forgetEpoch(db) && !out.failed && Boolean(out.ask || out.draft.length));
+    if (out.failed && !out.draft.length && db.kvGet('first_meet')?.sessionId === s.id) {
+      const meet = db.kvGet('first_meet');
+      db.kvDelete('first_meet');
+      releaseWelcome(db, meet.day, db.kvGet('first_round')?.day !== meet.day);
+    }
     if (epoch !== forgetEpoch(db)) {
       s.messages = []; s.status = 'cancelled'; s.left = 0; s.ask = null; s.options = []; s.draft = []; s.lenses = [];
       saveSession(scope, s);
@@ -308,7 +316,7 @@ async function finishTurn(scope, claim, { force, importText } = {}) {
     s.draft = out.draft.map((r, i) => ({ ...r, row: `${s.round}:${i + 1}` }));
     s.lenses = out.lenses;
     s.status = out.cancelled ? 'cancelled' : out.ask ? 'open' : s.draft.length ? 'drafted' : 'finished';
-    if (!out.failed && !out.ask && !out.cancelled && s.platform && (out.left === 0 || force) && !hasDialogModel(scope.llm)) s.guide = 'connect_model';
+    if (db.kvGet('first_meet')?.sessionId === s.id && !out.failed && !out.ask && !out.cancelled && s.platform && (out.left === 0 || force) && !hasDialogModel(scope.llm)) s.guide = 'connect_model';
     if (!out.failed && s.memoryVersion === memoryVersion(db) && canAutoCommit(db, s, out, day)) {
       const [r] = s.draft;
       applyDraft(db, s, s.draft, [], day);

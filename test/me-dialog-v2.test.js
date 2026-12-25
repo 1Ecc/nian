@@ -563,3 +563,17 @@ test('首次认识失败释放额度，短答继续追问且不存成目标', as
     assert.deepEqual((await b.finish(session)).session.draft, []);
   }
 });
+
+test('模型漏掉明确底线时仍交用户确认，后续同名字段可新增且坏镜头不覆盖旧组', async t => {
+  const first = '想做访谈工具，我不想做直播，绝不碰赌博。我是记者';
+  const items = ['开源语音评分', '小班发音反馈', '语言伙伴匹配'];
+  const a = app(t, { 'me-dialog': req => JSON.parse(req.user).messages.length === 2 ? {
+    ...question('背景'), draft: [row('念头', '访谈工具', '访谈工具'), row('背景', '我是记者', '我是记者', '+2')],
+    lenses: [{ id: '+1', items }],
+  } : output([row('背景', '也做视频', '也做视频', '+2', 'u2')], [{ id: '+1', items: ['坏'] }]) });
+  const { session } = await a.run(first, { scene: 'first' });
+  const end = (await a.post(route, { sessionId: session.id, message: '也做视频' })).session;
+  assert.deepEqual(end.lenses[0].items, items);
+  assert.equal(end.draft.filter(r => r.field === '背景').length, 2);
+  assert.equal(end.draft.filter(r => r.field === '底线').length, 2);
+});

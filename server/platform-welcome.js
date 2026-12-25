@@ -52,8 +52,7 @@ export function claimWelcomeDay(db, day) {
 // Reserve the shared daily slot while the model runs. Only a useful result owns it.
 export function beginMeet(db, sessionId, day) {
   if (db.kvGet('pending_meet')) return;
-  const claimed = !welcome(db).days.includes(day);
-  claimWelcomeDay(db, day);
+  const claimed = claimWelcomeDay(db, day);
   db.kvSet('pending_meet', { sessionId, day, tokens: 0, claimed });
 }
 
