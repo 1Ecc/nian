@@ -1184,3 +1184,16 @@ test('网关错误页不把 HTML 原文给用户看；成功状态拿到 HTML �
     globalThis.fetch = realFetch;
   }
 });
+
+test('我·最近从你的决定里学到：一句人话、来自哪张卡、可撤销', () => {
+  seed();
+  const me = { ...(server().me || {}), learned: [
+    { id: 'l1', at: '2026-12-25T03:00:00.000Z', text: '你更想先做不用写代码的事', source: { cardId: 'c1', cardTitle: '用 AI 批量写口播稿', action: 'pass' }, revisionId: 'r1', undoable: true },
+    { id: 'l2', at: '2026-12-24T03:00:00.000Z', text: '每周 6 小时够做一个小试验', source: { cardId: 'c2', cardTitle: '做个简历小项目', action: 'try' }, revisionId: 'r2', undoable: false },
+  ] };
+  store.setServerState({ ...server(), me });
+  const out = renderToString(html`<${MePage} />`);
+  assert.ok(out.includes('最近从你的决定里学到') && out.includes('你更想先做不用写代码的事') && out.includes('来自「用 AI 批量写口播稿」 · 不做'));
+  assert.equal((out.match(/学错了，撤销/g) || []).length, 1, '只有可撤销的那条给撤销');
+  assert.ok(!/ style=/.test(out), '「我」页不带内联样式');
+});

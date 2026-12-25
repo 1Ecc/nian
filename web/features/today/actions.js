@@ -20,11 +20,14 @@ export async function startFirstRound() {
     const out = await client.startFirstRound();
     applyServerState(out?.today || out?.run ? out : await client.getState());
     const n = Number(out?.cards ?? out?.firstRound?.cards ?? slices.server.peek().today?.cards?.length ?? 0);
+    // 零卡时照抄后端的原因（emptyNote）：哪些情况不扣这次机会，由后端说了算，前端不自己许诺。
     toast(n > 0
       ? `小念请客写了 ${n} 张卡。之后每天的卡，接上你自己的模型就行`
-      : '今天没挑到跟你直接有关的事，这次不算用掉，换个时间或补一句「我」再试');
+      : [out?.emptyNote || '今天没挑到跟你直接有关的事。', out?.retryable ? '可以稍后再试一次。' : ''].filter(Boolean).join(''));
   } catch (err) {
-    report(err);
+    // 写卡要一两分钟，中途断网或网关超时时任务还在后台跑：别报失败，接着轮询看结果。
+    const stillRunning = err?.name === 'NetworkError' || [502, 504].includes(err?.status);
+    toast(stillRunning ? '连接断了一下，写卡还在后台进行，写好会自动出现在这里' : err.message);
     try { applyServerState(await client.getState()); } catch { /* 下次刷新再说 */ }
   } finally {
     patch('shell', { runningNow: false });

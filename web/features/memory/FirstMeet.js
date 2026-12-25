@@ -130,6 +130,7 @@ function StepChat({ server }) {
       ${fm.platform && !hasModel ? html`<p class="fm-pay">这次认识由小念付费，约 3 分钟。别发密码、病历等私密资料。</p>` : null}
       <${ChatLog} chat=${chat} busy=${busy && !st.hasDraft} />
       ${st.hasDraft ? html`<${DraftReview} chat=${chat} busy=${busy} onCommit=${onCommit} commitLabel="就这样，下一步" />` : null}
+      ${st.collected ? html`<p class="fm-note" role="status">已经整理了 ${st.collected} 条，聊完一起给你确认。</p>` : null}
       ${chat?.guide === 'connect_model' ? html`<${ConnectGuide} />` : null}
       ${chat?.status === 'committed' ? html`<div class="ob-foot"><span></span><${Button} variant="primary" onClick=${() => setFirst({ step: 'calib' })}>下一步</${Button}></div>` : null}
       ${st.open && !st.hasDraft ? html`

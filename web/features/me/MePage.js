@@ -5,7 +5,7 @@ import { useEffect } from 'preact/hooks';
 import { html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { GuestPreviewGuard } from '../auth/index.js';
-import { clearReturn, resumeOpenDialog } from '../memory/actions.js';
+import { clearReturn, resumeOpenDialog, undoRevision } from '../memory/actions.js';
 import { MemoryChat } from '../memory/MemoryChat.js';
 import { memoryOf } from '../memory/model.js';
 import { askGap } from './actions.js';
@@ -34,6 +34,35 @@ function KnowBox({ memory, canChat, authenticated }) {
         </p>`
         : html`<p class="is-quiet">最近挺清楚的。有新念头随时说。</p>`}
     </div>
+  `;
+}
+
+const LEARNED_ACTION = { try: '试一下', wait: '再等等', pass: '不做', reason: '拍板理由', blocker: '卡点', go: '试成了', stop: '停掉' };
+const dayText = (at) => {
+  const d = new Date(at);
+  return Number.isFinite(+d) ? `${d.getMonth() + 1}月${d.getDate()}日` : '';
+};
+
+/** 小念最近从你的决定里学到的（me.learned，最多 5 条）：每条一句人话 + 来自哪张卡，学错了能撤销。 */
+function LearnedList({ learned, authenticated }) {
+  if (!learned?.length) return null;
+  return html`
+    <section class="me-learned" aria-label="小念最近从你的决定里学到">
+      <h2 class="me-learned-h">最近从你的决定里学到</h2>
+      <ul>
+        ${learned.map((l) => html`
+          <li key=${l.id}>
+            <p class="me-learned-text">${l.text}</p>
+            <p class="me-learned-src">
+              <span>${dayText(l.at)}</span>
+              ${l.source?.cardTitle ? html`<span>来自「${l.source.cardTitle}」${LEARNED_ACTION[l.source.action] ? ` · ${LEARNED_ACTION[l.source.action]}` : ''}</span>` : null}
+              ${authenticated && l.undoable && l.revisionId ? html`
+                <button type="button" class="me-link" onClick=${() => undoRevision(l.revisionId)}>学错了，撤销</button>` : null}
+            </p>
+          </li>
+        `)}
+      </ul>
+    </section>
   `;
 }
 
@@ -79,6 +108,7 @@ export function MePage() {
       </header>
 
       <${PersonaCard} me=${me} memory=${memory} pending=${pending} authenticated=${authenticated} canChat=${canChat} deckMode=${deckMode} />
+      <${LearnedList} learned=${me.learned} authenticated=${authenticated} />
       ${cards.length || deckHandled.length ? html`<${DiscoveryDeck} cards=${cards} mode=${deckMode} onboarding=${onboarding} />` : null}
       <${GoalGrid} memory=${memory} authenticated=${authenticated} canChat=${canChat} />
       <${HandSection} me=${me} memory=${memory} authenticated=${authenticated} canChat=${canChat} />

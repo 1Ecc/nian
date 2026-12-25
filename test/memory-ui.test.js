@@ -114,11 +114,18 @@ test('首次认识的投入不预选 8 小时和 300 元；填过才带上原值
   assert.equal(investDefaults({ hours: 3, budget: null }, { hoursPerWeek: 5 }).budget, null);
 });
 
-test('对话：开场选项没有追问字段也能点；出了草稿或收尾后不再显示', () => {
+test('对话：开场选项没有追问字段也能点；追问中带草稿照常可答，聊完出草稿或收尾后不再显示', () => {
   const open = { id: 's1', status: 'open', ask: '', options: ['做个小工具', '先看看别人怎么做'], messages: [{ id: 'm1', role: 'assistant', content: '最近在忙什么？' }] };
   assert.deepEqual(model.chatState(open).options, ['做个小工具', '先看看别人怎么做']);
   assert.deepEqual(model.chatState({ ...open, status: 'finished' }).options, []);
-  assert.deepEqual(model.chatState({ ...open, draft: [{ field: '念头', value: 'x' }] }).options, []);
+  // 边问边记：追问中带着草稿时照常能回答追问，草稿攒着等聊完一起确认。
+  const asking = model.chatState({ ...open, ask: '卡点', draft: [{ field: '念头', value: 'x' }] });
+  assert.deepEqual(asking.options, ['做个小工具', '先看看别人怎么做']);
+  assert.equal(asking.hasDraft, false);
+  assert.equal(asking.collected, 1);
+  const drafted = model.chatState({ ...open, status: 'drafted', draft: [{ field: '念头', value: 'x' }] });
+  assert.deepEqual(drafted.options, []);
+  assert.equal(drafted.hasDraft, true);
   const out = renderToString(html`<${ChatLog} chat=${open} busy=${false} />`);
   assert.ok(out.includes('class="me-opt"') && out.includes('做个小工具'));
   assert.ok(!renderToString(html`<${ChatLog} chat=${open} busy=${true} />`).includes('class="me-opt"'), '小念在想时不给选项');

@@ -206,10 +206,12 @@ export function draftSummary(rows) {
 export function chatState(chat) {
   if (!chat) return { open: false, asking: false, hasDraft: false, done: false, userSaid: false, options: [] };
   const done = Boolean(chat.status && chat.status !== 'open');
-  const hasDraft = (chat.draft || []).length > 0;
+  // 追问中（open）也可能已经边问边记了几条：先攒着，聊完（drafted）再一起确认，期间照常回答追问。
+  const collected = (chat.draft || []).length;
+  const hasDraft = collected > 0 && done;
   // 开场选项即使没有追问字段（ask 为空）也能点。
-  const options = !done && !hasDraft ? (chat.options || []).filter(Boolean) : [];
-  return { open: !done, asking: Boolean(chat.ask) && !done, hasDraft, done, userSaid: (chat.messages || []).some((m) => m.role === 'user'), options };
+  const options = !done ? (chat.options || []).filter(Boolean) : [];
+  return { open: !done, asking: Boolean(chat.ask) && !done, hasDraft, collected: done ? 0 : collected, done, userSaid: (chat.messages || []).some((m) => m.role === 'user'), options };
 }
 
 /** 「还不知道」那一问要带给对话的焦点：念头缺口带 intentId，能力复核带 factId。 */
