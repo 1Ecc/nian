@@ -3,7 +3,7 @@ import { LlmError } from './llm/index.js';
 import { withCallLog } from './llm/calls.js';
 import { getRun, runDailyForUser } from './pipeline/run.js';
 import { getProfile, profileReady } from './profile.js';
-import { claimWelcomeDay, platformKeyAvailable, reserveForMeet, reserveWelcomeCall, welcomeAdapter,
+import { claimWelcomeDay, releaseWelcome, platformKeyAvailable, reserveForMeet, reserveWelcomeCall, welcomeAdapter,
   welcomeDailyAvailable, welcomeRemaining } from './platform-welcome.js';
 import { publicAtOf } from './schedule-settings.js';
 import { nowIso } from './util.js';
@@ -13,7 +13,7 @@ const MAX_ATTEMPTS = 2;
 const LIMIT = '本次写卡已达到用量上限，已写好的卡会保留';
 
 function canRetryEmpty(entry, run) {
-  return entry?.day === run?.day && run?.stage === 'done' && run.stats.translate?.cards === 0
+  return entry?.day === run?.day && run?.stage === 'done' && (run.stats.translate?.cards === 0 || run.stats.emptyReason === 'daily_token_limit')
     && (!entry.finishedAt || Boolean(entry.emptyNote));
 }
 
@@ -68,13 +68,15 @@ function sponsoredModel(db, config, adapter, model, budget, retryEmpty) {
     const { limit, settle } = hold;
     let usage;
     try {
-      const out = await logged.json({ ...req, model, scope: 'first-round', skipCache: retryEmpty,
-        maxTokens: Math.min(req.maxTokens ?? 16000, limit), tokenBudget: limit });
+      const writing = req.step === 'translate';
+      const out = await logged.json({ ...req, model, effort: 'low', scope: 'first-round', skipCache: retryEmpty,
+        maxTokens: Math.min(req.maxTokens ?? 16000, writing ? 6000 : limit, limit), tokenBudget: limit });
       usage = out.usage;
       return out;
     } catch (err) {
       usage = err.meta?.usage;
-      if (err.code === 'token_budget') budget.stopped = true;
+      if (['token_budget', 'daily_token_budget', 'daily_token_limit'].includes(err.code)) budget.stopped = true;
+      budget.error = true;
       if (err instanceof LlmError && err.code === 'truncated') throw err;
       throw new Error(budget.stopped ? LIMIT : '平台模型暂时没有完成写卡');
     } finally {
@@ -118,7 +120,7 @@ export async function startFirstRound(scope) {
           if (!check.eligible || check.waitingPublic) throw new UserError(check.message, 409);
           const attempts = (db.kvGet(ACCOUNT)?.attempts ?? 0) + 1;
           const claim = { day, startedAt: nowIso(), attempts, lease: db.kvGet('run_lock:' + day).owner };
-          claimWelcomeDay(db, day);
+          claim.claimed = claimWelcomeDay(db, day);
           db.kvSet(ACCOUNT, claim);
           return claim;
         });
@@ -129,17 +131,28 @@ export async function startFirstRound(scope) {
   }
   if (!reserved) throw new UserError('今天的写卡正在进行', 409);
   const limited = budget.stopped || welcomeRemaining(db, config) <= reserveForMeet(db);
-  const cards = run?.stats.translate?.cards ?? 0;
-  const used = limited || cards > 0 || reserved.attempts >= MAX_ATTEMPTS;
-  const failed = !limited && !cards && run?.stage !== 'done';
-  const { lease, ...entry } = reserved;
-  const result = { ...entry, used, cards, emptyNote: cards ? '' : db.kvGet(`empty:${day}`, ''),
+  const cards = db.get('SELECT COUNT(*) AS n FROM cards WHERE user_id=$user AND day=?', day).n;
+  const failed = !cards && (limited || budget.error || run?.stage !== 'done');
+  const attempts = reserved.attempts - Number(failed);
+  const used = cards > 0 || attempts >= MAX_ATTEMPTS;
+  const emptyReason = cards ? null : limited ? 'daily_token_limit' : failed ? 'run_failed'
+    : run.stats.translate?.emptyReason ?? 'no_match';
+  const notes = {
+    daily_token_limit: '这次写卡的用量到了上限，没有写完。首次写卡机会还在。',
+    run_failed: '这次写卡中断了，首次写卡机会还在。',
+    no_shifts: '今天还没有值得写成卡的新变化。',
+    no_match: '今天没有找到适合你现在尝试的事。',
+    over_budget_time: '今天找到的事都需要更多时间。',
+    blocked_by_bottom_line: '今天找到的事都碰到了你说过不想做的事。',
+  };
+  const { lease, claimed, ...entry } = reserved;
+  const result = { ...entry, attempts, used, cards, emptyReason, emptyNote: notes[emptyReason] ?? '',
     tokens: budget.tokens, finishedAt: nowIso(), limited };
   db.tx(() => {
-    if (db.kvGet(ACCOUNT)?.lease === lease) db.kvSet(ACCOUNT, failed ? { ...result, failed } : result);
+    if (db.kvGet(ACCOUNT)?.lease !== lease) return;
+    if (failed) releaseWelcome(db, day, claimed && !['first_meet', 'pending_meet'].some(key => db.kvGet(key)?.day === day));
+    db.kvSet('empty:' + day, result.emptyNote);
+    db.kvSet(ACCOUNT, { ...result, failed });
   });
-  if (failed) {
-    throw new UserError(reserved.attempts < MAX_ATTEMPTS ? '平台写卡失败，可以再试一次' : '平台写卡失败，已重试过一次', 502);
-  }
-  return result;
+  return { ...result, retryable: !used && firstRoundStatus(scope).eligible };
 }

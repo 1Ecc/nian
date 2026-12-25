@@ -59,30 +59,30 @@ test('首轮只用今天现成快照，等待时不占位，两个请求只结�
   assert.equal(db.get("SELECT count(*) n FROM llm_calls WHERE scope='first-round' AND user_id=$user").n, 1);
 });
 
-test('平台失败可重试一次，连续两次失败后关闭入口', async t => {
+test('平台失败不消耗机会，连续两次失败后仍可重试', async t => {
   const { db, member, api, ctx, publicLlm } = fixture(t);
   ctx.publicLlm = { async json() { throw new Error('platform failed'); } };
   const call = api();
-  await assert.rejects(call('POST', route), { status: 502 });
+  assert.equal((await call('POST', route)).emptyReason, 'run_failed');
   assert.equal(db.kvGet('first_round').used, false);
   assert.equal((await call('GET', route)).eligible, true);
   const second = api(member);
-  for (let i = 0; i < 2; i++) await assert.rejects(second('POST', route), { status: 502 });
-  assert.equal(member.kvGet('first_round').used, true);
-  await assert.rejects(second('POST', route), { status: 409, message: '首次写卡已重试过，请连接自己的模型' });
+  for (let i = 0; i < 2; i++) assert.equal((await second('POST', route)).retryable, true);
+  assert.equal(member.kvGet('first_round').used, false);
+  assert.equal((await second('GET', route)).attemptsLeft, 2);
   ctx.publicLlm = publicLlm;
   assert.equal((await call('POST', route)).cards, 1);
 });
 
 test('首轮空卡带说明并留下重试机会，同一天重新挑选已落选的变化并绕过原结果缓存', async t => {
   const { db, config, ctx, api } = fixture(t);
-  const emptyNote = '还缺一条国内验证的证据。';
+  const emptyNote = '今天没有找到适合你现在尝试的事。';
   let attempt = 0;
   const waiting = Promise.withResolvers();
   const adapter = createFixtureLlm({
     async translate() {
       if (++attempt === 1) await waiting.promise;
-      return { cards: attempt === 1 ? [] : [cardDraft('S1')], skipped: [], waitChecks: [], emptyNote };
+      return { cards: attempt === 1 ? [] : [cardDraft('S1')], skipped: [], waitChecks: [], emptyNote: '未命中任何在等条件' };
     },
   });
   ctx.publicLlm = { ...adapter, identity: () => ({ provider: 'fixture', baseUrl: 'fixture', model: 'fixture' }) };
@@ -97,6 +97,7 @@ test('首轮空卡带说明并留下重试机会，同一天重新挑选已落�
   const first = await pending;
   assert.deepEqual({ used: first.used, cards: first.cards, emptyNote: first.emptyNote, attempts: first.attempts },
     { used: false, cards: 0, emptyNote, attempts: 1 });
+  assert.equal(first.emptyReason, 'no_match');
   assert.equal(db.kvGet(`empty:${day}`), emptyNote);
   assert.deepEqual((await call('GET', '/api/state')).firstRound, { eligible: true, used: false, reason: 'ok', attemptsLeft: 1 });
   const second = await call('POST', route);
@@ -108,24 +109,24 @@ test('首轮空卡带说明并留下重试机会，同一天重新挑选已落�
   assert.equal((await call('GET', route)).attemptsLeft, 0);
 });
 
-test('空卡和失败共用两次尝试额度，第二次空卡同样结清', async t => {
+test('失败不占尝试额度，正常挑过两次空卡结清', async t => {
   const { db, member, ctx, api } = fixture(t);
   const empty = createFixtureLlm({ translate: { cards: [], skipped: [], waitChecks: [], emptyNote: '今天没有合适的变化。' } });
   ctx.publicLlm = empty;
   assert.equal((await api()('POST', route)).used, false);
   const second = await api()('POST', route);
-  assert.deepEqual([second.used, second.cards, second.emptyNote, second.attempts], [true, 0, '今天没有合适的变化。', 2]);
+  assert.deepEqual([second.used, second.cards, second.emptyNote, second.attempts], [true, 0, '今天没有找到适合你现在尝试的事。', 2]);
   assert.equal(db.kvGet('first_round').used, true);
   assert.equal((await api()('GET', route)).reason, 'used');
   assert.equal(empty.calls.length, 2);
 
   ctx.publicLlm = { async json() { throw new Error('platform failed'); } };
   const call = api(member);
-  await assert.rejects(call('POST', route), { status: 502, message: '平台写卡失败，可以再试一次' });
+  assert.equal((await call('POST', route)).retryable, true);
   ctx.publicLlm = empty;
   const last = await call('POST', route);
-  assert.deepEqual([last.used, last.cards, last.attempts], [true, 0, 2]);
-  assert.equal((await call('GET', route)).reason, 'used');
+  assert.deepEqual([last.used, last.cards, last.attempts], [false, 0, 1]);
+  assert.equal((await call('GET', route)).reason, 'ok');
 });
 
 test('降级快照禁止首轮代付，也不扣次数或调用模型', async t => {
@@ -170,8 +171,10 @@ test('首轮私人筛选耗尽预算后不再调用写卡模型，全站同时�
   assert.deepEqual(publicLlm.calls.map(c => c.step), ['sift']);
   assert.equal(result.limited, true);
   assert.equal(result.tokens, 10);
-  assert.equal(result.used, true);
-  assert.deepEqual([result.cards, result.emptyNote], [0, '']);
+  assert.equal(result.used, false);
+  assert.equal(result.emptyReason, 'daily_token_limit');
+  assert.equal(result.retryable, false);
+  assert.equal((await api(member)('GET', route)).eligible, true);
   assert.equal(member.kvGet('first_round'), null);
 });
 
@@ -343,4 +346,44 @@ test('关闭推送后渠道和日志不可见，重新启用仍能读到原先�
   const settings = await call('GET', '/api/settings');
   assert.equal(settings.pushChannels.serverchanConfigured, true);
   assert.equal(settings.pushLogs.length, 1);
+});
+
+test('成员首轮 HTTP 断开后仍能轮询读取、挑选、写卡和完成状态', { timeout: 5000 }, async t => {
+  const { db, config, ctx } = fixture(t);
+  db.run("UPDATE users SET role='member' WHERE id=$user");
+  for (let i = 2; i <= 9; i++) {
+    seedItems(db, day, [item(i)]);
+    db.run("INSERT INTO shifts(id,day,title,shift,sift_scope) VALUES (?,?,?,?,'public')", 'shared' + i, day, '变化' + i, '有新变化');
+    db.run("UPDATE items SET public_shift_id=?,public_fate='shift' WHERE id=?", 'shared' + i, 'aihot:e' + i);
+  }
+  seedItems(db, day, [item(10)], 'aihot', db.userId);
+  const steps = ['sift', 'rank', 'translate'];
+  const gates = steps.map(() => Promise.withResolvers());
+  const starts = steps.map(() => Promise.withResolvers());
+  ctx.publicLlm = createFixtureLlm(Object.fromEntries(steps.map((step, i) => [step, async req => {
+    starts[i].resolve();
+    await gates[i].promise;
+    if (!i) return { shifts: [], ignored: [] };
+    if (i === 1) return { picks: [{ shiftKey: 'S1', slot: 'main', waitId: '', why: '值得验证' }], skipped: [], waitChecks: [], emptyNote: '' };
+    return { cards: [cardDraft('S1')], emptyNote: '' };
+  }])));
+  const server = createServer({ db, config, ctx, now });
+  const read = async () => (await requestInProcess(server, '/api/state')).json();
+  let response;
+  server.prependOnceListener('request', (_req, res) => { response = res; });
+  void requestInProcess(server, route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+  for (const [i, stage] of ['reading', 'ranking', 'writing'].entries()) {
+    await starts[i].promise;
+    if (!i) response.destroy();
+    const state = await read();
+    assert.equal(state.run.stage, stage);
+    assert.equal(state.firstRound.reason, 'running');
+    gates[i].resolve();
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  const state = await read();
+  assert.equal(state.run.stage, 'done');
+  assert.ok(state.run.finishedAt);
+  assert.equal(state.today.cards.length, 1);
+  assert.equal(state.firstRound.used, true);
 });

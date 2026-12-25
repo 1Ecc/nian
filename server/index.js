@@ -91,6 +91,8 @@ export function createServer({ config, db, llm, ctx, now, log = () => {} }) {
     let cookies;
     const requestContext = { req, setCookie: value => { cookies = value; } };
     const send = (status, data) => {
+      // 已受理的写卡按日租约执行，客户端离开只丢弃响应。
+      if (res.destroyed) return;
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
         ...(cookies && { 'Set-Cookie': cookies }) });
       res.end(req.method === 'HEAD' ? undefined : JSON.stringify(data));

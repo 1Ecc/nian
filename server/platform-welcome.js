@@ -43,7 +43,10 @@ export function claimWelcomeDay(db, day) {
     const system = db.systemDb();
     system.kvSet(dailyKey(day), system.kvGet(dailyKey(day), 0) + 1);
     save(db, { ...entry, days: [...entry.days, day] });
-  } else save(db, entry);
+    return true;
+  }
+  save(db, entry);
+  return false;
 }
 
 // Reserve the shared daily slot while the model runs. Only a useful result owns it.
@@ -54,9 +57,9 @@ export function beginMeet(db, sessionId, day) {
   db.kvSet('pending_meet', { sessionId, day, tokens: 0, claimed });
 }
 
-export function releaseWelcome(db, day, tokens, claimed) {
+export function releaseWelcome(db, day, claimed) {
   const entry = welcome(db);
-  entry.spent = Math.max(0, entry.spent - tokens);
+  // 只退资格，供应商已计量的 token 仍受账号硬上限约束。
   if (claimed && entry.days.includes(day)) {
     entry.days = entry.days.filter(d => d !== day);
     const system = db.systemDb();
@@ -71,7 +74,7 @@ export function settleMeet(db, id, success) {
   const { claimed, ...entry } = pending;
   db.kvDelete('pending_meet');
   if (success) db.kvSet('first_meet', entry);
-  else releaseWelcome(db, entry.day, entry.tokens, claimed && db.kvGet('first_round')?.day !== entry.day);
+  else releaseWelcome(db, entry.day, claimed && db.kvGet('first_round')?.day !== entry.day);
 }
 
 export function reserveWelcomeCall(db, config, req, reserve = () => 0) {
@@ -81,7 +84,7 @@ export function reserveWelcomeCall(db, config, req, reserve = () => 0) {
     if (left < 1) return 0;
     // Keep each in-flight request reserved across process restarts.
     const estimate = estimateRequest({ ...req, user: JSON.stringify(req.user) }) + 256;
-    const reserved = Math.min(left, estimate);
+    const reserved = Math.min(left, req.step === 'translate' ? 2 * estimate : estimate);
     const entry = welcome(db);
     entry.holds[key] = reserved;
     save(db, entry);
@@ -152,7 +155,7 @@ export function meetModel(scope, sessionId) {
       charged = usageTokens(result.usage, adapter.name) ?? (adapter.name === 'fixture' ? 0 : limit);
       return result;
     } catch (err) {
-      charged = usageTokens(err.meta?.usage, adapter.name) ?? (adapter.name === 'fixture' ? 0 : limit);
+      charged = usageTokens(err.meta?.usage, adapter.name) ?? 0;
       throw err;
     } finally {
       settle(charged, () => {
