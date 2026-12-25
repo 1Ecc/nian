@@ -126,7 +126,7 @@ html[data-theme="dark"] .sig-page {
   bottom: calc(100% + 8px);
   z-index: 60;
   width: max-content;
-  max-width: 240px;
+  max-width: min(240px, calc(100vw - 32px));
   padding: 8px 11px;
   border-radius: 9px;
   background: rgba(26, 25, 22, 0.94);
@@ -137,15 +137,16 @@ html[data-theme="dark"] .sig-page {
   white-space: normal;
   text-align: left;
   box-shadow: 0 12px 26px -12px rgba(0, 0, 0, 0.5);
-  opacity: 0;
-  transform: translateY(4px);
   pointer-events: none;
-  transition: opacity 0.18s, transform 0.18s var(--ease);
+  /* 不悬停时不参与布局：透明的提示框也会把页面撑出横向滚动（手机上连底部导航都被挤出屏幕）。 */
+  display: none;
 }
 @media (hover: hover) {
-  .sig-tip[data-tip]:hover::before { opacity: 1; transform: none; transition-delay: 0.25s; }
+  .sig-tip[data-tip]:hover::before { display: block; animation: sig-tip-in 0.18s var(--ease) 0.25s both; }
 }
+@keyframes sig-tip-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .sig-source-entry.sig-tip[data-tip]::before { left: auto; right: 0; top: calc(100% + 8px); bottom: auto; }
+.sig-tip.tip-flip[data-tip]::before { left: auto; right: 0; }
 
 .sig-seal {
   --c: var(--seal-red);

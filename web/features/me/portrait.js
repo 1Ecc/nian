@@ -130,6 +130,19 @@ export function refInfo(memory, ref) {
     gone: Boolean(fact.state && fact.state !== 'active') };
 }
 
+/**
+ * 用一句念头当标题。念头常是用户的原话（「我是独立开发者，白天上班…」「最近想做个医疗产品」），
+ * 不能硬套「一个想 ___ 的人」：自述改成第二人称，太长就引用原话，只有短的打算才套模板。
+ */
+export function intentHeadline(raw) {
+  const text = strip(raw || '').replace(/[。.!！]+$/u, '');
+  if (!text) return '一个想把念头做出来的人。';
+  if (/^我/u.test(text)) return `${text.replace(/我/gu, '你')}。`;
+  const plan = text.replace(/^(?:最近|现在|一直)?(?:想要|想|打算|准备|要)/u, '');
+  if (text.length > 24 || /[，,；;]/u.test(plan)) return `最近在琢磨：「${text}」。`;
+  return `一个想${plan}的人。`;
+}
+
 /** 没让小念写过时，按记忆拼一张人设卡垫底：每一句都指回一条记忆。 */
 export function fallbackPortrait(memory, invest) {
   const { current } = goalGroups(memory);
@@ -139,7 +152,7 @@ export function fallbackPortrait(memory, invest) {
   const watch = current.filter((i) => modeOf(i) === 'watch');
   // 标题：有背景就用第一条背景（下面的句子不再重复它），否则用最想推进的那件事。
   const [lead, ...about] = hand.about;
-  const headline = lead ? `${strip(lead.text)}。` : `一个想${strip((push[0] || watch[0])?.text || '把念头做出来')}的人。`;
+  const headline = lead ? `${strip(lead.text)}。` : intentHeadline((push[0] || watch[0])?.text);
   const lines = [];
   for (const f of about.slice(0, 2)) lines.push({ text: `${strip(f.text)}。`, ref: f.id });
   for (const i of push.slice(0, 2)) lines.push({ text: `正在推进「${strip(i.text)}」${i.stage ? `，到了${i.stage}这一步` : ''}。`, ref: i.id });

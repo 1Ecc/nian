@@ -1,5 +1,6 @@
 // 请用户去 GitHub 点 Star：常驻入口 + 一次性弹窗。
-// 弹窗全程只出现一次，触发点任选其一先到者：第三次打开小念，或完成一次拍板 / 复盘。
+// 弹窗全程只出现一次，等用户先拿到价值：拍板 / 复盘满三次，或拍过板之后第三次打开小念。
+// 写卡、首次认识进行中都不弹，别打断出卡和记忆。
 // 记录只存在本浏览器（localStorage），不上报；读写失败（隐私模式等）就当已经弹过，宁可不弹。
 import { isDemoMode } from '../../core/demo.js';
 import { patch, slices } from '../../core/store.js';
@@ -10,6 +11,8 @@ const KEY = 'nian.star.v1';
 const VISIT_KEY = 'nian.star.visit';
 /** 第几次打开时弹。 */
 export const OPEN_TRIGGER = 3;
+/** 拍板 / 复盘满几次后弹。 */
+export const DECISION_TRIGGER = 3;
 /** 打开后等一会儿再弹，别和首屏加载抢注意力。 */
 const OPEN_DELAY = 6000;
 /** 拍板 / 复盘后等印章动画和轻提示走完。 */
@@ -34,7 +37,8 @@ function write(next) {
 let timer = null;
 
 /** 页面上已经有别的弹窗（设置、反馈、跟进……）开着吗。 */
-const busy = () => Boolean(globalThis.document?.querySelector('dialog[open]'));
+const busy = () => Boolean(globalThis.document?.querySelector('dialog[open]'))
+  || Boolean(slices.shell.peek().runningNow) || Boolean(slices.memory?.peek?.()?.chatOpen);
 
 function schedule(delay) {
   if (timer || isDemoMode() || read().shown) return;
@@ -63,12 +67,17 @@ export function countStarVisit() {
   if (state.shown) return;
   const opens = (Number(state.opens) || 0) + 1;
   write({ ...state, opens });
-  if (opens >= OPEN_TRIGGER) schedule(OPEN_DELAY);
+  if (opens >= OPEN_TRIGGER && (Number(state.decisions) || 0) >= 1) schedule(OPEN_DELAY);
 }
 
 /** 完成一次拍板或复盘后调。 */
 export function starAfterDecision() {
-  schedule(DONE_DELAY);
+  if (isDemoMode()) return;
+  const state = read();
+  if (state.shown) return;
+  const decisions = (Number(state.decisions) || 0) + 1;
+  write({ ...state, decisions });
+  if (decisions >= DECISION_TRIGGER) schedule(DONE_DELAY);
 }
 
 export function closeStar() {

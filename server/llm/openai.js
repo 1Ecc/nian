@@ -52,7 +52,7 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
     name: 'openai',
     live: Boolean(base),
     budgetPerAttempt: () => true,
-    async json({ reservePrivateTokens, step, model, system, shared = '', user, schema, parse, tokenBudget, retryFormat = true, maxTokens = 16000, timeoutMs = stepTimeoutMs(step) }) {
+    async json({ reservePrivateTokens, scope, step, model, system, shared = '', user, schema, parse, tokenBudget, retryFormat = true, maxTokens = 16000, timeoutMs = stepTimeoutMs(step) }) {
       if (!base) throw new LlmError('还没填接口地址', { meta: { model } });
       const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, attempts: 0 };
       const circuit = circuits.get(connection);
@@ -72,7 +72,7 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
         messages: [{ role: 'system', content: system + rules }, { role: 'user', content: [shared, user].filter(Boolean).join('\n\n') }],
       };
       // DeepSeek enables thinking by default, which shares max_tokens with the JSON result.
-      if (['sift', 'rank', 'me-dialog', 'portrait', 'learn', 'lenses', 'profile-draft'].includes(step) && /^https:\/\/api\.deepseek\.com(?:\/v1)?$/i.test(base)
+      if (((scope === 'first-round' && step === 'translate') || ['sift', 'rank', 'me-dialog', 'portrait', 'learn', 'lenses', 'profile-draft'].includes(step)) && /^https:\/\/api\.deepseek\.com(?:\/v1)?$/i.test(base)
         && /^deepseek-(?:flash|v4(?:-|$))/i.test(model || '')) {
         body.thinking = { type: 'disabled' };
       }
@@ -136,7 +136,9 @@ export function createOpenAiLlm(config, { fetchImpl = fetch, sleep = delay, now 
             // UTF-8 字节数保守预留输入（含 schema 和纠错轮），输出再由供应商限长。
             const available = tokenBudget - usage.input - usage.output - Buffer.byteLength(JSON.stringify(body.messages)) - 64;
             if (available <= 0) throw new LlmError('本次写卡已达到用量上限', { code: 'token_budget' });
-            body.max_tokens = Math.min(maxTokens, available);
+            const retry = scope === 'first-round' && step === 'translate' && !usage.attempts
+              ? Math.floor(tokenBudget / 2) - Buffer.byteLength(JSON.stringify(body.messages)) - 64 : 0;
+            body.max_tokens = Math.min(maxTokens, retry >= 3000 ? retry : available);
           }
           data = await request();
         } catch (err) {

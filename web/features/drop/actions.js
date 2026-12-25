@@ -13,6 +13,8 @@ export const closeDrop = () => {
 export const canReadLinks = () => slices.session.peek().user?.role === 'owner';
 
 export const firstUrl = (text) => String(text || '').match(/https?:\/\/[^\s"'<>）)]+/i)?.[0] || '';
+/** 去掉文本里的所有链接（链接读取没开放的成员，可以只交剩下的文字）。 */
+export const stripUrls = (text) => String(text || '').replace(/https?:\/\/[^\s"'<>）)]+/gi, '').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim();
 
 /** 当场读一个链接；失败时返回 { error }。 */
 export async function readLink(url) {
@@ -41,7 +43,8 @@ export async function submitDrop(text, dest) {
       toast('已直接种进「跟进 → 在等」');
     } else {
       applyServerState(await client.addDrop(text, { sub: dest === 'sub' }));
-      toast(dest === 'sub' ? '收下了，也替你订阅了作者' : '小念收下了，明天自动筛选先看这条');
+      toast(dest === 'sub' ? '收下了，也替你订阅了作者'
+        : slices.server.peek().llm?.live ? '小念收下了，明天自动筛选先看这条' : '小念先替你记下了。接上你自己的模型后，写卡会先看这条');
     }
     closeDrop();
     return true;

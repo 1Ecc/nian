@@ -197,6 +197,7 @@ test('9 个变化先挑卡再写卡，过滤未知、重复和超限变化，保
     cardId(1, yesterday), 'pass', '拍板原理由', SEEN);
 
   const expected = ['S1', 'S2', 'S3', 'S5', 'S6', 'S8'];
+  const titles = ['整理素材', '生成字幕', '校对文案', '试用录音工具', '导出音频', '制作片头'];
   const llm = createFixtureLlm({
     rank: ({ shared, user, schema, parse }) => {
       assert.equal(schema, RankOutput);
@@ -230,7 +231,7 @@ test('9 个变化先挑卡再写卡，过滤未知、重复和超限变化，保
       }
       assert.doesNotMatch(user, /^- S(?:4|7|9) ·/m);
       return {
-        cards: [...expected.toReversed(), 'S4'].map(key => cardDraft(key)),
+        cards: [...expected.toReversed(), 'S4'].map(key => cardDraft(key, { title: titles[expected.indexOf(key)] ?? '落选变化' })),
         waitChecks: [{ waitId: 'w1', hit: false, note: '模型误报' }], emptyNote: '',
       };
     },
@@ -245,7 +246,7 @@ test('9 个变化先挑卡再写卡，过滤未知、重复和超限变化，保
   assert.deepEqual(stats.rankUsage, { input: 15, output: 5, cacheRead: 2, cacheWrite: 0 });
   assert.deepEqual(stats.usage, { input: 55, output: 15, cacheRead: 5, cacheWrite: 2 });
   assert.deepEqual(storedCards(db).filter(c => c.id.startsWith(DAY)).map(c => [c.body.title, c.body.slot, c.body.waitId ?? '']),
-    expected.map((key, i) => [`做一件事 ${key}`, i < 3 ? 'main' : i < 5 ? 'awaken' : 'wild', i === 3 ? 'w1' : i === 4 ? 'w2' : '']));
+    titles.map((title, i) => [title, i < 3 ? 'main' : i < 5 ? 'awaken' : 'wild', i === 3 ? 'w1' : i === 4 ? 'w2' : '']));
   assert.equal(db.get("SELECT status FROM waits WHERE id='w1'").status, '开源工具已出现');
   assert.deepEqual(db.all("SELECT fate_reason FROM user_shift_states WHERE fate='skipped' ORDER BY shift_id").map(r => r.fate_reason),
     ['超'.repeat(24) + '…', '今天没排进前 6', '今天没排进前 6']);

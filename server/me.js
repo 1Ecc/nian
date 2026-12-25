@@ -1,3 +1,5 @@
+import { recentLearned } from './me-learned.js';
+import { safeText, sensitive, injection } from './memory-text.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { feedback } from './feedback.js';
@@ -12,7 +14,17 @@ import { effectiveMemory, invalidateMemory, memoryConditions, memoryFingerprint,
 
 export function input(schema, value) {
   const result = schema.safeParse(value);
-  if (!result.success) throw new UserError(`请检查填写的内容（${result.error.issues[0].path.join('.') || '请求体'}）`);
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    const entry = issue.path.reduce((item, key) => item?.[key], value);
+    if (typeof entry === 'string') {
+      if (sensitive.test(entry)) throw new UserError('这里不能记手机号、证件号这类隐私，请去掉后再试');
+      if (injection.test(entry)) throw new UserError('请去掉给模型的指令，只写你自己的情况');
+      if (issue.code === 'too_big') throw new UserError('这句太长了，写短一点试试');
+      if (!entry.trim() || !safeText(entry)) throw new UserError('这句看不出具体想做什么，换个说法试试');
+    }
+    throw new UserError('填写的内容不符合要求，请检查后再试');
+  }
   return result.data;
 }
 
@@ -73,7 +85,7 @@ export function getMe(db, config, day = dayOf(new Date(), config.tz)) {
   return {
     dimensions,
     conditions: { ...conditions, wont: conditions.wont.map(row => ({ ...row, blocked: byText.get(row.text.trim()) ?? 0 })) },
-    pendingDiscoveries,
+    pendingDiscoveries, learned: recentLearned(db),
     portrait: portraitView(db.kvGet('me_portrait'), portraitFingerprint(effective)),
     stats: { ...meStats(db), blockedWeek },
     memory: memoryView(db, day),
@@ -97,7 +109,9 @@ function weeklyWontHits(db, day) {
 function portraitView(saved, basis) {
   if (!saved) return null;
   const { headline, tags, lines, writtenAt } = saved;
-  return { id: saved.id ?? null, headline, tags, lines, writtenAt, stale: saved.basis !== basis };
+  const visible = lines.filter(line => safeText(line.text));
+  if (!safeText(headline) || !visible.length) return null;
+  return { id: saved.id ?? null, headline, tags: tags.filter(safeText), lines: visible, writtenAt, stale: saved.basis !== basis };
 }
 
 function meStats(db) {
@@ -129,6 +143,7 @@ function removeDirection(db, row, id, meta) {
 export function storeDimension(db, id, draft, { day, kind, title, detail = '', addedAbout = '', addedGoal = '', addedSummary = '', refs = [] }) {
   id = dimension(db, id, day).id;
   const { about, goals, summary } = cleanDimensionDraft(input(DimensionDraft, draft));
+  if (![...goals, ...about.split('\n'), summary].every(safeText)) throw new UserError('请去掉隐私信息、指令或无意义的内容');
   const at = nowIso();
   const eventId = randomUUID();
   const meta = { by: { dialog: 'dialog', auto: 'inferred' }[kind] ?? 'user',
@@ -199,10 +214,10 @@ export function revokeEvent(db, id, eventId, day) {
   feedback(db, 'revoke', 'dimension_event', eventId, { dimId: dim.id });
 }
 
-const entry = z.string().trim().min(1).max(200);
+const entry = z.string().trim().min(1).max(200).refine(safeText);
 const entries = z.array(z.union([entry, z.strictObject({ text: entry, fromAuto: z.boolean().optional() })])).max(40);
 const patch = z.strictObject({ invest: z.strictObject({
-  hoursPerWeek: investment.hoursPerWeek.nullable(), budgetPerMonth: investment.budgetPerMonth.nullable(),
+  hoursPerWeek: investment.hoursPerWeek.nullable().optional(), budgetPerMonth: investment.budgetPerMonth.nullable().optional(),
   days: z.array(z.number().min(0).max(24)).length(7).optional(), allowOverCap: z.boolean().optional(),
 }).optional(), have: entries.optional(), wont: entries.optional(), limits: entries.optional() });
 export function storeConditions(db, body, meta) {

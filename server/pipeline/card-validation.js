@@ -1,3 +1,4 @@
+import { clip } from '../util.js';
 import { memoryKey } from '../memory.js';
 
 const labelKey = text => memoryKey(text).replace(/\s*[·:：]\s*(?:做(?=\p{Script=Han}))?/gu, '');
@@ -69,7 +70,7 @@ export function reportedRuleHits(hits, memory, keys, pickedIntents) {
   return blocked;
 }
 
-const protectedAction = /^(?:(?:本周|最近|暂时|这次|这件事|我|请|以后|任何情况都)\s*)*(?:绝对?不|一律不|不能|不得|别|不准|不碰|不接受|不考虑|禁止|不)\s*/u;
+const protectedAction = /^(?:(?:本周|最近|暂时|这次|这件事|我|请|以后|任何情况都)\s*)*(?:绝对?不|一律不|不能|不得|别|不准|不想?(?:碰|做|搞)|不接受|不考虑|禁止|不)\s*/u;
 const activity = /^(?:做|搞|进行|开展|尝试|从事)\s*/u;
 const deniedUse = /^(?:使用|采用|依赖|用)\s*/u;
 
@@ -165,10 +166,19 @@ export function verificationCost(card, { hoursPerWeek, budgetPerMonth }) {
   return null;
 }
 
-export function verificationCostText(card, capNote) {
-  if (!card.verification || card.suggest !== 'try') return card.cost;
+export function verificationCostText(card, capNote, budget) {
+  const withBudget = text => {
+    if (budget == null || (text.includes('预算') && [...text.matchAll(/(?:¥|￥)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*元/gu)]
+      .some(match => Number(match[1] ?? match[2]) === budget))) return text;
+    return [text.replace(/[\s。；，,.;]+$/u, ''), '每月预算 ¥' + budget].filter(Boolean).join('，');
+  };
+  if (!card.verification || card.suggest !== 'try') {
+    if (!/\$|美元|USD/iu.test(card.cost)) return withBudget(clip(card.cost, 160));
+    const yuan = estimate(card.verification?.yuan);
+    return withBudget(yuan == null ? '人民币费用待核实' : '约 ¥' + yuan);
+  }
   const hours = estimate(card.verification.hours);
   const yuan = estimate(card.verification.yuan);
-  return [hours == null ? '时间待核实' : `约 ${hours} 小时`,
-    yuan == null ? '费用待核实' : yuan ? `约 ¥${yuan}` : '¥0', capNote].filter(Boolean).join('，');
+  return withBudget([hours == null ? '时间待核实' : `约 ${hours} 小时`,
+    yuan == null ? '费用待核实' : yuan ? `约 ¥${yuan}` : '¥0', capNote].filter(Boolean).join('，'));
 }

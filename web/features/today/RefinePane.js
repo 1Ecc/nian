@@ -103,8 +103,8 @@ export function RefinePane() {
         <${Preview} card=${card} patch=${patch} />
         ${!hasModel ? html`
           <div class="state-banner warn">
-            <span>还没启用大模型，「先聊两句」需要先连上大模型。</span>
-            <${Button} size="sm" variant="primary" onClick=${() => openSettings('models')}>去配置</${Button}>
+            <span>「先聊两句」要用你自己的模型。接上后，小念能按你的情况把这件事改得更合你。</span>
+            <${Button} size="sm" variant="primary" onClick=${() => openSettings('models')}>接上模型</${Button}>
           </div>
         ` : null}
         ${messages.length ? messages.map((m, i) => html`

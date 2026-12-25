@@ -231,7 +231,9 @@ export async function deleteSource(id) {
 export async function saveDaily({ autoDaily, dailyTime }) {
   try {
     applyServerState(await client.putSettings({ autoDaily: Boolean(autoDaily), dailyTime: dailyTime || '06:30' }));
-    toast(autoDaily ? `已开启，每天 ${dailyTime} 自动写卡` : '已关闭定时写卡，需要时手动刷新');
+    const live = Boolean(slices.server.peek().llm?.live);
+    toast(!autoDaily ? '已关闭定时写卡，需要时手动刷新'
+      : live ? `已开启，每天 ${dailyTime} 自动写卡` : `已保存。接上你自己的模型后，每天 ${dailyTime} 自动写卡`);
     return true;
   } catch (err) {
     report(err);

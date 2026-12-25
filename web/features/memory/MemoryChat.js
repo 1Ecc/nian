@@ -181,6 +181,7 @@ export function MemoryChat() {
         ` : html`
           <${ChatLog} chat=${chat} busy=${busy && !st.hasDraft} />
           ${st.hasDraft ? html`<${DraftReview} chat=${chat} busy=${busy} onCommit=${commitChat} />` : null}
+          ${st.collected ? html`<p class="me-dr-note" role="status">已经整理了 ${st.collected} 条，聊完一起给你确认。</p>` : null}
           ${st.done && !st.hasDraft && !committed && !chat?.guide ? html`
             <p class="me-dr-note">这次没整理出要改的，小念记着之前的。想直接写，${myself}。<button type="button" class="me-link" onClick=${closeChat}>好</button></p>` : null}
           ${chat?.guide === 'connect_model' ? html`<${ConnectGuide} />` : null}

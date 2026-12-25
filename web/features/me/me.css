@@ -657,3 +657,12 @@ html:has(.me-drawer) .demo-badge { display: none; }
   .me-drawer { top: auto; height: 88vh; height: 88dvh; width: 100%; border-left: 0; border-radius: 22px 22px 0 0; animation: me-up 0.35s var(--ease); }
   @keyframes me-up { from { transform: translateY(40px); opacity: 0; } }
 }
+
+/* 最近从你的决定里学到（me.learned） */
+.me-learned { margin: 18px 0 0; padding: 16px 20px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.me-learned-h { margin: 0 0 8px; font-size: var(--fs-sm); font-weight: 600; color: var(--ink-3); }
+.me-learned ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.me-learned li { display: grid; gap: 2px; }
+.me-learned-text { margin: 0; color: var(--ink); line-height: var(--lh-normal); }
+.me-learned-src { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: var(--fs-xs); color: var(--ink-3); }
+.me-learned-src .me-link { font-size: inherit; }

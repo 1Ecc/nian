@@ -382,6 +382,9 @@ test('重复试做保留进度和身份，结算后拒绝改拍或续期', async
   assert.equal(db.get("SELECT reason FROM decisions WHERE card_id = 'c1'").reason, '用已有技能验证');
   await write('/api/trials/t-c1/result', { r: 'go' });
   const settled = trial();
+  const undo = await send('/api/cards/c1/undo', 'POST', {});
+  assert.equal(undo.status, 409);
+  assert.match((await undo.json()).error, /已经结算/);
   for (const v of ['try', 'wait', 'pass']) {
     const result = await send('/api/cards/c1/decide', 'POST', { v });
     assert.equal(result.status, 409);
@@ -418,4 +421,33 @@ test('捡回无原卡记录创建默认试做，保留历史结果并复用开�
   db.run("INSERT INTO ledger (user_id, id, card_id, verdict, title, day) VALUES ($user,'existing', 'c3', 'pass', '另一个回看条目', ?)", DAY);
   state = await write('/api/ledger/existing/reopen', {});
   assert.deepEqual(state.follow.trials.filter(t => t.cardId === 'c3').map(t => t.id), ['t-c3']);
+});
+
+test('最近五条回写可单独撤销，原拍板、随手记与战绩保留', async t => {
+  const { db, write, json, send } = fixture(t);
+  seedCard(db, 1);
+  seedCard(db, 2);
+  await write('/api/cards/c1/decide', { v: 'pass' });
+  const state = await write('/api/cards/c1/reason', { reason: '方向不对路' });
+  const [reason] = state.me.learned;
+  assert.match(reason.text, /方向不对路/);
+  assert.equal(reason.source.cardId, 'c1');
+  const path = '/api/me/revisions/' + reason.revisionId + '/undo';
+  assert.equal((await write(path, {})).me.learned.length, 1);
+  assert.equal((await send(path, 'POST', {})).status, 409);
+  assert.equal(db.get("SELECT reason FROM decisions WHERE card_id='c1'").reason, '方向不对路');
+  await write('/api/cards/c2/decide', { v: 'try' });
+  await write('/api/trials/t-c2/note', { text: '找不到访谈对象', kind: 'blocker' });
+  await write('/api/trials/t-c2/result', { r: 'stop' });
+  const { learned } = await json('/api/me');
+  assert.deepEqual(learned.map(r => r.source.action), ['stop', 'blocker', 'try', 'pass']);
+  assert.match(learned[1].text, /找不到访谈对象/);
+  await write('/api/me/revisions/' + learned[0].revisionId + '/undo', {});
+  assert.equal(db.get("SELECT result FROM trials WHERE id='t-c2'").result, 'stop');
+  seedCard(db, 3);
+  await write('/api/cards/c3/decide', { v: 'try' });
+  await write('/api/trials/t-c3/result', { r: 'go' });
+  seedCard(db, 4);
+  const last = await write('/api/cards/c4/decide', { v: 'wait' });
+  assert.deepEqual(last.me.learned.map(r => r.source.action), ['wait', 'go', 'try', 'blocker', 'try']);
 });

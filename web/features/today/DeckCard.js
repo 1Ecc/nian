@@ -5,11 +5,12 @@ import { safeUrl } from '../../core/format.js';
 import { cx, html } from '../../core/html.js';
 import { slices } from '../../core/store.js';
 import { openLaunch } from '../follow/actions.js';
+import { openSettings } from '../settings/actions.js';
 import { RocketIcon } from '../follow/icons.js';
 import {
   decide, openRefine, setCardFace, setReason, skipWild, undoDecide,
 } from './actions.js';
-import { afterDecisionText, cardMetaLabel, effectiveCard } from './model.js';
+import { afterDecisionText, cardMetaLabel, effectiveCard, settledOf } from './model.js';
 import { useHeightMorph } from './useSlideDeck.js';
 import { CapacityNote } from './CapacityNote.js';
 import { Button } from '../../ui/Button.js';
@@ -62,12 +63,19 @@ export function CardFoot({ card }) {
   const refining = todayRefineId === card.id;
   const submitting = pending?.id === card.id;
   const isFixed = card.tier === 'blueprint';
+  // 没接自己的模型时聊不了：入口不装作可用，点了直接去接模型。
+  const hasModel = Boolean(slices.server.value.llm?.live);
   return html`
     <div class="today-card-foot">
-      ${isFixed ? html`<${LaunchButton} id=${card.id} />` : html`
+      ${isFixed ? html`<${LaunchButton} id=${card.id} />` : hasModel ? html`
         <button type="button" class=${cx('today-refine-btn', refining && 'is-active')} aria-pressed=${refining ? 'true' : 'false'}
           disabled=${Boolean(pending)} title="拍板前先和小念把这件事改得更合你" onClick=${() => openRefine(card.id)}>
           <${ChatIcon} /><span>先聊两句</span>
+        </button>
+      ` : html`
+        <button type="button" class="today-refine-btn is-locked" disabled=${Boolean(pending)}
+          title="「先聊两句」要用你自己的模型，接上后就能和小念把这件事改得更合你" onClick=${() => openSettings('models')}>
+          <${ChatIcon} /><span>先聊两句</span><small class="today-refine-lock">接模型后可用</small>
         </button>
       `}
       <div class="today-verdicts" role="group" aria-label="拍板" aria-busy=${submitting ? 'true' : 'false'}>
@@ -349,6 +357,7 @@ function DecidedCard({ card, fresh, flash, serial, cardRef }) {
   const reason = cardReason(card);
   const reasons = COPY.decisionReasons[dec] || COPY.passReasons;
   const label = COPY.decisionLabel[dec] || dec;
+  const settled = settledOf(card, slices.server.value);
   return html`
     <article ref=${cardRef} class=${cx('today-card', 'is-decided', `v-${dec}`, fresh && 'is-thud', flash && 'card-jump-flash')} data-card-id=${card.id}>
       <div class=${cx('stamp', fresh && 'stamp-in')} role="img" aria-label=${`已拍板：${label}`}>${COPY.decisionMark[dec] || ''}</div>
@@ -356,7 +365,7 @@ function DecidedCard({ card, fresh, flash, serial, cardRef }) {
       <div class="today-decided-body">
         <p class="today-decided-k"><${Label} en="DECIDED">已拍板 · ${label}</${Label}></p>
         <h2 class="today-card-title">${card.title}</h2>
-        <p class="today-after"><${ArrowIcon} /><span>${afterDecisionText(card)}</span></p>
+        <p class="today-after"><${ArrowIcon} /><span>${afterDecisionText(card, { hasModel: Boolean(slices.server.value.llm?.live), settled })}</span></p>
         ${reason ? html`<p class="today-reason-saved">${reason}</p>` : html`
           <div class="today-reasons">
             <span class="today-reasons-label"><${Label} en="WHY">留一句理由（可以跳过）</${Label}></span>
@@ -367,7 +376,8 @@ function DecidedCard({ card, fresh, flash, serial, cardRef }) {
         `}
       </div>
       <div class="today-decided-foot">
-        <button type="button" class="today-undo-btn" disabled=${Boolean(pending)} onClick=${() => undoDecide(card.id)}>${pending?.id === card.id && pending.action === 'undo' ? '撤回中…' : '改主意'}</button>
+        ${settled ? html`<a class="today-undo-btn" href="#/follow">去跟进看结果</a>` : html`
+          <button type="button" class="today-undo-btn" disabled=${Boolean(pending)} onClick=${() => undoDecide(card.id)}>${pending?.id === card.id && pending.action === 'undo' ? '撤回中…' : '改主意'}</button>`}
         ${card.tier === 'blueprint' ? html`<${LaunchButton} id=${card.id} />` : null}
         ${fresh ? html`<span class="today-next-hint">翻到下一张 <${ArrowIcon} /></span>` : null}
       </div>

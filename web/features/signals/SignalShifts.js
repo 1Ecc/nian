@@ -12,7 +12,9 @@ const isCard = (s, authenticated) => authenticated && s.fate === 'card' && Boole
 
 function Article({ s, authenticated, week }) {
   const card = isCard(s, authenticated);
-  const why = s.prioritized ? '你标了想看，明天写卡时排在前面' : humanReason(s.reason) || '今天没排上';
+  const why = s.prioritized
+    ? (slices.server.value.llm?.live ? '你标了想看，明天写卡时排在前面' : '你标了想看，接上你自己的模型后写卡时排在前面')
+    : humanReason(s.reason) || '今天没排上';
   return html`
     <article class=${cx('sig-art', kindClass(s.kind), card && 'is-card', s.prioritized && 'is-prio')}>
       <div class="sig-art-k"><${Kind} kind=${s.kind} /><span>${s.count ?? s.evidence?.length ?? 0} 条依据${week && s.day ? ` · ${String(s.day).slice(5)}` : ''}</span></div>
@@ -20,7 +22,7 @@ function Article({ s, authenticated, week }) {
       ${card ? html`<span class="sig-seal is-sm" aria-label="写成了你的卡">卡</span>` : null}
       <p class="sig-art-desc">${s.contrast || s.shift}</p>
       <div class="sig-art-rcp">配方 · ${recipeLine(s.recipe)}</div>
-      ${!card && authenticated ? html`<div class="sig-art-why"><span class="sig-why-tag">${s.prioritized ? '明天先看' : '未成卡'}</span>${why}</div>` : null}
+      ${!card && authenticated ? html`<div class="sig-art-why"><span class="sig-why-tag">${s.prioritized ? (slices.server.value.llm?.live ? '明天先看' : '标了想看') : '未成卡'}</span>${why}</div>` : null}
     </article>
   `;
 }

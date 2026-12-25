@@ -6,7 +6,8 @@ import { applyServerState, patch, slices } from '../../core/store.js';
 import { toast } from '../../core/toast.js';
 import { invalidateSignals } from '../signals/actions.js';
 
-const RUNNING_STAGES = ['fetching', 'sifting', 'translating'];
+// 公共扫描是 fetching / sifting / translating；成员私人写卡（含首轮代付）是 reading / ranking / writing。
+export const RUNNING_STAGES = ['fetching', 'sifting', 'translating', 'reading', 'ranking', 'writing'];
 const POLL_MS = 2500;
 
 export async function refreshState() {
@@ -38,12 +39,17 @@ export async function runNow() {
   }
 }
 
-/** 后端说正在扫描时，每 2.5 秒取一次最新 state，直到扫描结束（或退出登录、state 被清空）。 */
+/**
+ * 后端说正在扫描或写卡时，每 2.5 秒取一次最新 state，直到结束（或退出登录、state 被清空）。
+ * 本页刚发起写卡（runningNow）时也轮询：写卡请求要几十秒才返回，进度靠轮询推进；
+ * 刷新或另开的标签页没有 runningNow，靠 run.stage 接上同一份进度，写完自动换成卡。
+ */
 export function startRunPolling() {
   return effect(() => {
     const { authenticated } = slices.session.value;
     const stage = slices.server.value.run?.stage;
-    if (!authenticated || !RUNNING_STAGES.includes(stage)) return;
+    const runningHere = slices.shell.value.runningNow;
+    if (!authenticated || (!runningHere && !RUNNING_STAGES.includes(stage))) return;
     // 会话或服务端快照变化后，连已经发出的轮询也必须作废。
     let stale = false;
     const timer = setTimeout(async () => {

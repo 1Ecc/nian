@@ -106,9 +106,9 @@ export function describeTodayHead(server, { runningNow = false, canScan = true }
 
   if (isBusyRun && !deck.ordered.length) {
     if (['fetching', 'sifting', 'translating'].includes(run?.stage)) {
-      return { ...base, lead: '正在替你翻今天的信源…', sub: '抓完、归并后再挑最值得你拍板的几件，稍候几十秒。' };
+      return { ...base, lead: '正在替你翻今天的信源…', sub: '抓完、归并后再挑最值得你拍板的几件，一般要 1~2 分钟。' };
     }
-    return { ...base, lead: '正在按你的情况写今天的卡…', sub: '公共信号早上已经整理好，小念正对照「我」挑出值得你拍板的几件，稍候几十秒。' };
+    return { ...base, lead: '正在按你的情况写今天的卡…', sub: '公共信号早上已经整理好，小念正对照「我」挑出值得你拍板的几件，一般要 1~2 分钟。不用守着，写好会自动出现在这里。' };
   }
   if (!deck.ordered.length) {
     if (runError) {
@@ -156,6 +156,8 @@ export function firstRoundNote(fr) {
   if (!fr || fr.eligible) return '';
   const notes = {
     used: '新账号那一次小念请客已经用过了。接上你自己的模型，之后每天到点自动写卡。',
+    token_budget: '新账号那一次免费写卡的用量已经用完了。接上你自己的模型，之后每天到点自动写卡。',
+    running: '首次写卡正在进行，写好会自动出现在这里。',
     profile_missing: '先在「我」里说说你最近在琢磨什么，小念请客的那一次才写得准。',
     waiting_public: '今天的公共信号还在整理，整理好就能用新账号那一次免费写卡。',
     degraded_public: '今天的公共信号没有整理完整，为了不浪费你唯一的一次免费写卡，明天再来，或者接上你自己的模型。',
@@ -171,12 +173,22 @@ export function cardMetaLabel(card) {
   return card.goal || '';
 }
 
-export function afterDecisionText(card) {
+/** 试做在跟进里结算了（成了 / 停掉）：返回 'win' | 'stop'，没结算返回 null。结算后不能再改主意（后端会 409）。 */
+export function settledOf(card, server) {
+  if (cardDecision(card) !== 'try') return null;
+  const rec = (server?.follow?.records || []).find((r) => r.cardId === card.id && (r.kind === 'win' || r.kind === 'stop'));
+  return rec ? rec.kind : null;
+}
+
+export function afterDecisionText(card, { hasModel = true, settled = null } = {}) {
   const dec = cardDecision(card);
+  if (settled) return settled === 'win' ? '试成了，结果已记进战绩。' : '已经停掉，结果记在战绩里。';
   if (dec === 'try') return `已放进跟进，${card.test?.days || 7} 天后来问你结果。`;
   if (dec === 'wait') {
+    // 没接模型时没人替你扫条件：如实说先记在「在等」里。
+    if (!hasModel) return `先记在「跟进 → 在等」里${card.waitFor ? `（等：${card.waitFor}）` : ''}。接上你自己的模型后，小念才会替你盯着。`;
     if (card.slot === 'awaken') return '好，继续替你盯着，有新动静再叫你。';
-    return `等到“${card.waitFor || '条件更成熟'}”再叫你。`;
+    return card.waitFor ? `等到“${card.waitFor}”再叫你。` : '先放进「在等」，有新动静再叫你。';
   }
   return '一个月后告诉你后来怎样了。';
 }

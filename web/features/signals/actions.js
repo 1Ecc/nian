@@ -179,7 +179,10 @@ export async function prioritizeShift(id) {
       });
     }
     applyServerState(res);
-    toast(res.shift?.prioritized ? '记下了：明天写卡时先看这条' : '取消了明天优先');
+    const live = Boolean(slices.server.peek().llm?.live);
+    toast(res.shift?.prioritized
+      ? (live ? '记下了：明天写卡时先看这条' : '记下了。接上你自己的模型后，写卡会先看这条')
+      : '取消了优先');
   } catch (err) { report(err); }
 }
 

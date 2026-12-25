@@ -45,7 +45,8 @@ export function GuestPreviewDialog() {
   const open = Boolean(modal) && !authenticated;
   const goLogin = () => {
     const prompt = modal?.prompt || modal?.desc || '';
-    openAuthDialog({ prompt });
+    // 看示例的大多是新访客：先给注册，弹窗里能一键切到登录。
+    openAuthDialog({ mode: 'register', prompt });
   };
   const goSecondary = () => {
     const href = modal?.secondaryHref;

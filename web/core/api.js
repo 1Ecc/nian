@@ -30,7 +30,7 @@ export class UnauthorizedError extends ApiError {
 
 /** 连不上服务（断网、服务没起）。 */
 export class NetworkError extends ApiError {
-  constructor(message = '连接本机服务失败，请检查网络后重试', opts) {
+  constructor(message = '连不上小念，请检查网络后重试', opts) {
     super(message, opts);
     this.name = 'NetworkError';
   }
@@ -59,13 +59,28 @@ function qs(params = {}) {
   return str ? `?${str}` : '';
 }
 
+/** 网关、反向代理返回的错误页（HTML 或一长串纯文本）不给用户看原文，按状态码换成人话。 */
+function gatewayMessage(status) {
+  if (status === 502 || status === 503) return '小念暂时没响应，可能在重启，稍等一会儿再试';
+  if (status === 504) return '等太久没回音，事情可能还在后台跑，稍后刷新看看';
+  if (status === 413) return '内容太长了，删短一点再试';
+  if (status === 429) return '操作太频繁，稍等一会儿再试';
+  return status >= 500 ? '小念这边出了点问题，稍后再试' : `请求没成功（${status}），稍后再试`;
+}
+const looksLikeMarkup = (text) => /^\s*</.test(text) || /<\/?(html|body|head|title|h1|center|hr)\b/i.test(text);
+
 async function readPayload(res) {
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) {
     try { return await res.json(); } catch { return null; }
   }
   const text = await res.text().catch(() => '');
-  try { return text ? JSON.parse(text) : null; } catch { return text ? { error: text } : null; }
+  try { return text ? JSON.parse(text) : null; } catch {
+    if (!text) return null;
+    // 成功状态却拿到 HTML（例如被强制登录页、离线页拦截），不能当作正常数据。
+    if (res.ok) return { error: gatewayMessage(502), notJson: true };
+    return { error: looksLikeMarkup(text) || text.length > 200 ? gatewayMessage(res.status) : text, notJson: true };
+  }
 }
 
 // 只限制启动读取和拍板写入。模型、流式请求沿用各自的等待策略。
@@ -95,9 +110,10 @@ async function fetchTransport(method, path, body) {
     const ErrorType = res.status === 401 ? UnauthorizedError : ApiError;
     throw new ErrorType('账号已切换，已忽略旧请求', { path });
   }
+  if (res.ok && data?.notJson) throw new ApiError(data.error, { status: res.status, data: null, path });
   if (!res.ok) {
     const cleanPath = String(path || '').split('?')[0];
-    const message = data?.error || `请求失败 (${res.status})`;
+    const message = data?.error || gatewayMessage(res.status);
     if (res.status === 401) {
       if (!PUBLIC_AUTH_PATHS.has(cleanPath) && !cleanPath.startsWith('/api/public/')) {
         unauthorizedHandler?.(data?.error || '登录已失效，请重新登录');

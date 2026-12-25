@@ -34,7 +34,9 @@ function DailySection({ settings }) {
         </label>
       `}
       <p class="settings-note">${form.autoDaily
-        ? `每天 ${form.dailyTime} 自动筛你的私人信号并写卡。`
+        ? (slices.server.value.llm?.live
+          ? `每天 ${form.dailyTime} 自动筛你的私人信号并写卡。`
+          : `接上你自己的模型后，每天 ${form.dailyTime} 自动筛你的私人信号并写卡。现在还没接，到点不会写卡。`)
         : '关闭时不会自动写卡，需要时在「今日」手动扫描。'}</p>
       <div class="settings-push-foot">
         <${Field} label="写卡时间" class="settings-push-time" hint=${early ? `不能早于 ${publicAt}，那时公共信号还没整理好` : ''}>

@@ -319,7 +319,8 @@ test('跟进·在试：没有在试的事时用统一空状态说明原因', () 
   store.setServerState({ ...server(), follow: { ...server().follow, trials: [], history: [] }, llm: { live: false } });
   const out = renderFollow('trials');
   assert.match(out, /data-empty-kind="idle"/);
-  assert.ok(out.includes('还没连上大模型') && out.includes('去配置模型'));
+  assert.ok(out.includes('手头还没有在试的事') && out.includes('去今日看看') && out.includes('接上我的模型'));
+  assert.ok(!out.includes('大模型'), '空态不提「大模型」这种说法');
 });
 
 test('跟进·在等：便签、筛选条、搜索框、种念头入口、当初为什么等', () => {
@@ -453,7 +454,7 @@ test('信号·变化：没有数据时按原因给空状态与下一步', () => 
   assert.match(out, /data-empty-kind="idle"/);
   assert.ok(out.includes('去配置模型'));
   const direct = renderToString(html`<${RunEmptyState} scope="signals" />`);
-  assert.ok(direct.includes('还没连上大模型'));
+  assert.ok(direct.includes('还没接上你自己的模型'));
 });
 
 test('信号·来稿登记簿：去向筛选带数量、搜索框、去向印与人话理由、捞回和加载更多', () => {
@@ -806,7 +807,7 @@ test('今日·「先聊两句」对话栏：预览、快捷切口、消息与定
 
   store.setServerState({ ...server(), llm: { live: false } });
   out = renderToString(html`<${RefinePane} />`);
-  assert.ok(out.includes('「先聊两句」需要先连上大模型'));
+  assert.ok(out.includes('「先聊两句」要用你自己的模型'));
   assert.match(out, /class="chat-input"[^>]*disabled/);
 });
 
@@ -1132,4 +1133,95 @@ test('今日·空卡原因：按 emptyReason 说清楚为什么没卡；缺口�
   assert.match(today.emptyReasonLead('no_match', 42).lead, /42 条/);
   const { gapFocus } = await web('features/memory/model.js');
   assert.deepEqual(gapFocus({ key: 'capability_review', intentId: null, factId: 'f3', question: 'q' }), { key: 'capability_review', factId: 'f3' });
+});
+
+/* ---------- 12-25 异常场景测试修复 ---------- */
+
+test('今日·没接模型时「先聊两句」不装作可用：标出接模型后可用', () => {
+  seed();
+  store.setServerState({ ...server(), llm: { live: false } });
+  let out = renderToday();
+  assert.ok(out.includes('接模型后可用'), '没模型时入口标明要先接模型');
+  store.setServerState({ ...server(), llm: { live: true } });
+  out = renderToday();
+  assert.ok(!out.includes('接模型后可用'));
+});
+
+test('空状态：成员私人写卡阶段按写卡说明，并给出真实预计时长', () => {
+  for (const stage of ['reading', 'ranking', 'writing']) {
+    const s = describeEmptyState({ run: { stage }, llm: { live: true } }, {}, { scope: 'signals' });
+    assert.equal(s.kind, 'running');
+    assert.ok(s.title.includes('写今天的卡') && s.body.includes('1~2 分钟'), stage);
+  }
+  const fetch = describeEmptyState({ run: { stage: 'fetching' }, llm: { live: true } }, {}, { scope: 'signals' });
+  assert.ok(fetch.title.includes('翻今天的信源'));
+});
+
+test('写卡轮询覆盖成员写卡阶段', async () => {
+  const { RUNNING_STAGES } = await web('features/shared/run.js');
+  for (const stage of ['fetching', 'sifting', 'translating', 'reading', 'ranking', 'writing']) assert.ok(RUNNING_STAGES.includes(stage), stage);
+});
+
+test('丢给小念：去掉链接只交文字', async () => {
+  const { stripUrls } = await web('features/drop/actions.js');
+  assert.equal(stripUrls('这段话很好 https://example.com/a?b=1 值得记下'), '这段话很好 值得记下');
+  assert.equal(stripUrls('https://example.com'), '');
+});
+
+test('网关错误页不把 HTML 原文给用户看；成功状态拿到 HTML 也按失败处理', async () => {
+  const { api, setTransport } = await web('core/api.js');
+  setTransport(null);
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response('<html><head><title>502 Bad Gateway</title></head><body><center><h1>502</h1></center></body></html>',
+      { status: 502, headers: { 'content-type': 'text/html' } });
+    await assert.rejects(api('POST', '/api/first-round'), (err) => !err.message.includes('<') && err.message.includes('暂时没响应'));
+    globalThis.fetch = async () => new Response('<!doctype html><p>请先登录 Wi-Fi</p>', { status: 200, headers: { 'content-type': 'text/html' } });
+    await assert.rejects(api('GET', '/api/state'), (err) => !err.message.includes('<'));
+    globalThis.fetch = async () => new Response('用户名已被占用', { status: 409, headers: { 'content-type': 'text/plain' } });
+    await assert.rejects(api('POST', '/api/x'), (err) => err.message === '用户名已被占用');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('我·最近从你的决定里学到：一句人话、来自哪张卡、可撤销', () => {
+  seed();
+  const me = { ...(server().me || {}), learned: [
+    { id: 'l1', at: '2026-12-25T03:00:00.000Z', text: '你更想先做不用写代码的事', source: { cardId: 'c1', cardTitle: '用 AI 批量写口播稿', action: 'pass' }, revisionId: 'r1', undoable: true },
+    { id: 'l2', at: '2026-12-24T03:00:00.000Z', text: '每周 6 小时够做一个小试验', source: { cardId: 'c2', cardTitle: '做个简历小项目', action: 'try' }, revisionId: 'r2', undoable: false },
+  ] };
+  store.setServerState({ ...server(), me });
+  const out = renderToString(html`<${MePage} />`);
+  assert.ok(out.includes('最近从你的决定里学到') && out.includes('你更想先做不用写代码的事') && out.includes('来自「用 AI 批量写口播稿」 · 不做'));
+  assert.equal((out.match(/学错了，撤销/g) || []).length, 1, '只有可撤销的那条给撤销');
+  assert.ok(!/ style=/.test(out), '「我」页不带内联样式');
+});
+
+test('我·没让小念写画像时的标题：自述改第二人称、长句引用原话，不再拼出「一个想我是…的人」', async () => {
+  const { intentHeadline } = await web('features/me/portrait.js');
+  assert.equal(intentHeadline('我是一个独立开发者，白天上班'), '你是一个独立开发者，白天上班。');
+  assert.equal(intentHeadline('最近想做个医疗产品'), '一个想做个医疗产品的人。');
+  assert.equal(intentHeadline('做个记账小工具'), '一个想做个记账小工具的人。');
+  assert.ok(intentHeadline('用 AI 帮自己做美妆和 vlog 的选题、文案和视频剪辑，还想顺便试试直播').startsWith('最近在琢磨：「'));
+  assert.ok(!/一个想我/.test(intentHeadline('我想做小红书')));
+});
+
+test('今日·已结算的试做不再给「改主意」，说明结果在战绩里', () => {
+  const fx = seed();
+  const card = server().today.cards.find((c) => c.slot !== 'wild');
+  const cards = server().today.cards.map((c) => (c.id === card.id ? { ...c, decision: { v: 'try', reason: '', at: '' } } : c));
+  const follow = { ...server().follow, records: [{ id: 'r1', cardId: card.id, kind: 'win', title: card.title, date: '2026-12-25' }] };
+  store.setServerState({ ...server(), today: { ...server().today, cards }, follow });
+  const settled = today.settledOf(cards.find((c) => c.id === card.id), server());
+  assert.equal(settled, 'win');
+  assert.equal(today.afterDecisionText(card, { settled }), '试成了，结果已记进战绩。');
+  assert.ok(fx);
+});
+
+test('今日·没接模型时「再等等」如实说先记在在等里', () => {
+  const card = { id: 'c', decision: { v: 'wait' }, waitFor: '官方开放 API' };
+  assert.ok(today.afterDecisionText(card, { hasModel: false }).includes('接上你自己的模型后'));
+  assert.equal(today.afterDecisionText(card), '等到“官方开放 API”再叫你。');
+  assert.ok(!today.afterDecisionText({ ...card, waitFor: '' }).includes('条件更成熟'));
 });

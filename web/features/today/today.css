@@ -756,6 +756,8 @@ html[data-theme="dark"] .today-card {
 }
 .today-refine-btn:hover { background: var(--surface-hover); color: var(--ink); }
 .today-refine-btn.is-active { color: var(--accent); background: var(--accent-soft); }
+.today-refine-btn.is-locked { color: var(--ink-3); }
+.today-refine-lock { font-size: var(--fs-xs); color: var(--ink-3); border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; }
 .today-refine-ico { width: 17px; height: 17px; flex: none; }
 .today-verdicts { display: flex; gap: 8px; }
 .today-verdict-btn {
@@ -1339,6 +1341,8 @@ html[data-theme="dark"] .today-card {
   .deck-dock .today-card-foot { padding: 10px 12px 12px; gap: 6px; }
   .deck-dock .today-verdicts { width: auto; }
   .today-refine-btn { margin-left: 0; padding: 9px 8px; }
+  /* 手机上拍板按钮要占满一行：「接模型后可用」的标签收起，按钮宽度与有模型时一致（点了照样去接模型）。 */
+  .today-refine-lock { display: none; }
   .today-card.is-decided .today-card-title { padding-right: 64px; font-size: 21px; }
   .stamp { width: 56px; height: 56px; font-size: 28px; top: 16px; right: 16px; }
   .scan-sheet { padding: 24px 20px 0; }

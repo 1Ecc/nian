@@ -93,7 +93,7 @@ export function WaitsTab() {
       <${FilterBar} label="按来源筛选" items=${filters} value=${waitFilter} onChange=${setWaitFilter} />
       <div class="fl-toolbar-right">
         <${SearchInput} label="搜念头或条件" placeholder="搜念头或条件…" value=${waitQuery} onInput=${setWaitQuery} />
-        <span class="fl-radar-k"><span class="fl-radar" aria-hidden="true"></span>每天替你扫一轮</span>
+        <span class="fl-radar-k"><span class="fl-radar" aria-hidden="true"></span>${slices.server.value.llm?.live ? '每天替你扫一轮' : '接上模型后每天替你扫一轮'}</span>
       </div>
     </div>
     ${visible.length || showAdd
