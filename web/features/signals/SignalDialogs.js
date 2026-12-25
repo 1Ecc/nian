@@ -88,7 +88,7 @@ function ShiftBody({ shift, loading }) {
       ` : html`
         <p>${shift.prioritized ? (slices.server.value.llm?.live ? '你标了想看：明天写卡时排在前面。' : '你标了想看：接上你自己的模型后，写卡时排在前面。') : `今天没写成卡：${humanReason(shift.reason) || '排在后面'}`}</p>
         <${Button} size="sm" variant=${shift.prioritized ? 'primary' : undefined} onClick=${() => prioritizeShift(shift.id)}>
-          ${shift.prioritized ? '✓ 明天先看它' : '这条我想看，明天优先'}
+          ${slices.server.value.llm?.live ? (shift.prioritized ? '✓ 明天先看它' : '这条我想看，明天优先') : (shift.prioritized ? '✓ 已标想看' : '这条我想看')}
         </${Button}>
       `}
     </div>

@@ -22,7 +22,7 @@ function Article({ s, authenticated, week }) {
       ${card ? html`<span class="sig-seal is-sm" aria-label="写成了你的卡">卡</span>` : null}
       <p class="sig-art-desc">${s.contrast || s.shift}</p>
       <div class="sig-art-rcp">配方 · ${recipeLine(s.recipe)}</div>
-      ${!card && authenticated ? html`<div class="sig-art-why"><span class="sig-why-tag">${s.prioritized ? '明天先看' : '未成卡'}</span>${why}</div>` : null}
+      ${!card && authenticated ? html`<div class="sig-art-why"><span class="sig-why-tag">${s.prioritized ? (slices.server.value.llm?.live ? '明天先看' : '标了想看') : '未成卡'}</span>${why}</div>` : null}
     </article>
   `;
 }

@@ -35,6 +35,12 @@ export function buildFollowRecords(state) {
 export function buildWaitRows(state) {
   const f = state.follow || {};
   const drops = f.drops || state.signals?.drops || [];
+  // 没接自己的模型时不会有私人筛选，也不会读它：如实说先记下。
+  const live = Boolean(state.llm?.live);
+  const dropSub = (status) => {
+    if (!live && (!status || status === 'new' || String(status).startsWith('收到。'))) return '已记下。接上你自己的模型后，写卡时会先看它';
+    return status === 'new' ? '已收下，将在下次自动筛选时优先看' : status;
+  };
   return [
     ...(f.waits || []).map((w) => ({
       kind: 'wait',
@@ -50,9 +56,9 @@ export function buildWaitRows(state) {
       cat: 'drop',
       id: d.id,
       title: d.text,
-      sub: d.status === 'new' ? '已收下，将在下次自动筛选时优先看' : d.status,
+      sub: dropSub(d.status),
       meta: `随手丢的 · ${formatAt(d.createdAt) || '最近'}`,
-      progress: '等下次筛选',
+      progress: live ? '等下次筛选' : '已记下',
     })),
   ];
 }

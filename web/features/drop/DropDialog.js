@@ -14,7 +14,7 @@ const DESTS = [
 ];
 // 没接自己的模型时，私人筛选和在等扫描都不会跑：先如实说明「先替你记下」。
 const NO_MODEL_DESTS = [
-  { id: 'daily', label: '明早优先评估', hint: '先替你记下；接上你自己的模型后，写卡会先看它' },
+  { id: 'daily', label: '写卡时优先评估', hint: '先替你记下；接上你自己的模型后，写卡会先看它' },
   { id: 'wish', label: '放进「在等」', hint: '先替你记下；接上你自己的模型后，小念才会替你盯条件' },
 ];
 const QUALITY = { full: ['is-cheap', '全文'], partial: ['is-weak', '部分'], wall: ['is-bad', '没读到'] };
