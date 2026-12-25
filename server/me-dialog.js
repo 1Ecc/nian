@@ -191,6 +191,9 @@ async function modelTurn(scope, s, force, importText) {
     return { left: s.left, ask, draft: s.draft, lenses: s.lenses, options: [],
       reply: ask === '念头' ? '最近有什么事想省点时间？' : '那从日常聊起吧，你平时主要忙什么？' };
   }
+  if (s.scene === 'first' && !s.draft.length && s.messages.filter(m => m.role === 'user').every(m => filler(m.content))) {
+    return { reply: '这次先不记，想好了可以再聊。', ask: '', options: [], draft: [], lenses: [], left: 0 };
+  }
   let left = force || (latest && noMoreQuestions(latest.content)) ? 0 : s.left;
   let maxTokens = platform ? 900 : 2200;
   if (platform) {
@@ -286,6 +289,13 @@ function claimTurn(scope, row, { message, force = false, importText } = {}) {
   return { s: { ...s, round: s.round + 1 }, token, epoch: forgetEpoch(db) };
 }
 
+function releaseEmptyMeet(db, sessionId) {
+  const meet = db.kvGet('first_meet');
+  if (meet?.sessionId !== sessionId) return;
+  db.kvDelete('first_meet');
+  releaseWelcome(db, meet.day, db.kvGet('first_round')?.day !== meet.day);
+}
+
 async function finishTurn(scope, claim, { force, importText } = {}) {
   const { db, config, day } = scope;
   const { s, token, epoch } = claim;
@@ -297,11 +307,7 @@ async function finishTurn(scope, claim, { force, importText } = {}) {
     const current = rowOf(db, s.id);
     if (current.status !== 'open' || current.round !== s.round || current.turn_token !== token) throw busy();
     settleMeet(db, s.id, epoch === forgetEpoch(db) && !out.failed && Boolean(out.ask || out.draft.length));
-    if (out.failed && !out.draft.length && db.kvGet('first_meet')?.sessionId === s.id) {
-      const meet = db.kvGet('first_meet');
-      db.kvDelete('first_meet');
-      releaseWelcome(db, meet.day, db.kvGet('first_round')?.day !== meet.day);
-    }
+    if (!out.ask && !out.draft.length && !s.draft.length) releaseEmptyMeet(db, s.id);
     if (epoch !== forgetEpoch(db)) {
       s.messages = []; s.status = 'cancelled'; s.left = 0; s.ask = null; s.options = []; s.draft = []; s.lenses = [];
       saveSession(scope, s);
@@ -374,6 +380,7 @@ export function cancelDialog(scope, body) {
     const s = sessionOf(row);
     if (s.status !== 'committed' && !s.autoCommitted.length) {
       settleMeet(db, s.id, false);
+      if (s.status === 'open' && !s.draft.length) releaseEmptyMeet(db, s.id);
       Object.assign(s, { status: 'cancelled', left: 0, ask: null, options: [], draft: [], lenses: [], guide: null });
       saveSession(scope, s);
     }

@@ -622,3 +622,27 @@ test('对话和手写拒绝连续键盘乱敲，手写提示区分隐私和空�
     await a.post('/api/me/facts', { kind: 'card', text });
   }
 });
+
+test('平台首次认识追问后空手收尾或取消退回机会，已用 token 仍计费', async t => {
+  for (const ending of ['都行', '都行，你看着办', '取消']) {
+    let calls = 0;
+    const publicLlm = { name: 'fixture', async json() {
+      calls++;
+      return { data: output(), usage: { input: 100, output: 50 } };
+    } };
+    const a = app(t, {}, { config: { firstRoundDaily: 1 }, ctx: { publicLlm } });
+    const { session } = await a.post(route, { scene: 'first', message: '嗯' });
+    const sessionId = session.id;
+    await a.post(route, { sessionId, message: '随便' });
+    const end = ending === '取消' ? await a.post(route + '/cancel', { sessionId })
+      : await a.post(route, { sessionId, message: ending });
+    assert.equal(end.session.status, ending === '取消' ? 'cancelled' : 'finished');
+    assert.deepEqual(end.session.draft, []);
+    assert.equal(end.state.firstMeet.used, false);
+    assert.equal(end.state.firstMeet.eligible, true);
+    assert.equal(a.db.systemDb().kvGet('first_round:attempts:' + day, 0), 0);
+    assert.equal(calls, ending === '都行，你看着办' ? 1 : 0);
+    assert.equal(welcomeRemaining(a.db, a.config), a.config.firstRoundTokens - calls * 150);
+    assert.notEqual((await a.post(route, { scene: 'first' })).session.id, sessionId);
+  }
+});
