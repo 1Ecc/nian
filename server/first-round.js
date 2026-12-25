@@ -152,7 +152,7 @@ export async function startFirstRound(scope) {
     tokens: budget.tokens, finishedAt: nowIso(), limited };
   db.tx(() => {
     if (db.kvGet(ACCOUNT)?.lease !== lease) return;
-    if (failed) releaseWelcome(db, day, claimed && !['first_meet', 'pending_meet'].some(key => db.kvGet(key)?.day === day));
+    if (failed) releaseWelcome(db, day, claimed && db.kvGet('first_meet')?.day !== day);
     db.kvSet('empty:' + day, result.emptyNote);
     db.kvSet(ACCOUNT, { ...result, failed });
   });

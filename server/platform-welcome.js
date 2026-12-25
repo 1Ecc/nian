@@ -9,6 +9,7 @@ import { hasProfileText } from './profile-values.js';
 
 export const FIRST_MEET_RESERVE = 9000;
 const dailyKey = day => 'first_round:attempts:' + day;
+const pendingKey = day => 'first_meet:pending:' + day;
 const accountKey = 'platform_welcome';
 export const hasDialogModel = llm => Boolean(llm?.live && llm.supports?.('me-dialog') !== false &&
   (!llm.identity || llm.name === 'fixture' || llm.identity('me-dialog')));
@@ -33,7 +34,9 @@ export function welcomeRemaining(db, config) {
 }
 
 export function welcomeDailyAvailable(db, config, day) {
-  return welcome(db).days.includes(day) || db.systemDb().kvGet(dailyKey(day), 0) < config.firstRoundDaily;
+  const system = db.systemDb();
+  return welcome(db).days.includes(day) || db.kvGet('pending_meet')?.day === day ||
+    system.kvGet(dailyKey(day), 0) + system.kvGet(pendingKey(day), 0) < config.firstRoundDaily;
 }
 
 // Call inside the same transaction as the entitlement claim.
@@ -52,8 +55,10 @@ export function claimWelcomeDay(db, day) {
 // Reserve the shared daily slot while the model runs. Only a useful result owns it.
 export function beginMeet(db, sessionId, day) {
   if (db.kvGet('pending_meet')) return;
-  const claimed = claimWelcomeDay(db, day);
-  db.kvSet('pending_meet', { sessionId, day, tokens: 0, claimed });
+  const held = !welcome(db).days.includes(day);
+  const system = db.systemDb();
+  if (held) system.kvSet(pendingKey(day), system.kvGet(pendingKey(day), 0) + 1);
+  db.kvSet('pending_meet', { sessionId, day, tokens: 0, held });
 }
 
 export function releaseWelcome(db, day, claimed) {
@@ -70,10 +75,14 @@ export function releaseWelcome(db, day, claimed) {
 export function settleMeet(db, id, success) {
   const pending = db.kvGet('pending_meet');
   if (pending?.sessionId !== id) return;
-  const { claimed, ...entry } = pending;
+  const { held, ...entry } = pending;
+  const system = db.systemDb();
+  if (held) system.kvSet(pendingKey(entry.day), Math.max(0, system.kvGet(pendingKey(entry.day), 0) - 1));
   db.kvDelete('pending_meet');
-  if (success) db.kvSet('first_meet', entry);
-  else releaseWelcome(db, entry.day, claimed && db.kvGet('first_round')?.day !== entry.day);
+  if (success) {
+    claimWelcomeDay(db, entry.day);
+    db.kvSet('first_meet', entry);
+  }
 }
 
 export function reserveWelcomeCall(db, config, req, reserve = () => 0) {

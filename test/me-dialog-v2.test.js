@@ -308,6 +308,8 @@ test('首次认识平台领取并发只一次，追问上限重试一次后带�
   assert.equal(a.db.kvGet('first_meet'), null);
   const pending = a.post(route, { sessionId: opened.id, scene: 'first', message: '做口语训练工具，每周 5 小时' });
   await entered.promise;
+  assert.equal(a.db.kvGet('first_meet'), null);
+  assert.equal(a.db.systemDb().kvGet('first_round:attempts:' + day, 0), 0);
   await assert.rejects(a.post(route, { scene: 'first', message: '其他设备同时在聊' }), { status: 409 });
   const other = a.api(a.db.forUser({ id: 'another-member', role: 'member' }));
   await assert.rejects(other.post(route, { scene: 'first' }), { status: 409, reason: 'no_model' });
@@ -553,7 +555,7 @@ test('首次认识失败释放额度，短答继续追问且不存成目标', as
   const failed = await a.post(route, { scene: 'first', message: '我想做字幕工具' });
   assert.equal(failed.state.firstMeet.used, false);
   assert.equal(failed.state.firstMeet.eligible, true);
-  assert.equal(a.db.systemDb().kvGet('first_round:attempts:' + day), 0);
+  assert.equal(a.db.systemDb().kvGet('first_round:attempts:' + day, 0), 0);
   assert.equal(welcomeRemaining(a.db, a.config), a.config.firstRoundTokens);
   for (const message of ['嗯', '随便', '都行', '不知道']) {
     const b = app(t, { 'me-dialog': output([row('念头', message, message)]) });
