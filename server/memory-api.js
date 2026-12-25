@@ -1,3 +1,4 @@
+import { safeText } from './memory-text.js';
 import { z } from 'zod';
 import { input, updateMe } from './me.js';
 import { factKinds, forgetMemory, intentStages, intentStates, recordsNoBottomLine, recordNoBottomLine, removeLens, retireMemory, saveFact, saveIntent, undoRevision } from './memory.js';
@@ -5,8 +6,8 @@ import { directionIds } from './memory-directions.js';
 import { lensInputs, refreshChangedLenses } from './memory-lenses.js';
 import { UserError } from './follow.js';
 
-const text = max => z.string().trim().min(1).max(max);
-const nullableText = z.string().trim().max(300).transform(v => v || null).nullable().optional();
+const text = max => z.string().trim().min(1).max(max).refine(safeText);
+const nullableText = z.string().trim().max(300).refine(safeText).transform(v => v || null).nullable().optional();
 const intent = z.strictObject({
   text: text(300), stage: z.enum(intentStages).nullable().optional(), audience: nullableText,
   mode: z.enum(['pursue', 'watch']).optional(), priority: z.union([z.literal(0), z.literal(1)]).optional(),

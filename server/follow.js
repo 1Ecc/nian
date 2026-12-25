@@ -111,6 +111,9 @@ export function decide(db, cardId, verdict, today) {
 export function undo(db, cardId, today) {
   const card = cardOf(db, cardId);
   db.tx(() => {
+    if (db.get('SELECT 1 FROM trials WHERE user_id=$user AND card_id=? AND result IS NOT NULL', cardId)) {
+      throw new UserError('这次试做已经结算，不能撤销拍板。可以在战绩里查看结果。', 409);
+    }
     clearOutcome(db, cardId);
     const removed = db.run('DELETE FROM decisions WHERE user_id = $user AND card_id = ?', cardId);
     if (removed.changes && card.body.slot === 'awaken' && card.body.waitId) {

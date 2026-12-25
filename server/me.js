@@ -1,3 +1,4 @@
+import { safeText } from './memory-text.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { feedback } from './feedback.js';
@@ -97,7 +98,9 @@ function weeklyWontHits(db, day) {
 function portraitView(saved, basis) {
   if (!saved) return null;
   const { headline, tags, lines, writtenAt } = saved;
-  return { id: saved.id ?? null, headline, tags, lines, writtenAt, stale: saved.basis !== basis };
+  const visible = lines.filter(line => safeText(line.text));
+  if (!safeText(headline) || !visible.length) return null;
+  return { id: saved.id ?? null, headline, tags: tags.filter(safeText), lines: visible, writtenAt, stale: saved.basis !== basis };
 }
 
 function meStats(db) {
@@ -129,6 +132,7 @@ function removeDirection(db, row, id, meta) {
 export function storeDimension(db, id, draft, { day, kind, title, detail = '', addedAbout = '', addedGoal = '', addedSummary = '', refs = [] }) {
   id = dimension(db, id, day).id;
   const { about, goals, summary } = cleanDimensionDraft(input(DimensionDraft, draft));
+  if (![...goals, ...about.split('\n'), summary].every(safeText)) throw new UserError('请去掉隐私信息、指令或无意义的内容');
   const at = nowIso();
   const eventId = randomUUID();
   const meta = { by: { dialog: 'dialog', auto: 'inferred' }[kind] ?? 'user',
@@ -199,10 +203,10 @@ export function revokeEvent(db, id, eventId, day) {
   feedback(db, 'revoke', 'dimension_event', eventId, { dimId: dim.id });
 }
 
-const entry = z.string().trim().min(1).max(200);
+const entry = z.string().trim().min(1).max(200).refine(safeText);
 const entries = z.array(z.union([entry, z.strictObject({ text: entry, fromAuto: z.boolean().optional() })])).max(40);
 const patch = z.strictObject({ invest: z.strictObject({
-  hoursPerWeek: investment.hoursPerWeek.nullable(), budgetPerMonth: investment.budgetPerMonth.nullable(),
+  hoursPerWeek: investment.hoursPerWeek.nullable().optional(), budgetPerMonth: investment.budgetPerMonth.nullable().optional(),
   days: z.array(z.number().min(0).max(24)).length(7).optional(), allowOverCap: z.boolean().optional(),
 }).optional(), have: entries.optional(), wont: entries.optional(), limits: entries.optional() });
 export function storeConditions(db, body, meta) {

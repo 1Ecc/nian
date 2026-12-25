@@ -16,7 +16,8 @@ export function writeProfile(db, previous, next) {
 
 export function updateInvestment(db, edit, meta) {
   const previous = db.kvGet('me_conditions')?.invest ?? {};
-  const invest = { ...previous, ...edit };
+  const invest = { ...previous };
+  for (const [key, value] of Object.entries(edit)) if (value !== undefined) invest[key] = value;
   for (const key of ['hoursPerWeek', 'budgetPerMonth']) {
     if (edit[key] === null) delete invest[key];
   }

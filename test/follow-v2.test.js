@@ -382,6 +382,9 @@ test('重复试做保留进度和身份，结算后拒绝改拍或续期', async
   assert.equal(db.get("SELECT reason FROM decisions WHERE card_id = 'c1'").reason, '用已有技能验证');
   await write('/api/trials/t-c1/result', { r: 'go' });
   const settled = trial();
+  const undo = await send('/api/cards/c1/undo', 'POST', {});
+  assert.equal(undo.status, 409);
+  assert.match((await undo.json()).error, /已经结算/);
   for (const v of ['try', 'wait', 'pass']) {
     const result = await send('/api/cards/c1/decide', 'POST', { v });
     assert.equal(result.status, 409);
