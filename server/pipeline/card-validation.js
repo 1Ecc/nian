@@ -1,3 +1,4 @@
+import { clip } from '../util.js';
 import { memoryKey } from '../memory.js';
 
 const labelKey = text => memoryKey(text).replace(/\s*[·:：]\s*(?:做(?=\p{Script=Han}))?/gu, '');
@@ -165,10 +166,15 @@ export function verificationCost(card, { hoursPerWeek, budgetPerMonth }) {
   return null;
 }
 
-export function verificationCostText(card, capNote) {
-  if (!card.verification || card.suggest !== 'try') return card.cost;
+export function verificationCostText(card, capNote, budget) {
+  const limit = budget == null ? '' : '，每月预算 ¥' + budget;
+  if (!card.verification || card.suggest !== 'try') {
+    if (!/\$|美元|USD/iu.test(card.cost)) return clip(card.cost, 160) + limit;
+    const yuan = estimate(card.verification?.yuan);
+    return (yuan == null ? '人民币费用待核实' : '约 ¥' + yuan) + limit;
+  }
   const hours = estimate(card.verification.hours);
   const yuan = estimate(card.verification.yuan);
   return [hours == null ? '时间待核实' : `约 ${hours} 小时`,
-    yuan == null ? '费用待核实' : yuan ? `约 ¥${yuan}` : '¥0', capNote].filter(Boolean).join('，');
+    yuan == null ? '费用待核实' : yuan ? `约 ¥${yuan}` : '¥0', capNote].filter(Boolean).join('，') + limit;
 }
