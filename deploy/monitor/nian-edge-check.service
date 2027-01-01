@@ -1,0 +1,25 @@
+[Unit]
+Description=Nian HTTPS entry points and release consistency
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/nian-edge-check.env
+ExecStart=/usr/bin/python3 -I -B /opt/nian-monitor/verify-edge.py --guangzhou-ip ${EDGE_IP} --origin-ip ${ORIGIN_IP}
+TimeoutStartSec=180s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+MemoryMax=96M
+TasksMax=10

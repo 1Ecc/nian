@@ -1,0 +1,10 @@
+[Unit]
+Description=Verify Nian HTTPS entry points every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:03,18,33,48:00
+AccuracySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

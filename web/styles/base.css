@@ -215,3 +215,10 @@ a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visib
 /* 懒加载页面下载失败（core/lazy.js） */
 .lazy-failed { display: grid; justify-items: start; gap: 10px; padding: 24px 0; color: var(--ink-2); }
 .lazy-failed p { margin: 0; }
+
+/* 备案信息保持在文档流中，避开手机底部固定导航。 */
+.icp-footer { padding: 12px 16px; text-align: center; color: var(--ink-2); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.icp-footer a { text-underline-offset: 3px; }
+@media (max-width: 820px) {
+  .icp-footer { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+}

@@ -13,6 +13,7 @@ services:
       NIAN_TRUST_PROXY: "1"
       NIAN_REGISTRATION_OPEN: "${NIAN_REGISTRATION_OPEN:-1}"
       NIAN_AUTH_PROOF: "${NIAN_AUTH_PROOF:-0}"
+      NIAN_ICP_NUMBER: "${NIAN_ICP_NUMBER:-}"
       NIAN_PUBLIC_URL: "${NIAN_PUBLIC_URL:-http://localhost:4180}"
       NIAN_SCHEDULER: "${NIAN_SCHEDULER:-off}"
       # 平台额度；留空用 server/config.js 的默认值。

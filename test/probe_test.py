@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 import subprocess
 import unittest
 from contextlib import redirect_stdout
@@ -14,8 +15,9 @@ PATH = "/main.js?v=" + hashlib.sha256(JS).hexdigest()[:12]
 HTML = f'<div id="app"></div><script type="module" src="{PATH}"></script>'.encode()
 
 
-def response(body, mime="application/json", status=200, verify=0, code=0):
-    stats = f"{status} {verify} 0.001 0.004 0.009 0.015 0.020 {mime}; charset=utf-8"
+def response(body, mime="application/json", status=200, verify=0, code=0, remote_ip=None):
+    remote = f"{remote_ip} " if remote_ip is not None else ""
+    stats = f"{status} {verify} 0.001 0.004 0.009 0.015 0.020 {remote}{mime}; charset=utf-8"
     return subprocess.CompletedProcess([], code, body, stats.encode())
 
 
@@ -70,6 +72,31 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(checks["auth"]["error"], "certificate")
         self.assertEqual(checks["main"]["error"], "content")
         self.assertEqual(checks["summary"]["error"], "timeout")
+
+    def test_expected_ip_routing(self):
+        expected = "2001:db8::1"
+        replies = [response(HTML, "text/html", remote_ip="2001:0db8::1"),
+                   response(b'{"authenticated":false,"user":null}', remote_ip="2001:db8::2"),
+                   response(JS, "text/javascript", remote_ip=expected)]
+        with patch.dict(os.environ, {"NIAN_EXPECTED_IP": expected}):
+            result, calls = self.run_probe(replies, 1)
+        self.assertTrue(result["checks"]["home"]["ok"])
+        self.assertEqual(result["checks"]["auth"]["error"], "routing")
+        self.assertTrue(result["checks"]["main"]["ok"])
+        self.assertNotIn(expected, json.dumps(result))
+        self.assertNotIn("2001:db8::2", json.dumps(result))
+        for call in calls:
+            self.assertIn("%{remote_ip}", call.args[0][call.args[0].index("--write-out") + 1])
+            self.assertNotIn("--resolve", call.args[0])
+
+    def test_invalid_or_missing_remote_ip_is_routing_failure(self):
+        for expected, remote in [("192.0.2.1", None), ("invalid", "192.0.2.1")]:
+            with self.subTest(expected=expected, remote=remote), \
+                    patch.dict(os.environ, {"NIAN_EXPECTED_IP": expected}):
+                result, _ = self.run_probe([response(HTML, "text/html", remote_ip=remote),
+                                            response(b'{}', remote_ip=remote)], 1)
+            self.assertEqual(result["checks"]["home"]["error"], "routing")
+            self.assertEqual(result["checks"]["auth"]["error"], "routing")
 
     def test_deadline(self):
         with patch.object(subprocess, "run") as run:
