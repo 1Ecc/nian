@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """每分钟调用一次。TCP/TLS 为分段耗时，TTFB 从请求开始累计。"""
 import hashlib
+import ipaddress
 import json
 import math
+import os
 import re
 import subprocess
 import time
@@ -38,7 +40,7 @@ def validate(name, path, mime, body):
             and isinstance(funnel, dict) and isinstance(funnel.get("today"), dict))
 
 
-def check(name, path, deadline):
+def check(name, path, deadline, expected_ip=None):
     result = dict(ok=False, status=0, error=None, dns_ms=None, tcp_ms=None,
                   tls_ms=None, ttfb_ms=None, total_ms=None)
 
@@ -52,10 +54,11 @@ def check(name, path, deadline):
     if remaining <= 0:
         return fail("timeout")
     # -q 必须排首位以禁用 curlrc。独立进程不共享 Cookie，不继承代理和认证环境。
+    format_string = FORMAT.replace("%{content_type}", "%{remote_ip} %{content_type}") if expected_ip else FORMAT
     try:
         proc = subprocess.run(
             ["/usr/bin/curl", "-q", "--silent", "--proto", "=https", "--compressed",
-             "--max-time", "10", "--max-filesize", "4194304", "--write-out", FORMAT,
+             "--max-time", "10", "--max-filesize", "4194304", "--write-out", format_string,
              ORIGIN + path],
             env={"LC_ALL": "C"}, stdin=subprocess.DEVNULL, capture_output=True,
             timeout=min(11, remaining))
@@ -66,7 +69,7 @@ def check(name, path, deadline):
 
     transport = ERRORS.get(proc.returncode, "curl") if proc.returncode else None
     try:
-        fields = proc.stderr.split(maxsplit=7)
+        fields = proc.stderr.split(maxsplit=8 if expected_ip else 7)
         status, verify = map(int, fields[:2])
         dns, conn, tls, first, total = [float(v) * 1000 for v in fields[2:7]]
         if not all(math.isfinite(v) and v >= 0 for v in (dns, conn, tls, first, total)):
@@ -81,12 +84,19 @@ def check(name, path, deadline):
         return fail(transport)
     if verify:
         return fail("certificate")
+    if expected_ip:
+        try:
+            if ipaddress.ip_address(fields[7].decode("ascii")) != ipaddress.ip_address(expected_ip):
+                return fail("routing")
+        except (IndexError, ValueError, UnicodeDecodeError):
+            return fail("routing")
     if status != 200:
         return fail("http")
     if not (0 <= dns <= conn <= tls <= first <= total <= 10000 and tls > 0):
         return fail("timing")
     try:
-        mime = fields[7].split(b";")[0].strip().lower().decode("ascii") if len(fields) > 7 else ""
+        mime_index = 8 if expected_ip else 7
+        mime = fields[mime_index].split(b";")[0].strip().lower().decode("ascii") if len(fields) > mime_index else ""
         validated = validate(name, path, mime, proc.stdout)
     except (ValueError, RecursionError):
         return fail("content")
@@ -100,11 +110,12 @@ def main():
     now = datetime.now(UTC)
     deadline = time.monotonic() + 45
     checks = {}
-    checks["home"], entry = check("home", "/", deadline)
-    checks["auth"], _ = check("auth", "/api/auth/status", deadline)
-    checks["main"], _ = check("main", entry, deadline)
+    expected_ip = os.environ.get("NIAN_EXPECTED_IP")
+    checks["home"], entry = check("home", "/", deadline, expected_ip)
+    checks["auth"], _ = check("auth", "/api/auth/status", deadline, expected_ip)
+    checks["main"], _ = check("main", entry, deadline, expected_ip)
     if now.minute % 5 == 0:
-        checks["summary"], _ = check("summary", "/api/public/signals/summary", deadline)
+        checks["summary"], _ = check("summary", "/api/public/signals/summary", deadline, expected_ip)
     ok = all(item["ok"] for item in checks.values())
     print(json.dumps(dict(timestamp=now.strftime("%Y-%m-%dT%H:%M:%SZ"), ok=ok, checks=checks),
                      separators=(",", ":"), allow_nan=False))

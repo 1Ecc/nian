@@ -42,6 +42,7 @@
 | `ADR-0017` | 仓库开源为 1Ecc/nian：AGPL-3.0，清理历史与邮箱后新建公开仓库 | `accepted` | 2026-12-12 | [0017-open-source-and-rename.md](ADR/0017-open-source-and-rename.md) |
 | `ADR-0018` | 「我」改为结构化记忆；新账号的首次认识由平台付费（扩展 ADR-0015） | `accepted` | 2026-12-13 | [0018-memory-and-platform-first-meet.md](ADR/0018-memory-and-platform-first-meet.md) |
 | `ADR-0019` | 「我」沿用 B2 三块式显示结构化记忆：小念眼里的你、目标（五个方向）、你的牌面 | `accepted` | 2026-12-14 | [0019-me-three-blocks-on-memory.md](ADR/0019-me-three-blocks-on-memory.md) |
+| `ADR-0020` | 广州与洛杉矶双入口，洛杉矶单写入端和唯一调度 | `accepted` | 2026-12-29 | [0020-dual-ingress-single-writer.md](ADR/0020-dual-ingress-single-writer.md) |
 
 ## 常用跨板块直达（`../global/`）
 

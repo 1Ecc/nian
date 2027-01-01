@@ -1,0 +1,92 @@
+{
+    auto_https disable_redirects
+}
+
+(nian_security) {
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        X-Frame-Options DENY
+        Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    }
+    encode zstd gzip
+}
+
+http://nian.eccxai.com {
+    route {
+        # Caddy 自己的挑战由自动 HTTPS 优先处理。来自广州的未命中请求到此为止。
+        @edgeMiss {
+            path /.well-known/acme-challenge/*
+            remote_ip @@EDGE_IP@@
+        }
+        handle @edgeMiss {
+            respond 404
+        }
+        handle /.well-known/acme-challenge/* {
+            reverse_proxy http://@@EDGE_IP@@ {
+                header_up Host nian.eccxai.com
+                header_up -Cookie
+                header_up -Authorization
+            }
+        }
+        handle {
+            redir https://nian.eccxai.com{uri} 308
+        }
+    }
+}
+
+nian.eccxai.com {
+    import nian_security
+    # 广州入口必须先覆盖 X-Forwarded-For 为单个真实客户端 IP。
+    @guangzhou remote_ip @@EDGE_IP@@
+    handle @guangzhou {
+        reverse_proxy 127.0.0.1:4180 {
+            lb_try_duration 5s
+            lb_try_interval 150ms
+            lb_retry_match {
+                method GET HEAD
+            }
+            header_up X-Forwarded-For {http.request.header.X-Forwarded-For}
+            header_up X-Forwarded-Host nian.eccxai.com
+            header_up X-Forwarded-Proto https
+        }
+    }
+    handle {
+        reverse_proxy 127.0.0.1:4180 {
+            lb_try_duration 5s
+            lb_try_interval 150ms
+            lb_retry_match {
+                method GET HEAD
+            }
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Host nian.eccxai.com
+            header_up X-Forwarded-Proto https
+        }
+    }
+}
+
+http://@@ORIGIN_IP@@ {
+    handle /.well-known/acme-challenge/* {
+        root * /srv/acme
+        file_server
+    }
+    handle {
+        redir https://@@ORIGIN_IP@@{uri} 308
+    }
+}
+
+https://@@ORIGIN_IP@@ {
+    tls /certs/live/@@ORIGIN_IP@@/fullchain.pem /certs/live/@@ORIGIN_IP@@/privkey.pem
+    import nian_security
+    reverse_proxy 127.0.0.1:4180 {
+        lb_try_duration 5s
+        lb_try_interval 150ms
+        lb_retry_match {
+            method GET HEAD
+        }
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Host @@ORIGIN_IP@@
+        header_up X-Forwarded-Proto https
+    }
+}

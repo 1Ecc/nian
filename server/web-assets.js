@@ -90,13 +90,24 @@ function bundleStyles(html, files, versions) {
   });
 }
 
-export function buildWebAssets(webDir) {
+export function buildWebAssets(webDir, { icpNumber = process.env.NIAN_ICP_NUMBER || '' } = {}) {
+  icpNumber = icpNumber.trim();
+  if (icpNumber && !/^[\u4e00-\u9fff]{1,8}ICP备[0-9]{8,10}号(?:-[0-9]{1,3})?$/.test(icpNumber)) {
+    throw new Error('Invalid NIAN_ICP_NUMBER');
+  }
   const files = new Map(walk(webDir).map(rel => [rel, fs.readFileSync(path.join(webDir, ...rel.split('/').filter(Boolean)))]));
   const versions = new Map();
   for (const [rel, buf] of files) versions.set(rel, hashOf(buf));
   const versioned = rel => `${rel}?v=${versions.get(rel)}`;
 
   const html = bundleStyles(files.get('/index.html')?.toString('utf8') ?? '', files, versions);
+  // Service Worker 与首页使用同一快照，只接纳明确列出的静态资源版本。
+  if (files.has('/sw.js')) {
+    const allowed = Object.fromEntries([...versions].filter(([rel]) => rel !== '/sw.js' && !/^\/(?:api|data|assets)(?:\/|$)/.test(rel) && /^\/[a-zA-Z0-9_./-]+\.(?:js|mjs|css|svg|png|webmanifest)$/.test(rel)));
+    const worker = files.get('/sw.js').toString('utf8').replace('/* NIAN_STATIC_MANIFEST */ {}', JSON.stringify(allowed));
+    files.set('/sw.js', Buffer.from(worker));
+    versions.set('/sw.js', hashOf(files.get('/sw.js')));
+  }
   const mapMatch = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
   const bare = mapMatch ? JSON.parse(mapMatch[1]).imports ?? {} : {};
   const bareAbs = Object.fromEntries(Object.entries(bare).map(([k, v]) => [k, new URL(v, 'http://x/').pathname]));
@@ -109,6 +120,7 @@ export function buildWebAssets(webDir) {
     .map(rel => `<link rel="modulepreload" href="${versioned(rel)}">`).join('\n');
 
   const page = html
+    .replace('<!-- NIAN_ICP_FOOTER -->', icpNumber ? `<footer class="icp-footer"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">${icpNumber}</a></footer>` : '')
     .replace(/<script type="importmap">[\s\S]*?<\/script>/, `<script type="importmap">${JSON.stringify(importMap)}</script>\n${preload}`)
     .replace(/(<script type="module" src=")([^"?]+)(")/g, (all, a, src, b) => {
       const rel = new URL(src, 'http://x/').pathname;
